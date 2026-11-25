@@ -1,0 +1,34 @@
+# Agent Orchestrator
+
+A local macOS app for running several Claude Code agents in parallel, each in its
+own git worktree and tmux session. It has a chat view built from the Agent SDK's event stream
+and a real terminal for each task.
+
+Plans, decisions and status live in the Obsidian vault:
+`~/Documents/HenryObsidian/Projects/Agent Orchestrator/`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `app/` | Tauri v2 app: React + TypeScript + Tailwind + shadcn/ui frontend, Rust in `app/src-tauri/` |
+| `daemon/` | Node background process that will own the agent sessions and SQLite. Listens on `~/.agent-orchestrator/daemon.sock` |
+| `spike/` | Phase 0 test scripts (worktree/tmux tasks, SDK runner) |
+
+## Prerequisites
+
+- Node ≥ 22.18, tmux, Xcode
+- Rust: `brew install rustup && rustup default stable`, then put it on your PATH:
+  `export PATH="/opt/homebrew/opt/rustup/bin:$PATH"` (Homebrew's rustup is keg-only)
+
+## Run
+
+```sh
+# App (first run compiles Rust, takes a few minutes)
+cd app && npm install && npm run tauri dev
+
+# Daemon (separate terminal)
+cd daemon && npm install && npm start
+npm run ping            # → "pong"
+node src/client.ts status
+```
