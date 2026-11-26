@@ -1,0 +1,195 @@
+// SQLite storage, owned by the daemon. Uses Node's built-in node:sqlite, so
+// there is no native module to compile. Schema changes are tracked with
+// PRAGMA user_version and migrated in place.
+
+import { DatabaseSync } from "node:sqlite";
+import { DB_PATH, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
+
+const db = new DatabaseSync(DB_PATH);
+db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
+
+const SCHEMA_VERSION = 2;
+
+const SCHEMA_V2 = `
+  CREATE TABLE repos (
+    id          TEXT PRIMARY KEY,
+    name        TEXT NOT NULL UNIQUE,
+    repo_path   TEXT NOT NULL UNIQUE,
+    created_at  TEXT NOT NULL
+  );
+  CREATE TABLE tasks (
+    id            TEXT PRIMARY KEY,
+    name          TEXT NOT NULL UNIQUE,
+    title         TEXT NOT NULL,
+    ticket_key    TEXT,
+    status        TEXT NOT NULL DEFAULT 'idle',
+    branch        TEXT NOT NULL,
+    folder_path   TEXT NOT NULL,
+    tmux_session  TEXT NOT NULL UNIQUE,
+    port          INTEGER NOT NULL UNIQUE,
+    session_id    TEXT,
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  );
+  CREATE TABLE task_repos (
+    task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    repo_id        TEXT NOT NULL REFERENCES repos(id),
+    worktree_path  TEXT NOT NULL,
+    base_branch    TEXT NOT NULL,
+    added_at       TEXT NOT NULL,
+    PRIMARY KEY (task_id, repo_id)
+  );
+`;
+
+migrate();
+
+function migrate() {
+  const version = (db.prepare("PRAGMA user_version").get() as { user_version: number }).user_version;
+  if (version >= SCHEMA_VERSION) return;
+
+  const hasTable = (name: string) =>
+    !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name);
+
+  db.exec("BEGIN");
+  try {
+    if (hasTable("projects")) {
+      // v1 (Phase 2 first draft): one repo ("project") per task. Each old task
+      // keeps its worktree where it is, and that worktree becomes its folder.
+      db.exec("ALTER TABLE tasks RENAME TO tasks_v1; ALTER TABLE projects RENAME TO projects_v1;");
+      db.exec(SCHEMA_V2);
+      db.exec(`
+        INSERT INTO repos (id, name, repo_path, created_at)
+          SELECT id, name, repo_path, created_at FROM projects_v1;
+        INSERT INTO tasks (id, name, title, ticket_key, status, branch, folder_path, tmux_session, port, session_id, created_at, updated_at)
+          SELECT id, name, title, NULL, status, branch, worktree_path, tmux_session, port, session_id, created_at, updated_at FROM tasks_v1;
+        INSERT INTO task_repos (task_id, repo_id, worktree_path, base_branch, added_at)
+          SELECT id, project_id, worktree_path, base_branch, created_at FROM tasks_v1;
+        DROP TABLE tasks_v1;
+        DROP TABLE projects_v1;
+      `);
+    } else {
+      db.exec(SCHEMA_V2);
+    }
+    db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+type Row = Record<string, unknown>;
+
+const toRepo = (r: Row): Repo => ({
+  id: r.id as string,
+  name: r.name as string,
+  repoPath: r.repo_path as string,
+  createdAt: r.created_at as string,
+});
+
+const toTaskRepo = (r: Row): TaskRepo => ({
+  repoId: r.repo_id as string,
+  worktreePath: r.worktree_path as string,
+  baseBranch: r.base_branch as string,
+});
+
+function toTask(r: Row): Task {
+  return {
+    id: r.id as string,
+    name: r.name as string,
+    title: r.title as string,
+    ticketKey: (r.ticket_key as string | null) ?? null,
+    status: r.status as TaskStatus,
+    branch: r.branch as string,
+    folderPath: r.folder_path as string,
+    tmuxSession: r.tmux_session as string,
+    port: r.port as number,
+    sessionId: (r.session_id as string | null) ?? null,
+    repos: db
+      .prepare("SELECT * FROM task_repos WHERE task_id = ? ORDER BY added_at")
+      .all(r.id as string)
+      .map(toTaskRepo),
+    createdAt: r.created_at as string,
+    updatedAt: r.updated_at as string,
+  };
+}
+
+// ── Repos ───────────────────────────────────────────────────────────────────
+
+export function listRepos(): Repo[] {
+  return db.prepare("SELECT * FROM repos ORDER BY name").all().map(toRepo);
+}
+
+export function getRepo(id: string): Repo | undefined {
+  const r = db.prepare("SELECT * FROM repos WHERE id = ?").get(id);
+  return r ? toRepo(r) : undefined;
+}
+
+export function findRepoByPath(repoPath: string): Repo | undefined {
+  const r = db.prepare("SELECT * FROM repos WHERE repo_path = ?").get(repoPath);
+  return r ? toRepo(r) : undefined;
+}
+
+export function insertRepo(repo: Repo) {
+  db.prepare("INSERT INTO repos (id, name, repo_path, created_at) VALUES (?, ?, ?, ?)")
+    .run(repo.id, repo.name, repo.repoPath, repo.createdAt);
+}
+
+export function deleteRepo(id: string) {
+  db.prepare("DELETE FROM repos WHERE id = ?").run(id);
+}
+
+export function repoInUse(id: string): boolean {
+  return !!db.prepare("SELECT 1 FROM task_repos WHERE repo_id = ? LIMIT 1").get(id);
+}
+
+// ── Tasks ───────────────────────────────────────────────────────────────────
+
+export function listTasks(): Task[] {
+  return db.prepare("SELECT * FROM tasks ORDER BY created_at DESC").all().map(toTask);
+}
+
+export function getTask(id: string): Task | undefined {
+  const r = db.prepare("SELECT * FROM tasks WHERE id = ?").get(id);
+  return r ? toTask(r) : undefined;
+}
+
+export function taskNameTaken(name: string): boolean {
+  return !!db.prepare("SELECT 1 FROM tasks WHERE name = ?").get(name);
+}
+
+/** Inserts the task and its repo rows in one transaction. */
+export function insertTask(t: Task) {
+  db.exec("BEGIN");
+  try {
+    db.prepare(`
+      INSERT INTO tasks (id, name, title, ticket_key, status, branch, folder_path,
+        tmux_session, port, session_id, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `).run(t.id, t.name, t.title, t.ticketKey, t.status, t.branch, t.folderPath,
+      t.tmuxSession, t.port, t.sessionId, t.createdAt, t.updatedAt);
+    for (const r of t.repos) insertTaskRepo(t.id, r);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export function insertTaskRepo(taskId: string, r: TaskRepo) {
+  db.prepare("INSERT INTO task_repos (task_id, repo_id, worktree_path, base_branch, added_at) VALUES (?, ?, ?, ?, ?)")
+    .run(taskId, r.repoId, r.worktreePath, r.baseBranch, new Date().toISOString());
+  db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(new Date().toISOString(), taskId);
+}
+
+export function deleteTask(id: string) {
+  db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+}
+
+export function setTaskStatus(id: string, status: TaskStatus) {
+  db.prepare("UPDATE tasks SET status = ?, updated_at = ? WHERE id = ?").run(status, new Date().toISOString(), id);
+}
+
+export function usedPorts(): Set<number> {
+  return new Set(db.prepare("SELECT port FROM tasks").all().map((r) => r.port as number));
+}

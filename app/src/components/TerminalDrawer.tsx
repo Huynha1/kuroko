@@ -1,8 +1,9 @@
 import { SquareTerminal } from "lucide-react";
+import { attachCommand } from "@/lib/daemon";
 import type { Task } from "@/types";
 
-// Placeholder. Phase 3 replaces the body with xterm.js attached to
-// `tmux attach -t <task.tmuxSession>` through a Rust PTY (portable-pty).
+// Placeholder. Phase 3 replaces the body with xterm.js attached to the task's
+// tmux session through a Rust PTY (portable-pty).
 export function TerminalDrawer({ task }: { task: Task | null }) {
   return (
     <div className="flex h-full flex-col bg-zinc-950 text-zinc-300">
@@ -14,9 +15,9 @@ export function TerminalDrawer({ task }: { task: Task | null }) {
       <div className="flex-1 overflow-auto p-3 font-mono text-xs leading-relaxed">
         {task ? (
           <>
-            <div className="text-zinc-500">$ tmux attach -t {task.tmuxSession}</div>
-            <div className="text-zinc-500">{task.worktreePath}</div>
-            <div className="mt-2 text-zinc-600">xterm.js terminal arrives in Phase 3.</div>
+            <div className="text-zinc-400">The terminal is live in the background (in the task folder). Attach from any terminal app:</div>
+            <div className="mt-1 select-all text-zinc-200">$ {attachCommand(task)}</div>
+            <div className="mt-3 text-zinc-600">Embedded xterm.js terminal arrives in Phase 3.</div>
           </>
         ) : (
           <div className="text-zinc-600">No task selected.</div>

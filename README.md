@@ -27,8 +27,13 @@ Plans, decisions and status live in the Obsidian vault:
 # App (first run compiles Rust, takes a few minutes)
 cd app && npm install && npm run tauri dev
 
-# Daemon (separate terminal)
+# The app starts the daemon automatically (log: ~/.agent-orchestrator/daemon.log).
+# To run it by hand instead, or poke at it:
 cd daemon && npm install && npm start
 npm run ping            # → "pong"
-node src/client.ts status
+node src/client.ts state
+node src/client.ts projects.add '{"repoPath":"~/projects/some-repo"}'
 ```
+
+Attach to any task's terminal from your own terminal app:
+`tmux -L agent-orchestrator attach -t '=<project>_<task>'`

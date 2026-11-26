@@ -2,12 +2,15 @@ import { cn } from "@/lib/utils";
 import type { TaskStatus } from "@/types";
 
 const styles: Record<TaskStatus, { label: string; dot: string }> = {
-  running: { label: "Running", dot: "bg-blue-500 animate-pulse" },
   needs_approval: { label: "Needs approval", dot: "bg-amber-500" },
+  running: { label: "Running", dot: "bg-blue-500 animate-pulse" },
+  error: { label: "Error", dot: "bg-red-500" },
   idle: { label: "Idle", dot: "bg-muted-foreground/50" },
   done: { label: "Done", dot: "bg-emerald-500" },
-  error: { label: "Error", dot: "bg-red-500" },
 };
+
+/** Sidebar group order: what needs you first. */
+export const STATUS_ORDER: TaskStatus[] = ["needs_approval", "running", "error", "idle", "done"];
 
 export function StatusDot({ status, className }: { status: TaskStatus; className?: string }) {
   return (

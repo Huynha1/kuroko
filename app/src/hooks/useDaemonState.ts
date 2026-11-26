@@ -1,0 +1,57 @@
+import { useEffect, useState } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { daemon, errorText } from "@/lib/daemon";
+import type { DaemonEvent, Snapshot } from "@/types";
+
+export type Connection = "connecting" | "connected" | "error";
+
+/**
+ * Live repos + tasks from the daemon. Loads once, then follows the daemon's
+ * `state` events; reconnects (restarting the daemon if needed) when the
+ * connection drops.
+ */
+export function useDaemonState() {
+  const [snapshot, setSnapshot] = useState<Snapshot>({ repos: [], tasks: [] });
+  const [connection, setConnection] = useState<Connection>("connecting");
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    let retry: ReturnType<typeof setTimeout> | undefined;
+
+    const load = () => {
+      daemon
+        .state()
+        .then((s) => {
+          if (cancelled) return;
+          setSnapshot(s);
+          setConnection("connected");
+          setError(null);
+        })
+        .catch((err) => {
+          if (cancelled) return;
+          setConnection("error");
+          setError(errorText(err));
+          retry = setTimeout(load, 3000);
+        });
+    };
+
+    const unlisten = listen<DaemonEvent>("daemon-event", ({ payload }) => {
+      if (payload.event === "state") setSnapshot(payload.snapshot);
+      if (payload.event === "disconnected") {
+        setConnection("connecting");
+        clearTimeout(retry);
+        retry = setTimeout(load, 1000);
+      }
+    });
+
+    load();
+    return () => {
+      cancelled = true;
+      clearTimeout(retry);
+      unlisten.then((fn) => fn());
+    };
+  }, []);
+
+  return { ...snapshot, connection, error };
+}

@@ -1,15 +1,15 @@
-// Agent daemon: the long-lived background process that will own Claude agent
-// sessions (via the Agent SDK) and the SQLite database, so agents keep running
-// when the app window closes or reloads.
+// Agent daemon: the long-lived background process that owns task state
+// (SQLite), worktrees and tmux sessions, and later the Claude agent sessions,
+// so everything keeps running when the app window closes or reloads.
 //
-// Phase 1: socket server, single-instance guard, ping/status.
-// Phase 2: tasks (worktree + tmux), SQLite, token-usage tracking.
-// Phase 4: one long-lived SDK query() per task, canUseTool → approval events.
+// Phase 2: repos + multi-repo tasks (worktree per repo + tmux), SQLite, state events.
+// Phase 4: one long-lived SDK query() per task, canUseTool → approval events,
+//          token-usage tracking.
 
 import { createServer, createConnection, type Socket } from "node:net";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response } from "./protocol.ts";
+import { PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -17,21 +17,31 @@ const clients = new Set<Socket>();
 mkdirSync(STATE_DIR, { recursive: true });
 await ensureSingleInstance();
 
+// Imported after the single-instance check so a second daemon never opens the DB.
+const db = await import("./db.ts");
+const tasks = await import("./tasks.ts");
+const { tmuxAttachCommand, errorMessage } = await import("./exec.ts");
+
+await tasks.reconcile();
+
 const server = createServer((socket) => {
   clients.add(socket);
   socket.on("close", () => clients.delete(socket));
   socket.on("error", () => clients.delete(socket));
   send(socket, { event: "hello", protocolVersion: PROTOCOL_VERSION, pid: process.pid });
 
-  const lines = createInterface({ input: socket });
-  lines.on("line", (line) => {
+  createInterface({ input: socket }).on("line", async (line) => {
     let req: Request;
     try {
       req = JSON.parse(line);
     } catch {
       return send(socket, { id: -1, ok: false, error: "invalid JSON" });
     }
-    send(socket, handle(req));
+    try {
+      send(socket, { id: req.id, ok: true, result: await handle(req) });
+    } catch (err) {
+      send(socket, { id: req.id, ok: false, error: errorMessage(err) });
+    }
   });
 });
 
@@ -40,29 +50,84 @@ server.listen(SOCKET_PATH, () => {
   log(`listening on ${SOCKET_PATH} (pid ${process.pid})`);
 });
 
-function handle(req: Request): Response {
+async function handle(req: Request): Promise<unknown> {
+  const p = req.params ?? {};
   switch (req.method) {
     case "ping":
-      return { id: req.id, ok: true, result: "pong" };
+      return "pong";
+
     case "status":
       return {
-        id: req.id,
-        ok: true,
-        result: {
-          pid: process.pid,
-          protocolVersion: PROTOCOL_VERSION,
-          startedAt: startedAt.toISOString(),
-          clients: clients.size,
-          tasks: [],
-        },
+        pid: process.pid,
+        protocolVersion: PROTOCOL_VERSION,
+        startedAt: startedAt.toISOString(),
+        clients: clients.size,
+        ...snapshot(),
       };
+
+    case "state":
+      return snapshot();
+
+    case "repos.add":
+      return mutate(() => tasks.addRepo(str(p, "repoPath")));
+
+    case "repos.remove":
+      return mutate(async () => tasks.removeRepo(str(p, "repoId")));
+
+    case "repos.info":
+      return tasks.repoInfo(str(p, "repoId"));
+
+    case "tasks.create":
+      return mutate(() => tasks.createTask({ title: str(p, "title"), repoIds: strArray(p, "repoIds") }));
+
+    case "tasks.addRepo":
+      return mutate(() => tasks.addRepoToTask({ taskId: str(p, "taskId"), repoId: str(p, "repoId") }));
+
+    case "tasks.remove":
+      return mutate(() =>
+        tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches === true }),
+      );
+
+    case "tasks.attachCommand": {
+      const task = db.getTask(str(p, "taskId"));
+      if (!task) throw new Error("Task not found");
+      return tmuxAttachCommand(task.tmuxSession);
+    }
+
     default:
-      return { id: (req as { id?: number }).id ?? -1, ok: false, error: `unknown method: ${(req as { method?: string }).method}` };
+      throw new Error(`unknown method: ${req.method}`);
   }
+}
+
+/** Run a state change one at a time, then push the new state to every client. */
+async function mutate<T>(fn: () => Promise<T>): Promise<T> {
+  const result = await tasks.serialized(fn);
+  broadcast({ event: "state", snapshot: snapshot() });
+  return result;
+}
+
+function snapshot(): Snapshot {
+  return { repos: db.listRepos(), tasks: db.listTasks() };
+}
+
+function str(params: Record<string, unknown>, key: string): string {
+  const v = params[key];
+  if (typeof v !== "string" || !v) throw new Error(`missing parameter: ${key}`);
+  return v;
+}
+
+function strArray(params: Record<string, unknown>, key: string): string[] {
+  const v = params[key];
+  if (!Array.isArray(v) || !v.every((x) => typeof x === "string")) throw new Error(`missing parameter: ${key}`);
+  return v;
 }
 
 function send(socket: Socket, msg: Response | Event) {
   if (!socket.destroyed) socket.write(JSON.stringify(msg) + "\n");
+}
+
+function broadcast(msg: Event) {
+  for (const c of clients) send(c, msg);
 }
 
 // If a socket file exists, either another daemon is alive (exit) or it's stale
