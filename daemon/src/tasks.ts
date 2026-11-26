@@ -15,9 +15,10 @@ import { randomUUID } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import * as chats from "./chats.ts";
 import * as db from "./db.ts";
-import { errorMessage, git, tmux, tmuxAttachCommand, tmuxHasSession, tmuxSessionNames } from "./exec.ts";
-import { PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
+import { EXTRA_SEPARATOR, errorMessage, git, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxSessionNames } from "./exec.ts";
+import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
 const SETUP_SCRIPT = ".agent-orchestrator/setup.sh";
@@ -168,7 +169,6 @@ export async function createChat(): Promise<Task> {
   return createTask({ title: NEW_CHAT_TITLE, repoIds: [], name });
 }
 
-const NEW_CHAT_TITLE = "New chat";
 
 export async function createTask(params: {
   title: string;
@@ -236,6 +236,7 @@ export async function createTask(params: {
       repos: created.map((c) => c.taskRepo),
       label: null,
       urgent: false,
+      completedAt: null,
       icon: null,
       color: null,
       createdAt: now,
@@ -354,6 +355,7 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
     if (dirty.length) throw new Error(`UNCOMMITTED_CHANGES:${dirty.join(",")}`);
   }
 
+  chats.closeTask(task.id);
   for (const session of await taskSessions(task)) {
     await tmux("kill-session", "-t", `=${session}`).catch(() => {});
   }
@@ -410,6 +412,36 @@ export function setTaskLabel(taskId: string, label: string | null) {
 }
 
 /** Flags or unflags a task as urgent. */
+/**
+ * Marks a task completed (or open again). A completed task's agents stop; it
+ * moves to the sidebar's Completed section and deletes itself after a week.
+ */
+export function setTaskCompleted(taskId: string, completed: boolean) {
+  if (!db.getTask(taskId)) throw new Error("Task not found");
+  if (completed) chats.closeTask(taskId);
+  db.setTaskCompleted(taskId, completed ? new Date().toISOString() : null);
+}
+
+/**
+ * Deletes completed tasks older than a week. Never loses work: a task whose
+ * worktrees have uncommitted changes is kept (and tried again later), and
+ * branches with commits are kept, as when deleting by hand.
+ */
+export async function purgeCompleted(): Promise<boolean> {
+  let changed = false;
+  for (const task of db.listTasks()) {
+    if (!task.completedAt || Date.now() - Date.parse(task.completedAt) < COMPLETED_TTL_MS) continue;
+    try {
+      await removeTask({ taskId: task.id });
+      changed = true;
+      console.log(`[completed] deleted "${task.title}" (completed ${task.completedAt})`);
+    } catch (err) {
+      console.log(`[completed] kept "${task.title}": ${errorMessage(err)}`);
+    }
+  }
+  return changed;
+}
+
 export function setTaskUrgent(taskId: string, urgent: boolean) {
   if (!db.getTask(taskId)) throw new Error("Task not found");
   db.setTaskUrgent(taskId, urgent);
@@ -441,6 +473,11 @@ export async function setTaskProject(taskId: string, projectId: string | null): 
     throw new Error("This task was created before projects existed, so it can't be moved.");
   }
 
+  if (db.chatsOfTask(task.id).some((c) => c.status === "running" || c.status === "needs_approval")) {
+    throw new Error("An agent is working in this task. Stop it, then move the task.");
+  }
+  chats.closeTask(task.id);
+
   const target = project ? join(project.folderPath, "tasks", task.name) : join(TASKS_DIR, task.name);
   if (existsSync(target)) throw new Error(`Folder already exists: ${target}`);
   mkdirSync(dirname(target), { recursive: true });
@@ -471,16 +508,7 @@ export async function setTaskProject(taskId: string, projectId: string | null): 
 // session) because tmux clients attached to the same session always show the
 // same window, so two tabs would mirror each other.
 
-const EXTRA_SEPARATOR = "__";
 
-function isTaskSession(task: Task, session: string): boolean {
-  return session === task.tmuxSession || session.startsWith(task.tmuxSession + EXTRA_SEPARATOR);
-}
-
-async function taskSessions(task: Task): Promise<string[]> {
-  const names = (await tmuxSessionNames()).filter((s) => isTaskSession(task, s));
-  return names.includes(task.tmuxSession) ? names : [task.tmuxSession, ...names];
-}
 
 async function startSession(task: Task, session: string) {
   await tmux("new-session", "-d", "-s", session, "-c", task.folderPath, "-e", `PORT=${task.port}`);

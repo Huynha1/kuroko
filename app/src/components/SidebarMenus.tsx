@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { CircleAlert, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
+import { ItemIcon } from "@/lib/appearance";
+import { CircleAlert, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
 import { LABELS, LABEL_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -10,7 +11,6 @@ import {
   ContextMenuRadioGroup,
   ContextMenuRadioItem,
   ContextMenuSeparator,
-  ContextMenuShortcut,
   ContextMenuSub,
   ContextMenuSubContent,
   ContextMenuSubTrigger,
@@ -53,13 +53,16 @@ export function TaskMenu({
         <ContextMenuItem onSelect={onRename}>
           <Pencil /> Rename
         </ContextMenuItem>
-        {/* Phase 4: asks a small model for a title from the conversation (same call as auto-naming). */}
-        <ContextMenuItem disabled>
+        {/* A small model names the task from its conversation (the same call as automatic chat titles). */}
+        <ContextMenuItem onSelect={() => daemon.regenerateTaskTitle(task.id).catch(fail)}>
           <Sparkles /> Regenerate title
-          <ContextMenuShortcut>Phase 4</ContextMenuShortcut>
         </ContextMenuItem>
         <ContextMenuItem onSelect={onAppearance}>
           <Palette /> Icon and colour…
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => daemon.setTaskCompleted(task.id, !task.completedAt).catch(fail)}>
+          {task.completedAt ? <RotateCcw /> : <CircleCheck className="text-emerald-500" />}
+          {task.completedAt ? "Reopen" : "Mark as completed"}
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => daemon.setTaskUrgent(task.id, !task.urgent).catch(fail)}>
           <CircleAlert className={task.urgent ? undefined : "text-red-500"} />
@@ -93,10 +96,12 @@ export function TaskMenu({
               value={task.projectId ?? NO_PROJECT}
               onValueChange={(v) => daemon.setTaskProject(task.id, v === NO_PROJECT ? null : v).catch(fail)}
             >
-              <ContextMenuRadioItem value={NO_PROJECT}>No project</ContextMenuRadioItem>
+              <ContextMenuRadioItem value={NO_PROJECT}>
+                <Layers className="text-muted-foreground" /> No project
+              </ContextMenuRadioItem>
               {projects.map((p) => (
                 <ContextMenuRadioItem key={p.id} value={p.id}>
-                  {p.title}
+                  <ItemIcon icon={p.icon} color={p.color} /> {p.title}
                 </ContextMenuRadioItem>
               ))}
             </ContextMenuRadioGroup>

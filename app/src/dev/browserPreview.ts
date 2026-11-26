@@ -5,7 +5,7 @@
 
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { Project, Repo, Snapshot, Task } from "@/types";
+import type { ApprovalRequest, Chat, ChatEntry, Project, Repo, Snapshot, Task } from "@/types";
 
 const now = new Date().toISOString();
 const id = () => crypto.randomUUID();
@@ -60,6 +60,7 @@ const task = (
     sessionId: null,
     label: null,
     urgent: false,
+    completedAt: null,
     repos: repoIds.map((repoId) => ({
       repoId,
       worktreePath: `${folder}/${repos.find((r) => r.id === repoId)!.name}`,
@@ -91,7 +92,47 @@ tasks[1].label = "in-progress";
 tasks[2].label = "in-review";
 tasks[3].label = "done";
 
-const snapshot = (): Snapshot => ({ projects, repos, tasks });
+// Chats: the first task's main chat has a sample conversation, ending on an approval.
+const chats: Chat[] = [];
+const histories = new Map<string, ChatEntry[]>();
+const approvals: ApprovalRequest[] = [];
+
+function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
+  const at = new Date().toISOString();
+  const sdk = (data: unknown) => ({ kind: "sdk" as const, data });
+  const assistant = (content: unknown[]) => sdk({ type: "assistant", parent_tool_use_id: null, message: { content } });
+  const results = (id: string, content: string, is_error = false) =>
+    sdk({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: id, content, is_error }] } });
+  const request: ApprovalRequest = {
+    requestId: "req-1", chatId: chat.id, toolName: "Edit", toolUseId: "tu-4",
+    input: { file_path: `${folder}/web/src/checkout.ts`, old_string: "const total = items.reduce((s, i) => s + i.price, 0);", new_string: "const total = items.reduce((s, i) => s + i.price * i.quantity, 0);" },
+    title: "Claude wants to edit web/src/checkout.ts", description: null, canAlwaysAllow: true, blockedPath: null,
+  };
+  approvals.push(request);
+  const list = [
+    { kind: "user" as const, data: { text: "The checkout total is wrong when you buy more than one of something. Can you fix it?" } },
+    sdk({ type: "system", subtype: "init", model: "claude-opus-5-5" }),
+    assistant([{ type: "thinking", thinking: "The total probably ignores quantity. Let me find where it's computed." }]),
+    assistant([{ type: "text", text: "I'll look for where the **checkout total** is calculated." }]),
+    assistant([{ type: "tool_use", id: "tu-1", name: "Grep", input: { pattern: "total", path: `${folder}/web/src` } }]),
+    results("tu-1", "web/src/checkout.ts:14:  const total = items.reduce((s, i) => s + i.price, 0);\nweb/src/cart.tsx:40:  <Total value={total} />"),
+    assistant([{ type: "tool_use", id: "tu-2", name: "Read", input: { file_path: `${folder}/web/src/checkout.ts` } }]),
+    results("tu-2", "export function checkout(items: Item[]) {\n  const total = items.reduce((s, i) => s + i.price, 0);\n  return { total };\n}"),
+    assistant([{ type: "tool_use", id: "tu-3", name: "TodoWrite", input: { todos: [
+      { content: "Find the total calculation", status: "completed" },
+      { content: "Multiply by quantity", status: "in_progress", activeForm: "Multiplying by quantity" },
+      { content: "Run the tests", status: "pending" },
+    ] } }]),
+    assistant([{ type: "text", text: "Found it: `checkout()` adds up `price` but never multiplies by `quantity`.\n\n- Line 14 in `web/src/checkout.ts`\n- The cart shows the same value\n\nI'll fix the reduce:" }]),
+    assistant([{ type: "tool_use", id: "tu-5", name: "Bash", input: { command: "npm test -- checkout", description: "Run the checkout tests" } }]),
+    results("tu-5", "FAIL  src/checkout.test.ts\n  ✕ totals quantities (4 ms)\n\nExpected: 30\nReceived: 10", true),
+    assistant([{ type: "tool_use", id: "tu-4", name: "Edit", input: request.input }]),
+    { kind: "approval" as const, data: request },
+  ];
+  return list.map((e, i) => ({ seq: i + 1, at, ...e }));
+}
+
+const snapshot = (): Snapshot => ({ projects, repos, tasks, chats, approvals, naming: [] });
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
 const findTask = (taskId: unknown) => {
   const t = tasks.find((x) => x.id === taskId);
@@ -103,6 +144,61 @@ function handle(method: string, p: Record<string, unknown>): unknown {
   switch (method) {
     case "state":
       return snapshot();
+    case "chats.open": {
+      const t = findTask(p.taskId);
+      let c = chats.find((x) => x.taskId === t.id && x.tabKey === p.tabKey);
+      if (!c) {
+        const now = new Date().toISOString();
+        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: null, permissionMode: "default", effort: null, status: "idle", error: null, createdAt: now, updatedAt: now };
+        chats.push(c);
+        const sample = t.id === tasks[0]?.id && c.tabKey === "main";
+        histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : []);
+        if (sample) c.status = "needs_approval";
+        changed();
+      }
+      return c;
+    }
+    case "chats.models":
+      return [
+        { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", efforts: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+        { value: "opus", displayName: "Opus 5.5", description: "For complex work and everyday tasks", efforts: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
+        { value: "sonnet", displayName: "Sonnet 5.5", description: "Most efficient for simpler tasks", efforts: ["low", "medium", "high"], supportsAutoMode: true },
+        { value: "haiku", displayName: "Haiku 5.5", description: "Fastest for quick answers", efforts: [], supportsAutoMode: false },
+      ];
+    case "chats.setModel":
+    case "chats.setMode":
+    case "chats.setEffort": {
+      const c = chats.find((x) => x.id === p.chatId);
+      if (c && method === "chats.setModel") c.model = (p.model as string) || null;
+      if (c && method === "chats.setMode") c.permissionMode = p.mode as Chat["permissionMode"];
+      if (c && method === "chats.setEffort") c.effort = (p.effort as Chat["effort"]) || null;
+      changed();
+      return null;
+    }
+    case "chats.commands":
+      return [
+        { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "<optional instructions>" },
+        { name: "context", description: "Show current context usage", argumentHint: "" },
+        { name: "code-review", description: "Review the current diff for bugs", argumentHint: "[level] [target]" },
+        { name: "init", description: "Initialize a CLAUDE.md file with codebase documentation", argumentHint: "" },
+        { name: "simplify", description: "Review changed code for reuse and simplification", argumentHint: "" },
+      ];
+    case "chats.history":
+      return (histories.get(String(p.chatId)) ?? []).filter((e) => e.seq > Number(p.afterSeq ?? 0));
+    case "chats.send":
+    case "chats.interrupt":
+    case "chats.rename":
+    case "chats.close":
+    case "chats.remove":
+      return null;
+    case "chats.respond": {
+      const i = approvals.findIndex((a) => a.requestId === p.requestId);
+      if (i >= 0) approvals.splice(i, 1);
+      const c = chats.find((x) => x.id === p.chatId);
+      if (c) c.status = "idle";
+      changed();
+      return null;
+    }
     case "tasks.createChat": {
       const t = task("New chat", null, [], "idle");
       tasks.unshift(t);
@@ -129,6 +225,9 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return null;
     case "tasks.syncBranches":
       return false;
+    case "tasks.setCompleted":
+      findTask(p.taskId).completedAt = p.completed === true ? new Date().toISOString() : null;
+      return null;
     case "tasks.setUrgent":
       findTask(p.taskId).urgent = p.urgent === true;
       return null;

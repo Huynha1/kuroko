@@ -2,7 +2,7 @@ import { cn } from "@/lib/utils";
 import type { TaskStatus } from "@/types";
 
 const styles: Record<TaskStatus, { label: string; dot: string }> = {
-  needs_approval: { label: "Needs approval", dot: "bg-amber-500" },
+  needs_approval: { label: "Needs you", dot: "bg-amber-500" },
   running: { label: "Running", dot: "bg-blue-500 animate-pulse" },
   error: { label: "Error", dot: "bg-red-500" },
   idle: { label: "Idle", dot: "bg-muted-foreground/50" },

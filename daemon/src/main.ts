@@ -3,13 +3,13 @@
 // so everything keeps running when the app window closes or reloads.
 //
 // Phase 2: repos + multi-repo tasks (worktree per repo + tmux), SQLite, state events.
-// Phase 4: one long-lived SDK query() per task, canUseTool → approval events,
-//          token-usage tracking.
+// Phase 4: agent chats (chats.ts): one SDK session per chat tab, approvals
+//          through canUseTool, history and live output pushed to the app.
 
 import { createServer, createConnection, type Socket } from "node:net";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
+import { type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -20,9 +20,21 @@ await ensureSingleInstance();
 // Imported after the single-instance check so a second daemon never opens the DB.
 const db = await import("./db.ts");
 const tasks = await import("./tasks.ts");
+const chats = await import("./chats.ts");
 const { errorMessage } = await import("./exec.ts");
 
 await tasks.reconcile();
+chats.recover();
+chats.setChatListener({
+  entry: (chatId, entry) => broadcast({ event: "chat", chatId, entry }),
+  stream: (chatId, stream) => broadcast({ event: "chatStream", chatId, stream }),
+  changed: () => scheduleState(),
+  nameTask: (taskId, title) => {
+    // Only tasks still called "New chat" (made with ⌘N, no title given) are named this way.
+    if (db.getTask(taskId)?.title !== NEW_CHAT_TITLE) return;
+    void mutate(async () => tasks.renameTask(taskId, title)).catch(() => {});
+  },
+});
 
 // Worktrees start without a branch: give them one as soon as they have changes.
 setInterval(() => {
@@ -31,6 +43,15 @@ setInterval(() => {
     .then((changed) => changed && broadcast({ event: "state", snapshot: snapshot() }))
     .catch((err) => console.error("[branches]", err));
 }, 10_000);
+
+// Completed tasks delete themselves after a week (checked hourly, and at start).
+const purge = () =>
+  void tasks
+    .serialized(() => tasks.purgeCompleted())
+    .then((changed) => changed && broadcast({ event: "state", snapshot: snapshot() }))
+    .catch((err) => console.error("[completed]", err));
+setTimeout(purge, 30_000);
+setInterval(purge, 60 * 60_000);
 
 const server = createServer((socket) => {
   clients.add(socket);
@@ -148,6 +169,9 @@ async function handle(req: Request): Promise<unknown> {
       return changed;
     }
 
+    case "tasks.setCompleted":
+      return mutate(async () => tasks.setTaskCompleted(str(p, "taskId"), p.completed === true));
+
     case "tasks.setUrgent":
       return mutate(async () => tasks.setTaskUrgent(str(p, "taskId"), p.urgent === true));
 
@@ -166,6 +190,81 @@ async function handle(req: Request): Promise<unknown> {
       return mutate(() =>
         tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches === true }),
       );
+
+    case "chats.open":
+      return chats.openChat(str(p, "taskId"), str(p, "tabKey"));
+
+    case "chats.history":
+      return chats.history(str(p, "chatId"), typeof p.afterSeq === "number" ? p.afterSeq : 0);
+
+    case "chats.send": {
+      const files = Array.isArray(p.attachments) ? (p.attachments as AttachmentInput[]) : [];
+      chats.send(str(p, "chatId"), typeof p.text === "string" ? p.text : "", files);
+      return null;
+    }
+
+    case "chats.attachment":
+      return chats.attachment(str(p, "chatId"), str(p, "relPath"));
+
+    case "chats.interrupt":
+      await chats.interrupt(str(p, "chatId"));
+      return null;
+
+    case "chats.respond": {
+      const decision = str(p, "decision");
+      if (decision !== "allow" && decision !== "always" && decision !== "deny") throw new Error("invalid decision");
+      const answers =
+        p.answers && typeof p.answers === "object" && Object.values(p.answers).every((v) => typeof v === "string")
+          ? (p.answers as Record<string, string>)
+          : undefined;
+      chats.respond(str(p, "chatId"), str(p, "requestId"), decision, typeof p.message === "string" ? p.message : undefined, answers);
+      return null;
+    }
+
+    case "chats.rename":
+      chats.rename(str(p, "chatId"), typeof p.title === "string" ? p.title : "");
+      return null;
+
+    case "chats.commands":
+      return chats.commands(str(p, "chatId"));
+
+    case "chats.models":
+      return chats.models(str(p, "chatId"));
+
+    case "chats.setModel":
+      await chats.setModel(str(p, "chatId"), typeof p.model === "string" && p.model ? p.model : null);
+      return null;
+
+    case "chats.setMode": {
+      const mode = str(p, "mode");
+      if (!(CHAT_MODES as readonly string[]).includes(mode)) throw new Error("invalid mode");
+      await chats.setMode(str(p, "chatId"), mode as ChatMode);
+      return null;
+    }
+
+    case "chats.setEffort": {
+      const effort = typeof p.effort === "string" && p.effort ? p.effort : null;
+      if (effort && !(EFFORTS as readonly string[]).includes(effort)) throw new Error("invalid effort");
+      await chats.setEffort(str(p, "chatId"), effort as Effort | null);
+      return null;
+    }
+
+    case "chats.regenerateTitle":
+      return chats.regenerateTitle(str(p, "chatId"));
+
+    case "tasks.regenerateTitle": {
+      const title = await chats.regenerateTaskTitle(str(p, "taskId"));
+      return mutate(async () => tasks.renameTask(str(p, "taskId"), title));
+    }
+
+
+    case "chats.close":
+      chats.closeChat(str(p, "chatId"));
+      return null;
+
+    case "chats.remove":
+      chats.remove(str(p, "chatId"));
+      return null;
 
     case "terminals.create":
       return tasks.serialized(() => tasks.createTerminal(str(p, "taskId")));
@@ -189,7 +288,24 @@ async function mutate<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function snapshot(): Snapshot {
-  return { projects: db.listProjects(), repos: db.listRepos(), tasks: db.listTasks() };
+  return {
+    projects: db.listProjects(),
+    repos: db.listRepos(),
+    tasks: db.listTasks(),
+    chats: db.listChats(),
+    approvals: chats.approvals(),
+    naming: chats.naming(),
+  };
+}
+
+/** Chat changes come in bursts (status, session id, approvals): send one snapshot for them. */
+let stateTimer: NodeJS.Timeout | null = null;
+function scheduleState() {
+  if (stateTimer) return;
+  stateTimer = setTimeout(() => {
+    stateTimer = null;
+    broadcast({ event: "state", snapshot: snapshot() });
+  }, 16);
 }
 
 function str(params: Record<string, unknown>, key: string): string {
@@ -234,6 +350,7 @@ async function ensureSingleInstance() {
 
 function shutdown() {
   log("shutting down");
+  chats.shutdownAll();
   for (const c of clients) c.destroy();
   server.close();
   rmSync(SOCKET_PATH, { force: true });

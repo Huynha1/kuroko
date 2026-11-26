@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, FolderGit2, FolderPlus, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Settings2, X } from "lucide-react";
+import { ChevronRight, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -10,12 +10,14 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
-import { daemon, errorText } from "@/lib/daemon";
+import { WAIT, WaitIcon, waitKind } from "@/lib/waiting";
+import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/hooks/useDaemonState";
-import type { Project, ProjectFilter, Repo, Selection, Task } from "@/types";
+import type { ApprovalRequest, Chat, Project, ProjectFilter, Repo, Selection, Task } from "@/types";
 
 const COLLAPSED_KEY = "sidebar:collapsedProjects";
+const COMPLETED_OPEN_KEY = "sidebar:completedOpen";
 
 interface Props {
   projects: Project[];
@@ -38,6 +40,11 @@ interface Props {
   onToggleSidebar: () => void;
   onOpenSettings: () => void;
   onError: (message: string) => void;
+  /** Task ids whose title is being generated (shown shimmering). */
+  naming?: string[];
+  /** To tell what a waiting task is waiting for. */
+  chats?: Chat[];
+  approvals?: ApprovalRequest[];
 }
 
 export function Sidebar({
@@ -61,6 +68,9 @@ export function Sidebar({
   onToggleSidebar,
   onOpenSettings,
   onError,
+  naming = [],
+  chats = [],
+  approvals = [],
 }: Props) {
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
@@ -75,9 +85,29 @@ export function Sidebar({
     [t.title, t.name, t.ticketKey ?? "", t.branch, projectName(t.projectId) ?? "", ...t.repos.map((r) => repoName(r.repoId))]
       .some((v) => v.toLowerCase().includes(q));
 
-  const tasks = allTasks
-    .filter((t) => isShown(projectFilter, t.projectId))
-    .filter(matches);
+  const shownTasks = allTasks.filter((t) => isShown(projectFilter, t.projectId)).filter(matches);
+  // Completed tasks live in their own section at the bottom, newest first.
+  const tasks = shownTasks.filter((t) => !t.completedAt);
+  const completedTasks = shownTasks
+    .filter((t) => t.completedAt)
+    .sort((a, b) => (b.completedAt ?? "").localeCompare(a.completedAt ?? ""));
+  const [completedOpen, setCompletedOpen] = useState(() => {
+    try {
+      return localStorage.getItem(COMPLETED_OPEN_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const toggleCompletedOpen = () =>
+    setCompletedOpen((o) => {
+      try {
+        localStorage.setItem(COMPLETED_OPEN_KEY, o ? "0" : "1");
+      } catch {
+        // not remembered
+      }
+      return !o;
+    });
+
   const visibleRepos = repos.filter((r) => !q || r.name.toLowerCase().includes(q));
 
   // ⌘F focuses search (unless a terminal has focus; it may want the key).
@@ -144,8 +174,23 @@ export function Sidebar({
         (g) => g.tasks.length > 0,
       );
 
-  const taskItem = (task: Task) => (
-    <li key={task.id} className="group/task relative">
+  /** What a task waiting on you is waiting for: a question, a plan, or an approval. */
+  const waitOf = (task: Task) =>
+    task.status === "needs_approval"
+      ? (waitKind(approvals.filter((a) => chats.find((c) => c.id === a.chatId)?.taskId === task.id)) ?? "approval")
+      : null;
+
+  const taskItem = (task: Task) => {
+    const wait = waitOf(task);
+    const done = !!task.completedAt;
+    return (
+    <li
+      key={task.id}
+      className={cn(
+        "group/task relative",
+        done && "opacity-60 transition-opacity hover:opacity-100",
+      )}
+    >
       <TaskMenu
         task={task}
         projects={projects}
@@ -157,19 +202,28 @@ export function Sidebar({
       >
         <button
           onClick={() => onSelect({ kind: "task", id: task.id })}
-          title={statusLabel(task.status)}
+          title={wait ? WAIT[wait].label : statusLabel(task.status)}
           className={cn(
-            "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
+            // On hover the title makes room for the label button instead of running under it.
+            !done && "group-hover/task:pr-8",
+            "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-200 hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
             selection?.kind === "task" && selection.id === task.id && "bg-sidebar-accent text-sidebar-accent-foreground",
+            // Waiting on you: hard to miss.
+            wait && cn("ring-1 ring-inset", WAIT[wait].ring),
           )}
         >
-          <StatusDot status={task.status} className="mt-1.5" />
+          {wait ? <WaitIcon kind={wait} className="mt-0.5" /> : <TaskStatusIcon status={task.status} />}
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               {task.urgent && <UrgentMark />}
               <ItemIcon icon={task.icon} color={task.color} fallback={MessageSquare} hideWhenUnset />
-              <span className="truncate">{task.title}</span>
+              <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text")}>
+                {task.title}
+              </span>
             </span>
+            {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
+            {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
+            {task.status === "running" && <span className="shimmer-text mt-0.5 block text-[11px]">Working…</span>}
             {(task.label || task.repos.length > 0) && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
                 {task.label && <LabelPill label={task.label} />}
@@ -183,9 +237,10 @@ export function Sidebar({
           </span>
         </button>
       </TaskMenu>
-      <LabelQuickPicker task={task} onError={onError} className="absolute top-1 right-1" />
+      {!done && <LabelQuickPicker task={task} onError={onError} className="absolute top-1 right-1" />}
     </li>
   );
+  };
 
   const nothingShown =
     tasks.length === 0 && projectGroups.length === 0 && connection === "connected";
@@ -193,7 +248,7 @@ export function Sidebar({
   return (
     <div className="flex h-full min-w-[200px] flex-col bg-sidebar text-sidebar-foreground duration-200 animate-in fade-in-0">
       <div className="flex h-11 shrink-0 items-center border-b pr-1.5 pl-3">
-        <span className="flex-1 truncate text-sm font-semibold">Agent Orchestrator</span>
+        <span className="flex-1 truncate text-sm font-semibold">Kuroko</span>
         <IconButton title="Hide sidebar (⌘B)" onClick={onToggleSidebar}>
           <PanelLeftClose className="size-4" />
         </IconButton>
@@ -276,7 +331,7 @@ export function Sidebar({
       )}
 
       <ScrollArea className="min-h-0 flex-1">
-        <div className="space-y-5 p-2">
+        <div className="flex flex-col gap-5 p-2">
           <section>
             <SectionHeader
               title="Tasks"
@@ -381,6 +436,24 @@ export function Sidebar({
             </div>
           </section>
 
+          {/* Completed tasks, deleted a week after completion */}
+          {completedTasks.length > 0 && (
+            <section className="order-last">
+              <button
+                onClick={toggleCompletedOpen}
+                className="flex w-full items-center gap-1 px-2 pb-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
+                title="Completed tasks are deleted a week after you complete them (unless they have uncommitted changes)"
+              >
+                <ChevronRight className={cn("size-3.5 transition-transform duration-150", completedOpen && "rotate-90")} />
+                Completed
+                <span className="font-normal text-muted-foreground/70">{completedTasks.length}</span>
+              </button>
+              {completedOpen && (
+                <ul className="space-y-0.5 duration-150 animate-in fade-in-0">{completedTasks.map(taskItem)}</ul>
+              )}
+            </section>
+          )}
+
           {/* Repos registered with the app */}
           <section>
             <SectionHeader title="Repos" action={{ label: "Add repo", onClick: addRepo }} />
@@ -431,10 +504,10 @@ export function Sidebar({
         <button
           onClick={onOpenSettings}
           title="Settings (⌘,)"
-          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          aria-label="Settings"
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
         >
           <Settings className="size-4" />
-          Settings
         </button>
         <span className="flex-1" />
         <span className="flex min-w-0 items-center gap-1.5" title={connectionError ?? undefined}>
@@ -548,5 +621,15 @@ function RailButton({ title, onClick, children }: { title: string; onClick: () =
     >
       {children}
     </button>
+  );
+}
+
+/** A task's state at a glance: a spinner while an agent works (waiting tasks use WaitIcon). */
+function TaskStatusIcon({ status }: { status: Task["status"] }) {
+  if (status === "running") return <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-sky-400" />;
+  return (
+    <span className="flex size-3.5 shrink-0 items-center justify-center">
+      <StatusDot status={status} className="mt-1.5" />
+    </span>
   );
 }

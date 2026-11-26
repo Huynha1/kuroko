@@ -1,4 +1,7 @@
-# Agent Orchestrator
+# Kuroko
+
+Formerly "Agent Orchestrator". Named after the kuroko of kabuki theatre: the
+stagehands in black who help the performance along unseen.
 
 A local macOS app for running several Claude Code agents in parallel, each in its
 own git worktree and tmux session. It has a chat view built from the Agent SDK's event stream

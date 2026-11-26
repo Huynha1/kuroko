@@ -1,0 +1,926 @@
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowDown,
+  ArrowUp,
+  Ban,
+  Bot,
+  Brain,
+  Check,
+  ChevronRight,
+  FilePen,
+  FileText,
+  Globe,
+  ListChecks,
+  Paperclip,
+  Loader2,
+  Search,
+  ShieldAlert,
+  Square,
+  SquareTerminal,
+  Wrench,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { TaskDetails, TaskRepos } from "@/components/TaskParts";
+import { Markdown } from "@/components/chat/Markdown";
+import { CopyButton } from "@/components/chat/CopyButton";
+import { QuestionCard } from "@/components/chat/QuestionCard";
+import {
+  MessageFiles,
+  PendingFiles,
+  TextWithRefs,
+  filesFromClipboard,
+  filesFromPaths,
+  insertTag,
+  removeTag,
+  withLabels,
+  type PendingFile,
+} from "@/components/chat/Attachments";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ChatControls, MODES } from "@/components/chat/ChatControls";
+import { buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
+import { useChat, type LiveBlock } from "@/hooks/useChat";
+import { daemon, errorText } from "@/lib/daemon";
+import { cn } from "@/lib/utils";
+import type { ApprovalDecision, ApprovalRequest, Chat, ChatCommand, Repo, Task } from "@/types";
+
+type ToolItem = Extract<Item, { kind: "tool" }>;
+
+/**
+ * A chat tab: the conversation with this tab's agent, tool cards with their
+ * results, approval requests, and the message box. The agent runs in the
+ * daemon, so it carries on while the tab (or the app) is closed.
+ */
+export function ChatView({
+  zoom = 1,
+  task,
+  repos,
+  tabKey,
+  chats,
+  approvals,
+  onError,
+}: {
+  /** ⌘+ / ⌘− zoom of the conversation and message box (1 = 100%). */
+  zoom?: number;
+  task: Task;
+  repos: Repo[];
+  /** "main" for the task's first chat, otherwise the tab's own id. */
+  tabKey: string;
+  chats: Chat[];
+  approvals: ApprovalRequest[];
+  onError: (message: string) => void;
+}) {
+  const { chat, entries, live, loaded, error } = useChat(task.id, tabKey);
+  // Status comes from the snapshot (kept current by the daemon); the hook's copy is from opening.
+  const current = (chat && chats.find((c) => c.id === chat.id)) ?? chat;
+  const status = current?.status ?? "idle";
+  const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
+  const items = useMemo(() => buildTimeline(entries), [entries]);
+  // The model the session reported when it started (its last start message).
+  const activeModel = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const d = entries[i].data as { type?: string; subtype?: string; model?: string };
+      if (entries[i].kind === "sdk" && d.type === "system" && d.subtype === "init" && d.model) return d.model;
+    }
+    return null;
+  }, [entries]);
+  const busy = status === "running" || status === "needs_approval";
+
+  const scroller = useRef<HTMLDivElement>(null);
+  const atBottom = useRef(true);
+  const [showJump, setShowJump] = useState(false);
+
+  // Follow new output while scrolled to the bottom; leave the view alone otherwise.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [items, live, waiting.length, status]);
+
+  const onScroll = () => {
+    const el = scroller.current;
+    if (!el) return;
+    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    setShowJump(!atBottom.current);
+  };
+  const jumpDown = () => {
+    const el = scroller.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
+
+  const respond = (request: ApprovalRequest, decision: ApprovalDecision, message?: string, answers?: Record<string, string>) =>
+    daemon.respondToApproval(request.chatId, request.requestId, decision, message, answers).catch((err) => onError(errorText(err)));
+
+  const send = async (text: string) => {
+    if (!chat) return false;
+    atBottom.current = true;
+    // Our own command: /rename <name>, or /rename alone to pick a name automatically.
+    const rename = /^\/rename(?:\s+([\s\S]*))?$/.exec(text);
+    if (rename && !files.length) {
+      const name = rename[1]?.trim();
+      try {
+        if (name) await daemon.renameChat(chat.id, name);
+        else await daemon.regenerateChatTitle(chat.id);
+      } catch (err) {
+        onError(errorText(err));
+      }
+      return true;
+    }
+    try {
+      // While Claude waits for an answer, a message declines it and says what to do instead.
+      if (waiting.length && !files.length) await respond(waiting[0], "deny", text);
+      else {
+        await daemon.sendMessage(
+          chat.id,
+          text,
+          files.map(({ name, mediaType, data, path, label }) => ({ name, mediaType, data, path, label })),
+        );
+        setFiles([]);
+      }
+      return true;
+    } catch (err) {
+      onError(errorText(err));
+      return false;
+    }
+  };
+  // The message being written, and files waiting to go with it (pasted, dropped
+  // on the chat, or picked). Each file gets a tag, "[Image 1]" or "[File 1]",
+  // put into the text where it was added, so the message can refer to it.
+  const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<PendingFile[]>([]);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+  const addFiles = (more: PendingFile[], at?: { start: number; end: number }) => {
+    if (!more.length) return;
+    const labelled = withLabels(filesRef.current, more);
+    filesRef.current = [...filesRef.current, ...labelled];
+    setFiles(filesRef.current);
+    const tags = labelled.map((f) => `[${f.label}]`).join(" ");
+    setDraft((d) => insertTag(d, tags, at));
+  };
+  const removeFile = (id: string) => {
+    const f = filesRef.current.find((x) => x.id === id);
+    setFiles((list) => list.filter((x) => x.id !== id));
+    if (f?.label) setDraft((d) => removeTag(d, f.label!));
+  };
+  const pasteFiles = async (list: FileList, at: { start: number; end: number }) => {
+    const { files: got, skipped } = await filesFromClipboard(list);
+    addFiles(got, at);
+    if (skipped.length) onError(`Too big to paste (over 30 MB): ${skipped.join(", ")}. Drag the file in instead.`);
+  };
+  const pickFiles = async () => {
+    const picked = await openDialog({ multiple: true, title: "Attach files" }).catch(() => null);
+    if (picked) addFiles(filesFromPaths(Array.isArray(picked) ? picked : [picked]));
+  };
+
+  // Files dragged from Finder: the app window gets them (with their paths), not the page,
+  // so each chat checks whether the drop landed on it.
+  const root = useRef<HTMLDivElement>(null);
+  const addFilesRef = useRef(addFiles);
+  addFilesRef.current = addFiles;
+  const [dragOver, setDragOver] = useState(false);
+  useEffect(() => {
+    if ((window as { __AO_PREVIEW__?: boolean }).__AO_PREVIEW__) return;
+    const inside = (p: { x: number; y: number }) => {
+      const el = root.current;
+      if (!el || !el.getClientRects().length) return false;
+      const r = el.getBoundingClientRect();
+      const x = p.x / window.devicePixelRatio;
+      const y = p.y / window.devicePixelRatio;
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
+    const off = getCurrentWebview().onDragDropEvent(({ payload }) => {
+      if (payload.type === "leave") setDragOver(false);
+      else if (payload.type === "over") setDragOver(inside(payload.position));
+      else if (payload.type === "enter") setDragOver(inside(payload.position));
+      else if (payload.type === "drop") {
+        setDragOver(false);
+        if (inside(payload.position)) addFilesRef.current(filesFromPaths(payload.paths));
+      }
+    });
+    return () => {
+      void off.then((fn) => fn());
+    };
+  }, []);
+
+  const stop = () => chat && void daemon.interruptChat(chat.id).catch((err) => onError(errorText(err)));
+
+  const empty = loaded && entries.length === 0;
+  const streamingText = live.some((b) => b.type === "text" && !b.done && b.text);
+
+  return (
+    <div ref={root} className="relative flex h-full flex-col bg-background">
+      {dragOver && (
+        <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-sky-500/70 bg-sky-500/10 text-sm text-sky-200 duration-150 animate-in fade-in-0">
+          Drop to attach to your message
+        </div>
+      )}
+      <div className="relative min-h-0 flex-1">
+        <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto">
+          <div className="mx-auto max-w-3xl px-6 py-6" style={zoom !== 1 ? { zoom } : undefined}>
+            {error && <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">{error}</p>}
+            {empty && (
+              <div className="space-y-4 duration-300 animate-in fade-in-0">
+                <TaskRepos task={task} repos={repos} onError={onError} />
+                <TaskDetails task={task} />
+                <p className="pt-2 text-center text-sm text-muted-foreground">
+                  Claude works in the task folder, with every repo above. Ask it anything to begin.
+                </p>
+              </div>
+            )}
+            <div className="chat-items space-y-3">
+              {items.map((item) => (
+                <TimelineItem
+                  key={item.key}
+                  chatId={chat?.id ?? ""}
+                  item={item}
+                  root={task.folderPath}
+                  busy={busy}
+                  pending={item.kind === "tool" ? waiting.find((w) => w.toolUseId === item.toolUseId) : undefined}
+                  onRespond={respond}
+                />
+              ))}
+              {/* Approvals for tool uses we haven't seen yet (rare: the request arrived first). */}
+              {waiting
+                .filter((w) => !items.some((i) => i.kind === "tool" && i.toolUseId === w.toolUseId))
+                .map((w) => (
+                  <ToolCard
+                    key={w.requestId}
+                    item={{ kind: "tool", key: w.requestId, toolUseId: w.toolUseId, name: w.toolName, input: w.input, steps: 0 }}
+                    root={task.folderPath}
+                    busy={busy}
+                    pending={w}
+                    onRespond={respond}
+                  />
+                ))}
+              {live.map((b) => (
+                <LivePart key={b.index} block={b} />
+              ))}
+              {status === "running" && !streamingText && <Working />}
+              {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
+                <Notice tone="error">{current.error}</Notice>
+              )}
+            </div>
+          </div>
+        </div>
+        {showJump && (
+          <button
+            onClick={jumpDown}
+            title="Jump to the latest"
+            className="absolute bottom-3 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-background/90 text-muted-foreground shadow-md backdrop-blur duration-150 animate-in fade-in-0 zoom-in-90 hover:text-foreground"
+          >
+            <ArrowDown className="size-4" />
+          </button>
+        )}
+      </div>
+
+      <Composer
+        zoom={zoom}
+        controls={current && <ChatControls chat={current} activeModel={activeModel} onError={onError} />}
+        onCycleMode={() => {
+          if (!current) return;
+          const i = MODES.findIndex((m) => m.value === current.permissionMode);
+          void daemon.setChatMode(current.id, MODES[(i + 1) % MODES.length].value).catch((err) => onError(errorText(err)));
+        }}
+        chatId={chat?.id}
+        draft={draft}
+        setDraft={setDraft}
+        files={files}
+        onRemoveFile={removeFile}
+        onPasteFiles={pasteFiles}
+        onPickFiles={pickFiles}
+        disabled={!chat}
+        busy={busy}
+        waiting={waiting.length > 0}
+        onSend={send}
+        onStop={stop}
+      />
+    </div>
+  );
+}
+
+function TimelineItem({
+  chatId,
+  item,
+  root,
+  busy,
+  pending,
+  onRespond,
+}: {
+  chatId: string;
+  item: Item;
+  root: string;
+  busy: boolean;
+  pending?: ApprovalRequest;
+  onRespond: (r: ApprovalRequest, d: ApprovalDecision, message?: string, answers?: Record<string, string>) => void;
+}) {
+  switch (item.kind) {
+    case "user":
+      return (
+        <div className="flex flex-col items-end gap-1.5 pt-2 duration-200 animate-in fade-in-0 slide-in-from-bottom-1">
+          {/* Files the text doesn't point to show above it; tagged ones show inline. */}
+          <MessageFiles chatId={chatId} files={item.attachments.filter((a) => !a.label || !item.text.includes(`[${a.label}]`))} />
+          {item.text.trim() && (
+            <div className="group/msg flex w-full items-center justify-end gap-1">
+              <CopyButton text={item.text} label="Copy message" className="opacity-0 transition-opacity group-hover/msg:opacity-100" />
+              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap break-words">
+                <TextWithRefs chatId={chatId} text={item.text} files={item.attachments} />
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    case "text":
+      return (
+        <div className="group/msg">
+          <Markdown text={item.text} />
+          <div className="mt-1 flex h-6 opacity-0 transition-opacity group-hover/msg:opacity-100">
+            <CopyButton text={item.text} label="Copy reply (Markdown)" className="-ml-1.5" />
+          </div>
+        </div>
+      );
+    case "thinking":
+      return <Thinking text={item.text} />;
+    case "tool":
+      return <ToolCard item={item} root={root} busy={busy} pending={pending} onRespond={onRespond} />;
+    case "output":
+      return (
+        <pre className="max-h-96 overflow-auto rounded-lg border bg-muted/20 p-3 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words">
+          {stripAnsi(item.text) || "(no output)"}
+        </pre>
+      );
+    case "declined":
+      return (
+        <div className="flex justify-end">
+          <div className="max-w-[85%] rounded-2xl rounded-br-md border border-dashed px-3.5 py-2 text-sm whitespace-pre-wrap break-words">
+            <span className="mb-0.5 block text-[11px] text-muted-foreground">Declined, instead:</span>
+            {item.text}
+          </div>
+        </div>
+      );
+    case "notice":
+      return <Notice tone={item.tone}>{item.text}</Notice>;
+    case "turn":
+      return item.error ? <Notice tone="error">{item.error}</Notice> : null;
+  }
+}
+
+function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNode }) {
+  return (
+    <div
+      className={cn(
+        "rounded-md px-3 py-2 text-xs whitespace-pre-wrap",
+        tone === "error" ? "border border-destructive/40 bg-destructive/10 text-red-300" : "text-center text-muted-foreground",
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+function Working() {
+  return (
+    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground duration-300 animate-in fade-in-0">
+      <Loader2 className="size-3.5 animate-spin" />
+      Working…
+    </div>
+  );
+}
+
+function LivePart({ block }: { block: LiveBlock }) {
+  if (block.type === "text") return block.text ? <Markdown text={block.text} /> : null;
+  if (block.type === "thinking") return <Thinking text={block.text} live />;
+  return null; // a tool call being written: its card appears once it's complete
+}
+
+function Thinking({ text, live }: { text: string; live?: boolean }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="text-xs text-muted-foreground">
+      <button onClick={() => setOpen(!open)} className="flex items-center gap-1.5 py-0.5 hover:text-foreground">
+        <ChevronRight className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")} />
+        <Brain className="size-3.5" />
+        {live ? "Thinking…" : "Thought"}
+      </button>
+      {open && <div className="mt-1 ml-5 border-l pl-3 leading-relaxed whitespace-pre-wrap">{text}</div>}
+    </div>
+  );
+}
+
+// ── Tool cards ──────────────────────────────────────────────────────────────
+
+const TOOL_ICONS: Record<string, typeof Wrench> = {
+  Bash: SquareTerminal,
+  Read: FileText,
+  Write: FilePen,
+  Edit: FilePen,
+  MultiEdit: FilePen,
+  NotebookEdit: FilePen,
+  Glob: Search,
+  Grep: Search,
+  WebFetch: Globe,
+  WebSearch: Globe,
+  Agent: Bot,
+  Task: Bot,
+  TodoWrite: ListChecks,
+  ExitPlanMode: ListChecks,
+};
+
+function ToolCard({
+  item,
+  root,
+  busy,
+  pending,
+  onRespond,
+}: {
+  item: ToolItem;
+  root: string;
+  busy: boolean;
+  pending?: ApprovalRequest;
+  onRespond: (r: ApprovalRequest, d: ApprovalDecision, message?: string, answers?: Record<string, string>) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const Icon = TOOL_ICONS[item.name] ?? (item.name.startsWith("mcp__terminals__") ? SquareTerminal : Wrench);
+  const summary = toolSummary(item.name, item.input, root);
+  const decision = item.approval?.decision;
+  const denied = decision === "deny" || decision === "cancelled";
+  const state = pending
+    ? "pending"
+    : item.result
+      ? item.result.isError
+        ? "error"
+        : "done"
+      : denied
+        ? "denied"
+        : busy
+          ? "running"
+          : "stopped";
+
+  if (item.name === "TodoWrite") return <Todos input={item.input} />;
+  if (item.name === "AskUserQuestion") {
+    return (
+      <QuestionCard
+        input={item.input}
+        pending={pending}
+        answered={item.approval?.answers ?? null}
+        skipped={denied}
+        result={item.result?.text}
+        onAnswer={(answers) => pending && onRespond(pending, "allow", undefined, answers)}
+        onSkip={() => pending && onRespond(pending, "deny", "The user skipped the question.")}
+      />
+    );
+  }
+
+  return (
+    <div
+      className={cn(
+        "overflow-hidden rounded-lg border text-xs transition-colors duration-200",
+        pending ? "border-amber-500/60 bg-amber-500/5" : "bg-muted/20",
+      )}
+    >
+      <button
+        onClick={() => setOpen(!open)}
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/40"
+      >
+        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className="shrink-0 font-medium">{toolLabel(item.name)}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{summary}</span>
+        {item.steps > 0 && <span className="shrink-0 text-muted-foreground">{item.steps} steps</span>}
+        <ToolState state={state} />
+        <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", (open || pending) && "rotate-90")} />
+      </button>
+      {(open || pending) && (
+        <div className="space-y-2 border-t px-3 py-2.5 duration-150 animate-in fade-in-0">
+          <ToolInput name={item.name} input={item.input} />
+          {item.result && (
+            <div className="group/out relative">
+            <CopyButton
+              text={item.result.text}
+              label="Copy output"
+              className="absolute top-1 right-1 bg-background/80 opacity-0 backdrop-blur transition-opacity group-hover/out:opacity-100"
+            />
+            <pre
+              className={cn(
+                "max-h-64 overflow-auto rounded border bg-background/60 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words",
+                item.result.isError && "border-destructive/40 text-red-300",
+              )}
+            >
+              {clip(item.result.text, 6000) || "(no output)"}
+            </pre>
+            </div>
+          )}
+          {denied && item.approval?.message && <p className="text-muted-foreground">Declined: {item.approval.message}</p>}
+        </div>
+      )}
+      {pending && <ApprovalBar request={pending} onRespond={onRespond} />}
+    </div>
+  );
+}
+
+function ToolState({ state }: { state: "pending" | "running" | "done" | "error" | "denied" | "stopped" }) {
+  switch (state) {
+    case "pending":
+      return <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">Needs approval</span>;
+    case "running":
+      return <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />;
+    case "done":
+      return <Check className="size-3.5 shrink-0 text-emerald-500" />;
+    case "error":
+      return <X className="size-3.5 shrink-0 text-red-400" />;
+    case "denied":
+      return <Ban className="size-3.5 shrink-0 text-muted-foreground" />;
+    case "stopped":
+      return null;
+  }
+}
+
+function ToolInput({ name, input }: { name: string; input: Record<string, unknown> }) {
+  const s = (k: string) => (typeof input[k] === "string" ? (input[k] as string) : "");
+  const block = "max-h-72 overflow-auto rounded border bg-background/60 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words";
+  if (name === "Bash") {
+    return (
+      <div className="space-y-1">
+        {s("description") && <p className="text-muted-foreground">{s("description")}</p>}
+        <pre className={block}>$ {s("command")}</pre>
+      </div>
+    );
+  }
+  if (name === "Edit") return <Diff before={s("old_string")} after={s("new_string")} />;
+  if (name === "MultiEdit" && Array.isArray(input.edits)) {
+    return (
+      <div className="space-y-2">
+        {(input.edits as { old_string?: string; new_string?: string }[]).map((e, i) => (
+          <Diff key={i} before={e.old_string ?? ""} after={e.new_string ?? ""} />
+        ))}
+      </div>
+    );
+  }
+  if (name === "Write") return <pre className={block}>{clip(s("content"), 6000)}</pre>;
+  if (name === "Read" || name === "Glob" || name === "Grep" || name === "WebSearch" || name === "WebFetch") {
+    const extra = Object.entries(input).filter(([k]) => !["file_path", "pattern", "query", "url"].includes(k));
+    return extra.length ? <pre className={block}>{JSON.stringify(Object.fromEntries(extra), null, 2)}</pre> : null;
+  }
+  if (name === "Agent" || name === "Task") return <pre className={block}>{s("prompt")}</pre>;
+  if (name === "ExitPlanMode") return <Markdown text={s("plan")} className="max-h-[28rem] overflow-y-auto rounded border bg-background/60 p-3" />;
+  return <pre className={block}>{JSON.stringify(input, null, 2)}</pre>;
+}
+
+/** Old and new text of an edit: removed lines in red, added in green. */
+function Diff({ before, after }: { before: string; after: string }) {
+  const lines = (text: string) => (text ? text.split("\n") : []);
+  return (
+    <pre className="max-h-72 overflow-auto rounded border bg-background/60 py-1 font-mono text-[11px] leading-relaxed">
+      {lines(before).map((l, i) => (
+        <div key={`-${i}`} className="bg-red-500/10 px-2 text-red-300 whitespace-pre-wrap break-words">
+          <span className="mr-2 select-none opacity-60">-</span>
+          {l}
+        </div>
+      ))}
+      {lines(after).map((l, i) => (
+        <div key={`+${i}`} className="bg-emerald-500/10 px-2 text-emerald-300 whitespace-pre-wrap break-words">
+          <span className="mr-2 select-none opacity-60">+</span>
+          {l}
+        </div>
+      ))}
+    </pre>
+  );
+}
+
+function Todos({ input }: { input: Record<string, unknown> }) {
+  const todos = Array.isArray(input.todos) ? (input.todos as { content?: string; status?: string; activeForm?: string }[]) : [];
+  return (
+    <div className="rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+      <div className="mb-1.5 flex items-center gap-2 font-medium">
+        <ListChecks className="size-3.5 text-muted-foreground" /> Plan
+      </div>
+      <ul className="space-y-1">
+        {todos.map((t, i) => (
+          <li key={i} className="flex items-start gap-2">
+            <span
+              className={cn(
+                "mt-0.5 flex size-3.5 shrink-0 items-center justify-center rounded-full border",
+                t.status === "completed" && "border-emerald-500 bg-emerald-500/20",
+                t.status === "in_progress" && "border-sky-500",
+              )}
+            >
+              {t.status === "completed" && <Check className="size-2.5 text-emerald-400" />}
+              {t.status === "in_progress" && <span className="size-1.5 animate-pulse rounded-full bg-sky-400" />}
+            </span>
+            <span className={cn(t.status === "completed" && "text-muted-foreground line-through")}>
+              {t.status === "in_progress" ? (t.activeForm ?? t.content) : t.content}
+            </span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function ApprovalBar({ request, onRespond }: { request: ApprovalRequest; onRespond: (r: ApprovalRequest, d: ApprovalDecision) => void }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2 border-t border-amber-500/30 px-3 py-2">
+      <ShieldAlert className="size-3.5 shrink-0 text-amber-400" />
+      <span className="min-w-0 flex-1 text-foreground">
+        {request.toolName === "ExitPlanMode"
+          ? "Claude has a plan. Start working on it?"
+          : (request.title ?? `Allow ${toolLabel(request.toolName)}?`)}
+        {request.blockedPath && <span className="block text-muted-foreground">Outside the task folder: {request.blockedPath}</span>}
+      </span>
+      <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => onRespond(request, "deny")}>
+        {request.toolName === "ExitPlanMode" ? "Keep planning" : "Deny"}
+      </Button>
+      {request.canAlwaysAllow && request.toolName !== "ExitPlanMode" && (
+        <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => onRespond(request, "always")} title="Don't ask again for this in this chat">
+          Always allow
+        </Button>
+      )}
+      <Button size="sm" className="h-7 text-xs" autoFocus onClick={() => onRespond(request, "allow")}>
+        {request.toolName === "ExitPlanMode" ? "Approve plan" : "Allow"}
+      </Button>
+    </div>
+  );
+}
+
+// ── Message box ─────────────────────────────────────────────────────────────
+
+/** Commands the app handles itself, offered alongside Claude Code's. */
+const APP_COMMANDS: ChatCommand[] = [
+  { name: "rename", description: "Rename this chat (on its own: pick a name from the conversation)", argumentHint: "[name]" },
+];
+
+function Composer({
+  zoom,
+  draft,
+  setDraft,
+  files,
+  onRemoveFile,
+  onPasteFiles,
+  onPickFiles,
+  controls,
+  onCycleMode,
+  chatId,
+  disabled,
+  busy,
+  waiting,
+  onSend,
+  onStop,
+}: {
+  /** Model, effort and mode, under the box. */
+  controls?: ReactNode;
+  onCycleMode: () => void;
+  chatId?: string;
+  disabled: boolean;
+  busy: boolean;
+  waiting: boolean;
+  onSend: (text: string) => Promise<boolean>;
+  zoom: number;
+  draft: string;
+  setDraft: (d: string) => void;
+  files: PendingFile[];
+  onRemoveFile: (id: string) => void;
+  /** Where the cursor was, so the files' tags go there. */
+  onPasteFiles: (files: FileList, at: { start: number; end: number }) => void;
+  onPickFiles: () => void;
+  onStop: () => void;
+}) {
+  const ref = useRef<HTMLTextAreaElement>(null);
+
+  // The "/" menu: open while the box holds just "/word".
+  const [commands, setCommands] = useState<ChatCommand[] | null>(null);
+  const [loadingCommands, setLoadingCommands] = useState(false);
+  const [picked, setPicked] = useState(0);
+  const [dismissed, setDismissed] = useState<string | null>(null);
+  const slash = /^\/(\S*)$/.exec(draft);
+  const menuOpen = !!slash && dismissed !== draft && !disabled;
+  const q = slash?.[1].toLowerCase() ?? "";
+  const matches = useMemo(() => {
+    if (!menuOpen) return [];
+    const all = [...APP_COMMANDS, ...(commands ?? []).filter((c) => !APP_COMMANDS.some((a) => a.name === c.name))];
+    const score = (c: ChatCommand) => {
+      const names = [c.name, ...(c.aliases ?? [])].map((n) => n.toLowerCase());
+      if (names.some((n) => n.startsWith(q))) return 0;
+      if (names.some((n) => n.includes(q))) return 1;
+      return c.description.toLowerCase().includes(q) ? 2 : -1;
+    };
+    return all
+      .map((c) => ({ c, s: q ? score(c) : 0 }))
+      .filter((x) => x.s >= 0)
+      .sort((a, b) => a.s - b.s)
+      .map((x) => x.c);
+  }, [menuOpen, commands, q]);
+
+  // Ask Claude Code for its commands the first time the menu opens.
+  useEffect(() => {
+    if (!menuOpen || commands || loadingCommands || !chatId) return;
+    setLoadingCommands(true);
+    daemon
+      .chatCommands(chatId)
+      .then(setCommands)
+      .catch(() => setCommands([]))
+      .finally(() => setLoadingCommands(false));
+  }, [menuOpen, commands, loadingCommands, chatId]);
+  useEffect(() => setPicked(0), [q]);
+
+  const choose = (c: ChatCommand, run: boolean) => {
+    if (run && !c.argumentHint) void submit(`/${c.name}`);
+    else setDraft(`/${c.name} `);
+    ref.current?.focus();
+  };
+
+
+  const submit = async (override?: string) => {
+    const text = (override ?? draft).trim();
+    if ((!text && !files.length) || disabled) return;
+    setDraft("");
+    if (!(await onSend(text))) setDraft(text);
+  };
+
+  // Keep focus in the box after sending, like a messenger.
+  useEffect(() => {
+    if (!busy) return;
+    const el = ref.current;
+    if (el && document.activeElement === document.body) el.focus();
+  }, [busy]);
+
+  const showStop = busy && !draft.trim() && !files.length;
+  // Text metrics for the typing area, scaled by zoom (see the grid below).
+  const typing = { fontSize: 14 * zoom, lineHeight: `${20 * zoom}px`, padding: 6 * zoom, minHeight: 32 * zoom };
+  const placeholder = waiting
+    ? "Tell Claude what to do instead (declines the request)…"
+    : busy
+      ? "Add a follow-up (sent when Claude is ready)…"
+      : "Message Claude… (/ for commands, ⇧↩ for a new line)";
+  return (
+    <div className="shrink-0 border-t px-3 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
+      {/* One box, like Claude's apps: files on top, the text, then a row with attach, settings and send. */}
+      <div
+        className={cn(
+          "relative mx-auto max-w-3xl rounded-xl border border-input bg-transparent transition-colors focus-within:border-sky-500/70 dark:bg-input/30",
+          disabled && "opacity-50",
+        )}
+      >
+        {menuOpen && (
+          <CommandMenu
+            commands={matches}
+            picked={Math.min(picked, Math.max(0, matches.length - 1))}
+            loading={loadingCommands}
+            onPick={(c) => choose(c, true)}
+            onHover={setPicked}
+          />
+        )}
+        <PendingFiles files={files} onRemove={onRemoveFile} />
+        <div className="flex items-end gap-1 p-1.5">
+          <button
+            onClick={onPickFiles}
+            disabled={disabled}
+            title="Attach files (or paste, or drag them onto the chat)"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Paperclip className="size-4" />
+          </button>
+        {/* Grows with the text without measuring it: an invisible copy of the text sets
+            the height (measuring breaks under ⌘+ / ⌘− zoom). Scrolls past 15 lines. */}
+        <div
+          className="grid min-w-0 flex-1 overflow-hidden *:col-start-1 *:row-start-1"
+          // WebKit lays out a textarea wrongly under CSS zoom (offset text, scrollbars), so
+          // this part cancels the box's zoom and scales its text and spacing directly.
+          style={{ zoom: 1 / zoom, maxHeight: 240 * zoom }}
+        >
+          <div aria-hidden className="invisible break-words whitespace-pre-wrap" style={typing}>
+            {(draft || placeholder) + " "}
+          </div>
+        <textarea
+          ref={ref}
+          onPaste={(e) => {
+            // Pasted files (e.g. a screenshot) become attachments; pasted text stays text.
+            if (e.clipboardData.files.length) {
+              e.preventDefault();
+              onPasteFiles(e.clipboardData.files, { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd });
+            }
+          }}
+          value={draft}
+          rows={1}
+          disabled={disabled}
+          onChange={(e) => setDraft(e.target.value)}
+          onKeyDown={(e) => {
+            if (menuOpen && matches.length) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                const n = matches.length;
+                setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
+                return;
+              }
+              if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
+                e.preventDefault();
+                choose(matches[Math.min(picked, matches.length - 1)], e.key === "Enter");
+                return;
+              }
+            }
+            if (e.key === "Tab" && e.shiftKey) {
+              // Like Claude Code: ⇧Tab cycles the permission mode.
+              e.preventDefault();
+              onCycleMode();
+              return;
+            }
+            if (menuOpen && e.key === "Escape") {
+              e.preventDefault();
+              setDismissed(draft);
+              return;
+            }
+            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void submit();
+            } else if (e.key === "Escape" && busy && !draft) {
+              e.preventDefault();
+              onStop();
+            }
+          }}
+          placeholder={placeholder}
+          style={typing}
+          className="block h-full w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto bg-transparent break-words outline-none placeholder:text-muted-foreground"
+        />
+        </div>
+          {showStop ? (
+            <Button size="icon" variant="secondary" className="size-8 shrink-0 rounded-lg" onClick={onStop} title="Stop (Esc)">
+              <Square className="size-3 fill-current" />
+            </Button>
+          ) : (
+            <Button
+              size="icon"
+              className="size-8 shrink-0 rounded-lg"
+              onClick={() => void submit()}
+              disabled={(!draft.trim() && !files.length) || disabled}
+              title="Send (↩)"
+            >
+              <ArrowUp className="size-4" />
+            </Button>
+          )}
+        </div>
+      </div>
+      {/* Model, effort and mode, under the box. */}
+      <div className="mx-auto mt-1 max-w-3xl">{controls}</div>
+    </div>
+  );
+}
+
+/** The "/" menu above the message box. */
+function CommandMenu({
+  commands,
+  picked,
+  loading,
+  onPick,
+  onHover,
+}: {
+  commands: ChatCommand[];
+  picked: number;
+  loading: boolean;
+  onPick: (c: ChatCommand) => void;
+  onHover: (i: number) => void;
+}) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    list.current?.querySelector(`[data-index="${picked}"]`)?.scrollIntoView({ block: "nearest" });
+  }, [picked]);
+  return (
+    <div className="absolute inset-x-0 bottom-full z-30 mb-2 overflow-hidden rounded-lg border bg-popover shadow-lg duration-150 animate-in fade-in-0 slide-in-from-bottom-1">
+      <div ref={list} className="max-h-72 overflow-y-auto p-1">
+        {commands.map((c, i) => (
+          <button
+            key={c.name}
+            data-index={i}
+            // mousedown, so the box keeps focus
+            onMouseDown={(e) => {
+              e.preventDefault();
+              onPick(c);
+            }}
+            onMouseMove={() => i !== picked && onHover(i)}
+            className={cn(
+              "flex w-full min-w-0 items-baseline gap-2 rounded-md px-2 py-1.5 text-left text-xs",
+              i === picked && "bg-muted",
+            )}
+          >
+            <span className="shrink-0 font-mono text-foreground">/{c.name}</span>
+            {c.argumentHint && <span className="shrink-0 font-mono text-muted-foreground/70">{c.argumentHint}</span>}
+            <span className="min-w-0 flex-1 truncate text-muted-foreground">{c.description}</span>
+          </button>
+        ))}
+        {loading && (
+          <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" /> Loading Claude's commands and skills…
+          </div>
+        )}
+        {!loading && commands.length === 0 && <div className="px-2 py-1.5 text-xs text-muted-foreground">No matching commands.</div>}
+      </div>
+      <div className="border-t px-2.5 py-1 text-[10px] text-muted-foreground">↑↓ to choose · ↩ to run · Tab to add arguments · Esc to close</div>
+    </div>
+  );
+}
+
+/** Built-in commands' output may carry terminal colour codes. */
+function stripAnsi(text: string): string {
+  return text.replace(/\u001b\[[0-9;?]*[A-Za-z]/g, "");
+}
+
+function clip(text: string, max: number): string {
+  return text.length > max ? `${text.slice(0, max)}\n… (${(text.length - max).toLocaleString()} more characters)` : text;
+}

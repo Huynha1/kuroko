@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
+import type { ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -25,6 +25,8 @@ export const daemon = {
   setTaskLabel: (taskId: string, label: TaskLabel | null) => request<void>("tasks.setLabel", { taskId, label }),
   /** Create the task's branch in any repo that now has changes (done every 10 s anyway). */
   syncBranches: (taskId: string) => request<boolean>("tasks.syncBranches", { taskId }),
+  /** Completed tasks move to the sidebar's Completed section and delete themselves after a week. */
+  setTaskCompleted: (taskId: string, completed: boolean) => request<void>("tasks.setCompleted", { taskId, completed }),
   setTaskUrgent: (taskId: string, urgent: boolean) => request<void>("tasks.setUrgent", { taskId, urgent }),
   setAppearance: (kind: "task" | "project", id: string, icon: string | null, color: string | null) =>
     request<void>("appearance.set", { kind, id, icon, color }),
@@ -35,6 +37,33 @@ export const daemon = {
   createTerminal: (taskId: string) => request<string>("terminals.create", { taskId }),
   attachTerminal: (taskId: string, session: string) => request<string[]>("terminals.attach", { taskId, session }),
   closeTerminal: (taskId: string, session: string) => request<void>("terminals.close", { taskId, session }),
+  /** The chat behind a tab ("main" for the task's first chat), created on first use. */
+  openChat: (taskId: string, tabKey: string) => request<Chat>("chats.open", { taskId, tabKey }),
+  chatHistory: (chatId: string, afterSeq = 0) => request<ChatEntry[]>("chats.history", { chatId, afterSeq }),
+  sendMessage: (chatId: string, text: string, attachments: AttachmentInput[] = []) =>
+    request<void>("chats.send", { chatId, text, attachments }),
+  /** An attached file's bytes (base64), by its path inside the task folder. */
+  chatAttachment: (chatId: string, relPath: string) =>
+    request<{ mediaType: string; data: string }>("chats.attachment", { chatId, relPath }),
+  interruptChat: (chatId: string) => request<void>("chats.interrupt", { chatId }),
+  /** `answers`: for Claude's questions, question text → the chosen option(s) or the user's own answer. */
+  respondToApproval: (chatId: string, requestId: string, decision: ApprovalDecision, message?: string, answers?: Record<string, string>) =>
+    request<void>("chats.respond", { chatId, requestId, decision, message, answers }),
+  /** An empty title goes back to the automatic one. */
+  renameChat: (chatId: string, title: string) => request<void>("chats.rename", { chatId, title }),
+  /** Claude Code's slash commands for this chat (starts its process if needed; no tokens). */
+  chatCommands: (chatId: string) => request<ChatCommand[]>("chats.commands", { chatId }),
+  /** Models this chat can use (starts its process if needed; no tokens). */
+  chatModels: (chatId: string) => request<ChatModel[]>("chats.models", { chatId }),
+  /** null: Claude Code's default. */
+  setChatModel: (chatId: string, model: string | null) => request<void>("chats.setModel", { chatId, model }),
+  setChatMode: (chatId: string, mode: ChatMode) => request<void>("chats.setMode", { chatId, mode }),
+  setChatEffort: (chatId: string, effort: Effort | null) => request<void>("chats.setEffort", { chatId, effort }),
+  regenerateChatTitle: (chatId: string) => request<string | null>("chats.regenerateTitle", { chatId }),
+  regenerateTaskTitle: (taskId: string) => request<Task>("tasks.regenerateTitle", { taskId }),
+  /** Its tab closed: stop the agent, keep the history. */
+  closeChat: (chatId: string) => request<void>("chats.close", { chatId }),
+  removeChat: (chatId: string) => request<void>("chats.remove", { chatId }),
 };
 
 /** Attach to a task's tmux session from any terminal. */
@@ -57,4 +86,16 @@ export function previewTaskName(title: string): string {
     return (rest ? `${key}-${rest}` : key).slice(0, 60);
   }
   return slug(title);
+}
+
+/** Completed tasks delete themselves this long after being completed (mirrors the daemon). */
+export const COMPLETED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+
+/** "Deletes in 6 days" / "Deletes today" for a completed task. */
+export function deletesIn(completedAt: string): string {
+  const left = Date.parse(completedAt) + COMPLETED_TTL_MS - Date.now();
+  const days = Math.ceil(left / 86_400_000);
+  if (left <= 0) return "Deletes soon";
+  if (days <= 1) return "Deletes within a day";
+  return `Deletes in ${days} days`;
 }

@@ -34,6 +34,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     items: [
       ["⌘T", "New tab like the focused one (chat, terminal or browser)"],
       ["⌘W", "Close the tab (the main chat can't be closed)"],
+      ["⌘⇧T", "Reopen the chat closed last (with its history)"],
       ["⌘1 … ⌘8", "Go to that tab in the focused pane"],
       ["⌘9", "Go to the last tab"],
       ["⌘⇧[  ⌘⇧]", "Previous / next tab"],
@@ -47,6 +48,19 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘⇧D", "Split down"],
       ["⌘⇧↩", "Maximize or restore the pane"],
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
+      ["⌘+  ⌘−", "Zoom the focused tab in or out (chat, terminal or web page)"],
+      ["⌘0", "Reset the zoom to 100%"],
+    ],
+  },
+  {
+    group: "Chat",
+    items: [
+      ["↩", "Send (while Claude works: queue a follow-up)"],
+      ["⇧↩", "New line"],
+      ["/", "Commands and skills"],
+      ["⇧Tab", "Cycle the mode: Auto, Manual, Accept edits, Plan"],
+      ["Esc", "Stop Claude (in an empty message box)"],
+      ["Double-click", "On a chat tab: rename it"],
     ],
   },
   {

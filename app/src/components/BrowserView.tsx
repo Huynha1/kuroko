@@ -91,6 +91,7 @@ function coveredByOverlay(r: DOMRect): boolean {
  * explains that the dev server isn't running and keeps checking.
  */
 export function BrowserView({
+  zoom = 1,
   browserId,
   url,
   port,
@@ -98,6 +99,8 @@ export function BrowserView({
   onTitle,
   onPageFocus,
 }: {
+  /** Page zoom (1 = 100%), ⌘+ / ⌘−. */
+  zoom?: number;
   browserId: string;
   url: string;
   port: number;
@@ -137,6 +140,12 @@ export function BrowserView({
 
   const hasPage = target !== "";
 
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => {
+    if (isNative() && opened.current) void invoke("browser_set_zoom", { id: instance.current, scale: zoom }).catch(() => {});
+  }, [zoom]);
+
   // ── Native webview: created once there's a page, closed with the tab ───────
   useEffect(() => {
     if (!isNative() || !hasPage) return;
@@ -157,6 +166,7 @@ export function BrowserView({
         else {
           opened.current = true;
           liveViews.add(id);
+          if (zoomRef.current !== 1) void invoke("browser_set_zoom", { id, scale: zoomRef.current }).catch(() => {});
         }
       })
       .catch((err) => console.error("[browser] open failed", err));

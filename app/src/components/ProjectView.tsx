@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { FolderOpen, Plus, Trash2 } from "lucide-react";
+import { Check, FolderOpen, Loader2, Plus, Trash2 } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -18,10 +18,12 @@ interface Props {
   onOpenTask: (id: string) => void;
   onNewTask: () => void;
   onRemoved: () => void;
+  /** Opens the icon and colour picker. */
+  onEditAppearance: () => void;
   onError: (message: string) => void;
 }
 
-export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRemoved, onError }: Props) {
+export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRemoved, onEditAppearance, onError }: Props) {
   const projectTasks = tasks.filter((t) => t.projectId === project.id);
   const [title, setTitle] = useState(project.title);
   const [notes, setNotes] = useState<string | null>(null);
@@ -47,17 +49,40 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
   const dirty = notes !== null && notes !== savedNotes;
 
   const saveNotes = async () => {
-    if (notes === null) return;
+    if (notes === null || !dirty) return;
+    const text = notes;
     setSaving(true);
     try {
-      await daemon.setProjectNotes(project.id, notes);
-      setSavedNotes(notes);
+      await daemon.setProjectNotes(project.id, text);
+      setSavedNotes(text);
     } catch (err) {
       onError(errorText(err));
     } finally {
       setSaving(false);
     }
   };
+
+  // Saves by itself a moment after you stop typing (and on leaving the box or ⌘S).
+  const saveRef = useRef(saveNotes);
+  saveRef.current = saveNotes;
+  useEffect(() => {
+    if (!dirty) return;
+    const t = setTimeout(() => void saveRef.current(), 800);
+    return () => clearTimeout(t);
+  }, [notes, dirty]);
+  // Leaving the project with changes still waiting: save them to that project.
+  // (Read from what was last on screen, which still belongs to the old project.)
+  const shown = useRef({ projectId: project.id, notes, savedNotes });
+  useEffect(() => {
+    shown.current = { projectId: project.id, notes, savedNotes };
+  });
+  useEffect(() => {
+    const id = project.id;
+    return () => {
+      const { projectId, notes: n, savedNotes: saved } = shown.current;
+      if (projectId === id && n !== null && n !== saved) void daemon.setProjectNotes(id, n).catch(() => {});
+    };
+  }, [project.id]);
 
   const saveTitle = async () => {
     if (title.trim() && title.trim() !== project.title) {
@@ -82,7 +107,13 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
-        <ItemIcon icon={project.icon} color={project.color} className="size-4" />
+        <button
+          onClick={onEditAppearance}
+          title="Icon and colour"
+          className="-mr-1.5 flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted"
+        >
+          <ItemIcon icon={project.icon} color={project.color} className="size-4" />
+        </button>
         <Input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -113,22 +144,32 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto max-w-3xl space-y-4 p-6">
           {/* Shared instructions */}
-          <div className="rounded-lg border">
-            <div className="flex items-center justify-between border-b px-4 py-2">
-              <div>
+          <div className="overflow-hidden rounded-lg border transition-colors focus-within:border-sky-500/50">
+            <div className="flex items-center gap-4 border-b bg-muted/20 px-4 py-2.5">
+              <div className="min-w-0 flex-1">
                 <div className="text-sm font-medium">Shared instructions</div>
                 <div className="text-xs text-muted-foreground">
-                  Every agent in this project reads this (CLAUDE.md in the project folder).
+                  Every agent in this project reads this (<code className="font-mono">CLAUDE.md</code> in the project folder).
                 </div>
               </div>
-              <Button size="sm" className="h-7 text-xs" disabled={!dirty || saving} onClick={saveNotes}>
-                {saving ? "Saving…" : dirty ? "Save" : "Saved"}
-              </Button>
+              {/* Saves itself; this only says where things stand. */}
+              <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground" title="Saves automatically · ⌘S saves now">
+                {saving ? (
+                  <><Loader2 className="size-3.5 animate-spin" /> Saving…</>
+                ) : dirty ? (
+                  <><span className="size-1.5 rounded-full bg-amber-400" /> Edited</>
+                ) : notes !== null ? (
+                  <span key="saved" className="flex items-center gap-1.5 duration-200 animate-in fade-in-0">
+                    <Check className="size-3.5 text-emerald-500" /> Saved
+                  </span>
+                ) : null}
+              </span>
             </div>
             <Textarea
               value={notes ?? ""}
               disabled={notes === null}
               onChange={(e) => setNotes(e.target.value)}
+              onBlur={() => void saveNotes()}
               onKeyDown={(e) => {
                 if (e.metaKey && e.key === "s") {
                   e.preventDefault();
@@ -136,7 +177,7 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
                 }
               }}
               placeholder={notes === null ? "Loading…" : ""}
-              className="min-h-64 resize-y rounded-none border-0 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
+              className="min-h-64 resize-y rounded-none border-0 px-4 py-3 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
             />
           </div>
 

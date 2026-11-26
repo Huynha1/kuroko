@@ -1,0 +1,594 @@
+// Agent chats: each chat tab is its own Claude session, run through the Agent
+// SDK in the task folder (so it sees every repo, the task's CLAUDE.md and the
+// project's). Uses the Claude login, like the `claude` CLI.
+//
+// While a chat is in use, one SDK process stays open for it: messages are fed
+// in as a stream, so follow-ups go to the same process (cheap: no new setup,
+// cached context). After a while without activity the process is closed; the
+// next message resumes the session from disk.
+//
+// Everything the agent does is stored in chat_events, so the app can show the
+// history again after a reload, and pushed to the app as it happens.
+
+import { randomUUID } from "node:crypto";
+import { existsSync } from "node:fs";
+import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import * as db from "./db.ts";
+import { errorMessage } from "./exec.ts";
+import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminalTools.ts";
+import { generateTitle } from "./titles.ts";
+import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
+import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type Task, type TaskStatus } from "./protocol.ts";
+
+/** Close a chat's SDK process after this long without activity (resumed on the next message). */
+const IDLE_CLOSE_MS = 15 * 60_000;
+
+/** SDK messages worth keeping in the history. The rest (hooks, progress…) only matter live. */
+const STORED_TYPES = new Set(["assistant", "user", "result"]);
+const STORED_SYSTEM = new Set(["init", "compact_boundary", "api_retry", "local_command_output"]);
+
+/**
+ * Commands that only work in Claude Code's own terminal UI (pickers, settings
+ * screens, quitting): not offered in the chat box. The session also reports its
+ * own list of these, which is added when known.
+ */
+const TERMINAL_ONLY = new Set([
+  "exit", "quit", "config", "settings", "theme", "vim", "terminal-setup", "statusline", "login", "logout",
+  "ide", "resume", "permissions", "allowed-tools", "agents", "mcp", "plugin", "plugins", "hooks", "doctor",
+  "model", "output-style", "memory", "add-dir", "install-github-app", "bug", "feedback", "upgrade", "release-notes",
+  "rename", "export", "copy", "fast", "keybindings", "privacy-settings", "rewind", "status", "tasks", "todos",
+  "heapdump", "color", "focus", "auto-mode-setup",
+]);
+
+interface Listener {
+  entry(chatId: string, entry: ChatEntry): void;
+  stream(chatId: string, stream: unknown): void;
+  /** Chats, approvals or a task's status changed: push a new snapshot. */
+  changed(): void;
+  /** A task's first chat got its title: name the task too if it has no real title yet. */
+  nameTask(taskId: string, title: string): void;
+}
+
+let listener: Listener = { entry() {}, stream() {}, changed() {}, nameTask() {} };
+export function setChatListener(l: Listener) {
+  listener = l;
+}
+
+interface Pending {
+  request: ApprovalRequest;
+  suggestions: PermissionUpdate[] | undefined;
+  input: Record<string, unknown>;
+  resolve: (r: PermissionResult) => void;
+}
+
+/** A chat's open SDK process. */
+interface Live {
+  query: Query;
+  inbox: Inbox;
+  idleTimer: NodeJS.Timeout | null;
+  /** Set when we closed it on purpose (idle, removed, stopped): not an error. */
+  closing: boolean;
+  /** The user pressed Stop: the turn's error result is expected, not a failure. */
+  interrupted: boolean;
+  /** Commands the session says only work in a terminal. */
+  terminalCommands: Set<string>;
+}
+
+const live = new Map<string, Live>();
+const pending = new Map<string, Pending>();
+/** Chats and tasks whose title is being written. */
+const namingNow = new Set<string>();
+
+export function naming(): string[] {
+  return [...namingNow];
+}
+
+/** Runs a title request, marking the chat (and task) as being named meanwhile. */
+async function whileNaming<T>(ids: string[], fn: () => Promise<T>): Promise<T> {
+  for (const id of ids) namingNow.add(id);
+  listener.changed();
+  try {
+    return await fn();
+  } finally {
+    for (const id of ids) namingNow.delete(id);
+    listener.changed();
+  }
+}
+
+/** User messages, fed to the SDK one at a time as they're sent. */
+class Inbox implements AsyncIterable<SDKUserMessage> {
+  private items: SDKUserMessage[] = [];
+  private waiting: ((r: IteratorResult<SDKUserMessage>) => void) | null = null;
+  private done = false;
+
+  /** A plain message, or content blocks (text plus images and documents). */
+  push(content: string | unknown[]) {
+    const msg = { type: "user", message: { role: "user", content }, parent_tool_use_id: null } as SDKUserMessage;
+    if (this.waiting) {
+      this.waiting({ value: msg, done: false });
+      this.waiting = null;
+    } else this.items.push(msg);
+  }
+
+  end() {
+    this.done = true;
+    this.waiting?.({ value: undefined, done: true });
+    this.waiting = null;
+  }
+
+  [Symbol.asyncIterator](): AsyncIterator<SDKUserMessage> {
+    return {
+      next: () => {
+        const item = this.items.shift();
+        if (item) return Promise.resolve({ value: item, done: false });
+        if (this.done) return Promise.resolve({ value: undefined, done: true });
+        return new Promise((resolve) => (this.waiting = resolve));
+      },
+    };
+  }
+}
+
+// ── Public API ──────────────────────────────────────────────────────────────
+
+export function approvals(): ApprovalRequest[] {
+  return [...pending.values()].map((p) => p.request);
+}
+
+/** The chat behind a tab, created on first use. */
+export function openChat(taskId: string, tabKey: string): Chat {
+  if (!db.getTask(taskId)) throw new Error("Task not found");
+  if (!/^[A-Za-z0-9_:-]{1,64}$/.test(tabKey)) throw new Error("invalid tab key");
+  const existing = db.findChat(taskId, tabKey);
+  if (existing) return existing;
+  const now = new Date().toISOString();
+  const chat: Chat = {
+    id: randomUUID(),
+    taskId,
+    tabKey,
+    title: null,
+    titleByUser: false,
+    sessionId: null,
+    model: null,
+    permissionMode: "default",
+    effort: null,
+    status: "idle",
+    error: null,
+    createdAt: now,
+    updatedAt: now,
+  };
+  db.insertChat(chat);
+  listener.changed();
+  return chat;
+}
+
+export function history(chatId: string, afterSeq = 0): ChatEntry[] {
+  requireChat(chatId);
+  return db.chatHistory(chatId, afterSeq);
+}
+
+/** Sends a message: starts (or resumes) the agent, or queues it as a follow-up if it's busy. */
+export function send(chatId: string, text: string, files: AttachmentInput[] = []) {
+  const chat = requireChat(chatId);
+  const task = db.getTask(chat.taskId);
+  if (!task) throw new Error("Task not found");
+  if (!existsSync(task.folderPath)) throw new Error("The task's folder is missing.");
+  if (!text.trim() && !files.length) throw new Error("Message is empty");
+
+  // Working in a completed task again reopens it.
+  if (task.completedAt) {
+    db.setTaskCompleted(task.id, null);
+    listener.changed();
+  }
+  const { saved, bytes } = files.length ? saveAttachments(task.folderPath, files) : { saved: [], bytes: [] };
+  record(chatId, "user", saved.length ? { text, attachments: saved } : { text });
+  if (!chat.title && !chat.titleByUser && !chat.sessionId) {
+    void autoTitle(chat, text.trim() || `(sent ${files.length} file${files.length === 1 ? "" : "s"})`);
+  }
+  const session = live.get(chatId) ?? start(chat, task);
+  clearIdle(session);
+  session.inbox.push(saved.length ? messageContent(text, saved, bytes) : text);
+  refreshStatus(chatId);
+}
+
+/** An attachment of this chat's task, to show in the app. */
+export function attachment(chatId: string, relPath: string) {
+  const task = db.getTask(requireChat(chatId).taskId);
+  if (!task) throw new Error("Task not found");
+  return readAttachment(task.folderPath, relPath);
+}
+
+/** Stops the current turn. Waiting approvals are denied; the session stays open for the next message. */
+export async function interrupt(chatId: string) {
+  requireChat(chatId);
+  const session = live.get(chatId);
+  denyPending(chatId, "The user stopped the agent.");
+  if (!session) return;
+  session.interrupted = true;
+  await session.query.interrupt().catch(() => {});
+  record(chatId, "notice", { message: "Stopped." });
+}
+
+/**
+ * Answers a waiting request. `answers` is for Claude's questions (AskUserQuestion):
+ * question text → chosen option label(s) or the user's own answer.
+ */
+export function respond(chatId: string, requestId: string, decision: ApprovalDecision, message?: string, answers?: Record<string, string>) {
+  const p = pending.get(requestId);
+  if (!p || p.request.chatId !== chatId) throw new Error("That request is no longer waiting.");
+  pending.delete(requestId);
+  if (decision === "deny") {
+    p.resolve({ behavior: "deny", message: message?.trim() || "The user declined this action." });
+  } else {
+    p.resolve({
+      behavior: "allow",
+      updatedInput: answers ? { ...p.input, answers } : p.input,
+      ...(decision === "always" && p.suggestions ? { updatedPermissions: p.suggestions } : {}),
+    });
+  }
+  record(chatId, "approval_result", { requestId, decision, message: message ?? null, answers: answers ?? null });
+  refreshStatus(chatId);
+}
+
+/** Names a chat after its first message (in the background; a failure just leaves "Chat"). */
+async function autoTitle(chat: Chat, firstMessage: string) {
+  const task = db.getTask(chat.taskId);
+  if (!task) return;
+  const namesTask = chat.tabKey === "main" && task.title === NEW_CHAT_TITLE;
+  try {
+    const title = await whileNaming(namesTask ? [chat.id, task.id] : [chat.id], () =>
+      generateTitle(`User: ${firstMessage}`, task.folderPath),
+    );
+    const now = db.getChat(chat.id);
+    if (!title || !now || now.titleByUser) return;
+    db.setChatTitle(chat.id, title, false);
+    listener.changed();
+    if (chat.tabKey === "main") listener.nameTask(chat.taskId, title);
+  } catch (err) {
+    console.error("[titles]", errorMessage(err));
+  }
+}
+
+/** A fresh title from the conversation so far (the user's messages and Claude's latest reply). */
+export async function regenerateTitle(chatId: string): Promise<string | null> {
+  const chat = requireChat(chatId);
+  const task = db.getTask(chat.taskId);
+  if (!task) throw new Error("Task not found");
+  const summary = conversationSummary(chatId);
+  if (!summary) throw new Error("There's nothing in this chat to name it after yet.");
+  const title = await whileNaming([chatId], () => generateTitle(summary, task.folderPath));
+  if (title) {
+    db.setChatTitle(chatId, title, false);
+    listener.changed();
+  }
+  return title;
+}
+
+/** A task's title from its conversations: the main chat, or else the first chat with messages. */
+export async function regenerateTaskTitle(taskId: string): Promise<string> {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  const chats = db.chatsOfTask(taskId).sort((a, b) => (a.tabKey === "main" ? -1 : b.tabKey === "main" ? 1 : 0));
+  const summary = chats.map((c) => conversationSummary(c.id)).find(Boolean);
+  if (!summary) throw new Error("This task has no conversation to name it after yet.");
+  const title = await whileNaming([taskId], () => generateTitle(summary, task.folderPath));
+  if (!title) throw new Error("Couldn't come up with a title. Try again.");
+  return title;
+}
+
+function conversationSummary(chatId: string): string {
+  const parts: string[] = [];
+  let lastReply = "";
+  for (const e of db.chatHistory(chatId)) {
+    if (e.kind === "user" && parts.length < 4) parts.push(`User: ${(e.data as { text: string }).text.slice(0, 600)}`);
+    const d = e.data as { type?: string; parent_tool_use_id?: string | null; message?: { content?: unknown } };
+    if (e.kind === "sdk" && d.type === "assistant" && !d.parent_tool_use_id && Array.isArray(d.message?.content)) {
+      const t = (d.message.content as { type: string; text?: string }[]).filter((b) => b.type === "text").map((b) => b.text).join(" ");
+      if (t.trim()) lastReply = t;
+    }
+  }
+  if (!parts.length) return "";
+  if (lastReply) parts.push(`Agent: ${lastReply.slice(0, 600)}`);
+  return parts.join("\n\n");
+}
+
+/**
+ * The slash commands this chat's agent understands (skills, custom commands,
+ * built-ins). Starts its process if needed: that costs no tokens until a
+ * message is sent, and the process is then ready for one.
+ */
+export async function commands(chatId: string): Promise<ChatCommand[]> {
+  const session = ensureLive(chatId);
+  const list = await session.query.supportedCommands();
+  const hidden = session.terminalCommands;
+  return list
+    .filter((c) => !c.name.startsWith("_") && !TERMINAL_ONLY.has(c.name) && !hidden.has(c.name))
+    .map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint, aliases: c.aliases }));
+}
+
+/** The models this chat can use, as Claude Code lists them (first: its default). */
+export async function models(chatId: string): Promise<ChatModel[]> {
+  const list = await ensureLive(chatId).query.supportedModels();
+  return list.map((m) => ({
+    value: m.value,
+    displayName: m.displayName,
+    description: m.description,
+    efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []) : [],
+    supportsAutoMode: m.supportsAutoMode ?? false,
+  }));
+}
+
+/** Changes how tool use is approved; a running session switches straight away. */
+export async function setMode(chatId: string, mode: ChatMode) {
+  requireChat(chatId);
+  const session = live.get(chatId);
+  let now: string | undefined = mode;
+  if (session) now = (await session.query.setPermissionMode(mode))?.mode ?? mode;
+  db.setChatMode(chatId, isChatMode(now) ? now : mode);
+  listener.changed();
+}
+
+/** Changes the reasoning effort (null: the model's default), from the next reply. */
+export async function setEffort(chatId: string, effort: Effort | null) {
+  requireChat(chatId);
+  db.setChatEffort(chatId, effort);
+  listener.changed();
+  await live.get(chatId)?.query.applyFlagSettings({ effortLevel: effort });
+}
+
+const isChatMode = (m: unknown): m is ChatMode => CHAT_MODES.includes(m as ChatMode);
+
+/** Picks the chat's model (null: Claude Code's default). A running session switches from its next reply. */
+export async function setModel(chatId: string, model: string | null) {
+  requireChat(chatId);
+  db.setChatModel(chatId, model);
+  listener.changed();
+  await live.get(chatId)?.query.setModel(model ?? undefined);
+}
+
+/** The chat's process, started (without sending anything, so no tokens) if it isn't running. */
+function ensureLive(chatId: string): Live {
+  const chat = requireChat(chatId);
+  const task = db.getTask(chat.taskId);
+  if (!task) throw new Error("Task not found");
+  let session = live.get(chatId);
+  if (!session) {
+    session = start(chat, task);
+    armIdle(chatId, session);
+  }
+  return session;
+}
+
+export function rename(chatId: string, title: string) {
+  requireChat(chatId);
+  const t = title.trim().slice(0, 120);
+  db.setChatTitle(chatId, t || null, !!t);
+  listener.changed();
+}
+
+/** Its tab was closed: end the agent process but keep the history (the tab can come back later). */
+export function closeChat(chatId: string) {
+  const chat = requireChat(chatId);
+  close(chatId);
+  db.touchChat(chatId); // "recently closed" is sorted by this
+  listener.changed();
+  if (chat.status === "running" || chat.status === "needs_approval") {
+    record(chatId, "notice", { message: "Stopped: the chat was closed." });
+    setStatus(chatId, "idle");
+  }
+}
+
+/** Deletes a chat and its history (the Claude session file stays in ~/.claude). */
+export function remove(chatId: string) {
+  requireChat(chatId);
+  close(chatId);
+  db.deleteChat(chatId);
+  listener.changed();
+}
+
+/** Ends every chat process of a task (before it's removed or moved: its folder changes). */
+export function closeTask(taskId: string) {
+  for (const chat of db.chatsOfTask(taskId)) close(chat.id);
+}
+
+/** After a daemon restart nothing is running any more: say so in the chats that were busy. */
+export function recover() {
+  for (const chat of db.listChats()) {
+    if (chat.status === "running" || chat.status === "needs_approval") {
+      db.appendChatEntry(chat.id, "notice", { message: "Interrupted: the background process restarted." });
+      db.setChatStatus(chat.id, "idle");
+    }
+  }
+  for (const task of db.listTasks()) syncTaskStatus(task);
+}
+
+export function shutdownAll() {
+  for (const id of [...live.keys()]) close(id);
+}
+
+// ── Running the agent ───────────────────────────────────────────────────────
+
+function start(chat: Chat, task: Task): Live {
+  const inbox = new Inbox();
+  const chatId = chat.id;
+  const q = query({
+    prompt: inbox,
+    options: {
+      cwd: task.folderPath,
+      resume: chat.sessionId ?? undefined,
+      model: chat.model ?? undefined,
+      includePartialMessages: true,
+      permissionMode: chat.permissionMode,
+      effort: chat.effort ?? undefined,
+      // The task's terminals: reading them is allowed, running commands asks first.
+      mcpServers: { [TERMINAL_SERVER]: terminalServer(task.id) },
+      allowedTools: TERMINAL_READ_TOOLS,
+      env: { ...process.env, PORT: String(task.port) },
+      canUseTool: (toolName, input, opts) =>
+        new Promise<PermissionResult>((resolve) => {
+          const request: ApprovalRequest = {
+            requestId: randomUUID(),
+            chatId,
+            toolName,
+            toolUseId: opts.toolUseID,
+            input,
+            title: opts.title ?? null,
+            description: opts.description ?? null,
+            canAlwaysAllow: !opts.suppressAlwaysAllowRule && !!opts.suggestions?.length,
+            blockedPath: opts.blockedPath ?? null,
+          };
+          pending.set(request.requestId, { request, suggestions: opts.suggestions, input, resolve });
+          opts.signal.addEventListener("abort", () => {
+            if (pending.delete(request.requestId)) {
+              record(chatId, "approval_result", { requestId: request.requestId, decision: "cancelled", message: null });
+              refreshStatus(chatId);
+            }
+            resolve({ behavior: "deny", message: "Cancelled." });
+          });
+          record(chatId, "approval", request);
+          setStatus(chatId, "needs_approval");
+        }),
+    },
+  });
+
+  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set() };
+  live.set(chatId, session);
+  void pump(chatId, session);
+  return session;
+}
+
+async function pump(chatId: string, session: Live) {
+  try {
+    for await (const msg of session.query) handle(chatId, session, msg);
+    if (!session.closing && db.getChat(chatId)?.status !== "idle") setStatus(chatId, "idle");
+  } catch (err) {
+    if (!session.closing && db.getChat(chatId)) {
+      const message = errorMessage(err);
+      record(chatId, "error", { message });
+      setStatus(chatId, "error", message);
+    }
+  } finally {
+    if (live.get(chatId) === session) live.delete(chatId);
+    clearIdle(session);
+    denyPending(chatId, "The agent stopped.");
+  }
+}
+
+function handle(chatId: string, session: Live, msg: SDKMessage) {
+  const sessionId = (msg as { session_id?: string }).session_id;
+  if (sessionId && db.getChat(chatId)?.sessionId !== sessionId) {
+    db.setChatSession(chatId, sessionId);
+    listener.changed();
+  }
+
+  // Claude can change mode itself (e.g. leaving plan mode once the plan is approved).
+  if (msg.type === "system" && msg.subtype === "status" && isChatMode(msg.permissionMode)) {
+    if (db.getChat(chatId)?.permissionMode !== msg.permissionMode) {
+      db.setChatMode(chatId, msg.permissionMode);
+      listener.changed();
+    }
+  }
+  if (msg.type === "system" && msg.subtype === "init") {
+    for (const c of msg.terminal_slash_commands ?? []) session.terminalCommands.add(c);
+  }
+  if (msg.type === "stream_event") {
+    // Only the main agent's output streams into the chat; subagents show up in their tool card.
+    if (msg.parent_tool_use_id === null) listener.stream(chatId, msg.event);
+    return;
+  }
+  if (STORED_TYPES.has(msg.type) || (msg.type === "system" && STORED_SYSTEM.has(msg.subtype))) {
+    // Our own messages are already stored as "user" entries; keep only tool results.
+    if (msg.type === "user" && !hasToolResult(msg)) return;
+    // A stopped turn ends with an error result; mark it so it isn't shown as a failure.
+    const stopped = msg.type === "result" && msg.is_error && session.interrupted;
+    record(chatId, "sdk", stopped ? { ...msg, ao_interrupted: true } : msg);
+  }
+  if (msg.type === "result") {
+    // A turn finished. Another queued message may follow; otherwise wait for one.
+    const stopped = session.interrupted;
+    session.interrupted = false;
+    if (msg.is_error && !stopped) {
+      const message = "errors" in msg && msg.errors?.length ? msg.errors.join("\n") : `The run ended with "${msg.subtype}".`;
+      setStatus(chatId, "error", message);
+    } else refreshStatus(chatId, "idle");
+    armIdle(chatId, session);
+  }
+}
+
+function hasToolResult(msg: SDKMessage): boolean {
+  const content = (msg as SDKUserMessage).message?.content;
+  return Array.isArray(content) && content.some((b) => (b as { type?: string }).type === "tool_result");
+}
+
+function close(chatId: string) {
+  denyPending(chatId, "The chat was closed.");
+  const session = live.get(chatId);
+  if (!session) return;
+  session.closing = true;
+  live.delete(chatId);
+  clearIdle(session);
+  session.inbox.end();
+  session.query.close();
+}
+
+function armIdle(chatId: string, session: Live) {
+  clearIdle(session);
+  session.idleTimer = setTimeout(() => {
+    if (live.get(chatId) === session && !hasPending(chatId)) close(chatId);
+  }, IDLE_CLOSE_MS);
+}
+
+function clearIdle(session: Live) {
+  if (session.idleTimer) clearTimeout(session.idleTimer);
+  session.idleTimer = null;
+}
+
+function denyPending(chatId: string, message: string) {
+  for (const [id, p] of pending) {
+    if (p.request.chatId !== chatId) continue;
+    pending.delete(id);
+    p.resolve({ behavior: "deny", message, interrupt: true });
+    if (db.getChat(chatId)) record(chatId, "approval_result", { requestId: id, decision: "cancelled", message });
+  }
+}
+
+const hasPending = (chatId: string) => [...pending.values()].some((p) => p.request.chatId === chatId);
+
+// ── Status ──────────────────────────────────────────────────────────────────
+
+/** After an approval is answered: back to running (or `fallback` once the turn is over). */
+function refreshStatus(chatId: string, fallback: ChatStatus = "running") {
+  setStatus(chatId, hasPending(chatId) ? "needs_approval" : fallback);
+}
+
+function setStatus(chatId: string, status: ChatStatus, error: string | null = null) {
+  const chat = db.getChat(chatId);
+  if (!chat) return;
+  if (chat.status !== status || chat.error !== error) db.setChatStatus(chatId, status, error);
+  const task = db.getTask(chat.taskId);
+  if (task) syncTaskStatus(task);
+  listener.changed();
+}
+
+/** A task shows its busiest chat: needs approval, then running, then error. */
+function syncTaskStatus(task: Task) {
+  const statuses = new Set(db.chatsOfTask(task.id).map((c) => c.status));
+  let status: TaskStatus;
+  if (!existsSync(task.folderPath)) status = "error";
+  else if (statuses.has("needs_approval")) status = "needs_approval";
+  else if (statuses.has("running")) status = "running";
+  else if (statuses.has("error")) status = "error";
+  else status = task.status === "done" ? "done" : "idle";
+  if (status !== task.status) db.setTaskStatus(task.id, status);
+}
+
+// ── Helpers ─────────────────────────────────────────────────────────────────
+
+function record(chatId: string, kind: ChatEntryKind, data: unknown) {
+  listener.entry(chatId, db.appendChatEntry(chatId, kind, data));
+}
+
+function requireChat(chatId: string): Chat {
+  const chat = db.getChat(chatId);
+  if (!chat) throw new Error("Chat not found");
+  return chat;
+}

@@ -22,8 +22,16 @@ const THEME = {
  * A terminal tab: xterm.js attached to one of the task's tmux sessions through
  * a PTY in the Rust backend. Unmounting only detaches; the shell keeps running.
  */
-export function TerminalView({ taskId, session }: { taskId: string; session: string }) {
+/** The terminal's font size at 100% zoom. */
+const FONT_SIZE = 12;
+
+export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; session: string; zoom?: number }) {
   const containerRef = useRef<HTMLDivElement>(null);
+  // Set once the terminal exists: changes the font size and refits (⌘+ / ⌘−).
+  const applyZoom = useRef<((z: number) => void) | null>(null);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  useEffect(() => applyZoom.current?.(zoom), [zoom]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -31,7 +39,7 @@ export function TerminalView({ taskId, session }: { taskId: string; session: str
 
     const term = new Terminal({
       fontFamily: '"SF Mono", Menlo, Monaco, monospace',
-      fontSize: 12,
+      fontSize: Math.round(FONT_SIZE * zoomRef.current),
       lineHeight: 1.15,
       cursorBlink: true,
       theme: THEME,
@@ -44,6 +52,11 @@ export function TerminalView({ taskId, session }: { taskId: string; session: str
     term.loadAddon(new WebLinksAddon((_e, url) => void openUrl(url)));
     term.open(container);
     safeFit(fit, container);
+
+    applyZoom.current = (z) => {
+      term.options.fontSize = Math.round(FONT_SIZE * z);
+      sync();
+    };
 
     let ptyId: number | null = null;
     let disposed = false;
@@ -109,6 +122,7 @@ export function TerminalView({ taskId, session }: { taskId: string; session: str
       observer.disconnect();
       input.dispose();
       if (ptyId !== null) void invoke("pty_close", { id: ptyId });
+      applyZoom.current = null;
       term.dispose();
     };
   }, [taskId, session]);

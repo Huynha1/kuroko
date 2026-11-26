@@ -12,20 +12,30 @@ import {
   type WorkspaceModelInput,
   type WorkspaceNode,
 } from "react-resizable-panels";
-import { ChevronDown, Columns2, Globe, Maximize2, MessageSquare, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
-import { TaskChat, TaskHeader } from "@/components/TaskParts";
+import { ChevronDown, CircleAlert, Columns2, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { TaskHeader } from "@/components/TaskParts";
+import { ChatView } from "@/components/chat/ChatView";
+import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView, browserTitle } from "@/components/BrowserView";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import type { Project, Repo, Task } from "@/types";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import type { ApprovalRequest, Chat, Project, Repo, Task } from "@/types";
 
-/** A chat tab; the first one ("main") can't be closed. Each becomes its own agent session in Phase 4. */
-type TabData =
+/** A chat tab; the first one ("main", no chatId) can't be closed. Each is its own agent session. */
+type TabData = (
   | { kind: "chat"; chatId?: string }
   | { kind: "terminal"; session: string }
-  | { kind: "browser"; url: string };
+  | { kind: "browser"; url: string }
+) & {
+  /** ⌘+ / ⌘− zoom for this tab (1 = 100%). */
+  zoom?: number;
+};
+
+const ZOOM_MIN = 0.5;
+const ZOOM_MAX = 2;
 type Model = WorkspaceModel<TabData>;
 
 const CHAT_TAB: TabNode<TabData> = { id: "chat", title: "Chat", data: { kind: "chat" }, disableClose: true };
@@ -114,6 +124,11 @@ interface Props {
   task: Task;
   projects: Project[];
   repos: Repo[];
+  /** Every chat and waiting approval (the snapshot's); this task's are picked out. */
+  chats: Chat[];
+  approvals: ApprovalRequest[];
+  /** Chat ids whose title is being generated. */
+  naming: string[];
   onOpenProject: (id: string) => void;
   onEditAppearance: (kind: "task" | "project", id: string) => void;
   /** False while something covers the workspace (settings): its shortcuts pause. */
@@ -126,9 +141,26 @@ interface Props {
  * The task's tabs and splits: chat, terminals (and later browser, diff and file
  * tabs). Each task remembers its own layout.
  */
-export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppearance, active = true, onRemove, onError }: Props) {
+export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onError }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
+  const chatsRef = useRef(chats);
+  chatsRef.current = chats;
+  /** The chat behind a chat tab ("main" for the first one). */
+  const chatOf = (tab: TabNode<TabData>) =>
+    tab.data.kind === "chat" ? taskChats.find((c) => c.tabKey === (tab.data.kind === "chat" && tab.data.chatId ? tab.data.chatId : "main")) : undefined;
+  const [renamingTab, setRenamingTab] = useState<string | null>(null);
+  // Chat tabs open in the layout (by tab key), so closed chats can be offered again.
+  const [openChatKeys, setOpenChatKeys] = useState(() => chatKeys(initialModel as Model));
+  useEffect(() => setOpenChatKeys(chatKeys(initialModel as Model)), [initialModel]);
+  const closedChats = useMemo(
+    () =>
+      taskChats
+        .filter((c) => c.tabKey !== "main" && c.sessionId && !openChatKeys.has(c.tabKey))
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
+    [taskChats, openChatKeys],
+  );
   const knownSessions = useRef<Set<string> | null>(null);
   const [terminalsHidden, setTerminalsHidden] = useState(() => areTerminalsHidden(initialModel as Model));
   const containerRef = useRef<HTMLDivElement>(null);
@@ -215,6 +247,24 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
   }, [task.id]);
 
   /** Our focused tabset if it still exists, else the library's idea of it. */
+  // The zoom level just changed, shown briefly over that tab.
+  const [zoomShown, setZoomShown] = useState<{ tabId: string; zoom: number; n: number } | null>(null);
+  const zoomTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** Zooms the focused pane's selected tab in (1), out (-1) or back to 100% (0). */
+  const zoomFocused = (dir: 1 | -1 | 0) => {
+    const ws = workspaceRef.current;
+    const tabsetId = activeTabsetId();
+    const tabset = ws && allTabsets(ws.getModel().root).find((t) => t.id === tabsetId);
+    const tab = tabset?.tabs.find((t) => t.id === tabset.selectedId);
+    if (!ws || !tab) return;
+    const now = tab.data.zoom ?? 1;
+    const next = dir === 0 ? 1 : Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round((now + dir * 0.1) * 10) / 10));
+    ws.updateTab(tab.id, { data: { ...tab.data, zoom: next === 1 ? undefined : next } });
+    setZoomShown((z) => ({ tabId: tab.id, zoom: next, n: (z?.n ?? 0) + 1 }));
+    clearTimeout(zoomTimer.current);
+    zoomTimer.current = setTimeout(() => setZoomShown(null), 900);
+  };
+
   const activeTabsetId = useCallback((): string | undefined => {
     const ws = workspaceRef.current;
     if (!ws) return undefined;
@@ -299,6 +349,20 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
     [workspaceRef, activeTabsetId, focusNewTab],
   );
 
+  /** Brings a closed chat back as a tab, with its history; its session resumes on the next message. */
+  const reopenChat = useCallback(
+    (chat: Chat, tabsetId?: string) => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      const tab: TabNode<TabData> = { id: `chat:${chat.tabKey}`, title: chat.title ?? "Chat", data: { kind: "chat", chatId: chat.tabKey } };
+      ws.addTab(tab, { tabsetId: tabsetId ?? activeTabsetId(), select: true });
+      focusNewTab(tab.id);
+    },
+    [workspaceRef, activeTabsetId, focusNewTab],
+  );
+  const closedChatsRef = useRef(closedChats);
+  closedChatsRef.current = closedChats;
+
   // Closing an extra terminal's tab closes that terminal for good; the first
   // terminal only detaches, so its shell and history are still there next time.
   const onModelChanged = useCallback(
@@ -307,6 +371,13 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
         localStorage.setItem(storageKey(task.id), JSON.stringify(model));
       } catch {
         // storage unavailable: the layout just won't be remembered
+      }
+      // A closed chat tab stops its agent; the history stays (an unused chat is deleted).
+      const openChats = chatKeys(model);
+      setOpenChatKeys(openChats);
+      for (const c of chatsRef.current.filter((c) => c.taskId === task.id && !openChats.has(c.tabKey))) {
+        if (c.sessionId) void daemon.closeChat(c.id).catch(() => {});
+        else void daemon.removeChat(c.id).catch(() => {});
       }
       const now = terminalSessions(model);
       for (const s of knownSessions.current ?? []) {
@@ -377,7 +448,12 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
       };
       const { code, shiftKey: shift, altKey: alt } = e;
 
-      if (code === "KeyT" && !shift && !alt) {
+      if (code === "KeyT" && shift && !alt) {
+        // Like a browser: reopen the chat closed last.
+        handled();
+        const last = closedChatsRef.current[0];
+        if (last) reopenChat(last);
+      } else if (code === "KeyT" && !shift && !alt) {
         handled();
         const kind = focusedTabKind();
         if (kind === "terminal") void addTerminal();
@@ -386,6 +462,10 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
       } else if (code === "KeyB" && shift && !alt) {
         handled();
         addBrowser();
+      } else if ((code === "Equal" || code === "Minus" || code === "Digit0") && !alt) {
+        // ⌘+ / ⌘− / ⌘0: zoom the focused tab (chat text, terminal font, or web page).
+        handled();
+        zoomFocused(code === "Equal" ? 1 : code === "Minus" ? -1 : 0);
       } else if (code === "KeyW" && !shift && !alt) {
         handled(); // always swallow ⌘W so it never closes the window
         if (!tabset || !selected || selected.disableClose) return;
@@ -434,7 +514,7 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [addTerminal, addChat, addBrowser, toggleTerminals, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addTerminal, addChat, addBrowser, reopenChat, toggleTerminals, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Which kind of tab has focus: the element with focus first, else the active tabset's selected tab. */
   const focusedTabKind = (): TabData["kind"] => {
@@ -458,6 +538,7 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
         onEditAppearance={onEditAppearance}
         onRemove={onRemove}
         onError={onError}
+        wait={waitKind(approvals.filter((a) => taskChats.some((c) => c.id === a.chatId)))}
       />
       <div ref={containerRef} className="min-h-0 flex-1">
         <Workspace<TabData>
@@ -473,7 +554,8 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
           )}
           renderTab={(tab, props) => {
             const selected = props["data-tab-selected"] === true || props["data-tab-selected"] === "true";
-            return (
+            const chat = chatOf(tab);
+            const tabEl = (
               <div
                 {...props}
                 data-tab-key={tab.id}
@@ -489,17 +571,61 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
                 )}
               >
                 {tab.data.kind === "chat" ? (
-                  <MessageSquare className="size-3.5 shrink-0" />
+                  <ChatTabIcon
+                    status={chatOf(tab)?.status}
+                    wait={waitKind(approvals.filter((a) => a.chatId === chatOf(tab)?.id))}
+                  />
                 ) : tab.data.kind === "browser" ? (
                   <Globe className="size-3.5 shrink-0" />
                 ) : (
                   <SquareTerminal className="size-3.5 shrink-0" />
                 )}
-                <span className="truncate">{tab.title}</span>
+                {tab.data.kind === "chat" ? (
+                  <ChatTabTitle
+                    chat={chatOf(tab)}
+                    fallback={tab.title ?? "Chat"}
+                    editing={renamingTab === tab.id}
+                    naming={!!chatOf(tab) && naming.includes(chatOf(tab)!.id)}
+                    onEdit={(on) => setRenamingTab(on ? tab.id : null)}
+                    onError={onError}
+                  />
+                ) : (
+                  <span className="truncate">{tab.title}</span>
+                )}
                 <TabCloseButton className="ml-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted">
                   <X className="size-3" />
                 </TabCloseButton>
               </div>
+            );
+            if (tab.data.kind !== "chat") return tabEl;
+            return (
+              <ContextMenu>
+                <ContextMenuTrigger asChild>{tabEl}</ContextMenuTrigger>
+                <ContextMenuContent className="w-52">
+                  <ContextMenuItem onSelect={() => setTimeout(() => setRenamingTab(tab.id), 0)}>
+                    <Pencil /> Rename
+                  </ContextMenuItem>
+                  <ContextMenuItem
+                    disabled={!chat?.sessionId}
+                    onSelect={() => chat && void daemon.regenerateChatTitle(chat.id).catch((err) => onError(errorText(err)))}
+                  >
+                    <Sparkles /> Regenerate title
+                  </ContextMenuItem>
+                  {chat?.titleByUser && (
+                    <ContextMenuItem onSelect={() => void daemon.renameChat(chat.id, "").catch((err) => onError(errorText(err)))}>
+                      <RotateCcw /> Use automatic title
+                    </ContextMenuItem>
+                  )}
+                  {!tab.disableClose && (
+                    <>
+                      <ContextMenuSeparator />
+                      <ContextMenuItem onSelect={() => workspaceRef.current?.closeTab(tab.id)}>
+                        <X /> Close
+                      </ContextMenuItem>
+                    </>
+                  )}
+                </ContextMenuContent>
+              </ContextMenu>
             );
           }}
           renderTabsetToolbar={(tabset: TabsetNode<TabData>) => {
@@ -525,6 +651,13 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
                 className="h-full flex-1"
                 onClick={() => tabset.collapsed && workspaceRef.current?.expandTabset(tabset.id)}
               />
+              {!terminalsOnly && closedChats.length > 0 && (
+                <ClosedChatsMenu
+                  chats={closedChats}
+                  onReopen={(c) => reopenChat(c, tabset.id)}
+                  onDelete={(c) => void daemon.removeChat(c.id).catch((err) => onError(errorText(err)))}
+                />
+              )}
               <TabListMenu
                 tabset={tabset}
                 onSelect={(id) => {
@@ -532,6 +665,11 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
                   focusTabset(tabset.id);
                 }}
                 onClose={(id) => workspaceRef.current?.closeTab(id)}
+                titleOf={(t) => chatOf(t)?.title ?? t.title ?? ""}
+                chatState={(t) => {
+                  const c = chatOf(t);
+                  return c ? { status: c.status, wait: waitKind(approvals.filter((a) => a.chatId === c.id)) } : null;
+                }}
               />
               <ToolbarButton title="New browser tab (⌘⇧B)" onClick={() => addBrowser(tabset.id)}>
                 <Globe className="size-3.5" />
@@ -567,27 +705,177 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
             </div>
             );
           }}
-          renderTabContent={(tab) =>
-            tab.data.kind === "chat" ? (
-              <TaskChat task={task} repos={repos} onError={onError} />
+          renderTabContent={(tab) => (
+            <div className="relative h-full w-full">
+            {zoomShown?.tabId === tab.id && (
+              <div
+                key={zoomShown.n}
+                className="pointer-events-none absolute top-3 left-1/2 z-30 -translate-x-1/2 rounded-full border bg-popover/95 px-3 py-1 text-xs tabular-nums shadow-md duration-150 animate-in fade-in-0 zoom-in-95"
+              >
+                {Math.round(zoomShown.zoom * 100)}%
+              </div>
+            )}
+            {tab.data.kind === "chat" ? (
+              <ChatView
+                zoom={tab.data.zoom ?? 1}
+                task={task}
+                repos={repos}
+                tabKey={tab.data.chatId ?? "main"}
+                chats={chats}
+                approvals={approvals}
+                onError={onError}
+              />
             ) : tab.data.kind === "browser" ? (
               <BrowserView
                 browserId={`${task.id}:${tab.id}`}
                 url={tab.data.url}
                 port={task.port}
                 // Remember the page in the saved layout; the tab shows the page's title.
-                onNavigate={(url) => workspaceRef.current?.updateTab(tab.id, { data: { kind: "browser", url } })}
+                zoom={tab.data.zoom ?? 1}
+                onNavigate={(url) => workspaceRef.current?.updateTab(tab.id, { data: { kind: "browser", url, zoom: tab.data.zoom } })}
                 onTitle={(title) => workspaceRef.current?.updateTab(tab.id, { title })}
                 onPageFocus={() => focusTabOf(tab.id, true)}
               />
             ) : (
-              <TerminalView taskId={task.id} session={tab.data.session} />
-            )
-          }
+              <TerminalView taskId={task.id} session={tab.data.session} zoom={tab.data.zoom ?? 1} />
+            )}
+            </div>
+          )}
         />
       </div>
     </div>
   );
+}
+
+/**
+ * A chat tab's title: the chat's own (automatic or set by hand), else "Chat",
+ * "Chat 2"… Double-click to rename; an empty name goes back to the automatic one.
+ */
+function ChatTabTitle({
+  chat,
+  fallback,
+  editing,
+  naming,
+  onEdit,
+  onError,
+}: {
+  chat?: Chat;
+  fallback: string;
+  editing: boolean;
+  /** A title is being written: shimmer until it arrives. */
+  naming: boolean;
+  onEdit: (on: boolean) => void;
+  onError: (m: string) => void;
+}) {
+  const title = chat?.title ?? fallback;
+  const [draft, setDraft] = useState(title);
+  useEffect(() => {
+    if (editing) setDraft(chat?.title ?? "");
+  }, [editing]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  if (editing && chat) {
+    const save = () => {
+      onEdit(false);
+      if (draft.trim() !== (chat.title ?? "")) void daemon.renameChat(chat.id, draft).catch((err) => onError(errorText(err)));
+    };
+    return (
+      <input
+        autoFocus
+        value={draft}
+        placeholder={fallback}
+        onFocus={(e) => e.target.select()}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        // Keep keys and drags for the input, not the workspace's shortcuts or tab dragging.
+        onPointerDown={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Enter") save();
+          if (e.key === "Escape") onEdit(false);
+        }}
+        className="w-32 min-w-0 rounded border border-sky-500/70 bg-background px-1 text-xs text-foreground outline-none"
+      />
+    );
+  }
+  return (
+    <span
+      className={cn("truncate duration-300 animate-in fade-in-0", naming && "shimmer-text")}
+      key={title}
+      onDoubleClick={(e) => {
+        e.stopPropagation();
+        if (chat) onEdit(true);
+      }}
+      title={chat?.title ? `${chat.title} (double-click to rename)` : "Double-click to rename"}
+    >
+      {title}
+    </span>
+  );
+}
+
+/** The tab keys of every chat tab in a layout ("main" for the first chat). */
+function chatKeys(model: Model): Set<string> {
+  return new Set(allTabs(model.root).flatMap((t) => (t.data.kind === "chat" ? [t.data.chatId ?? "main"] : [])));
+}
+
+/** "Closed chats": chats whose tab was closed, newest first. Their history and session are kept. */
+function ClosedChatsMenu({ chats, onReopen, onDelete }: { chats: Chat[]; onReopen: (c: Chat) => void; onDelete: (c: Chat) => void }) {
+  const [open, setOpen] = useState(false);
+  const [confirming, setConfirming] = useState<string | null>(null);
+  return (
+    <Popover open={open} onOpenChange={(o) => { setOpen(o); setConfirming(null); }}>
+      <PopoverTrigger asChild>
+        <button className={TOOLBAR_BUTTON} title={`Closed chats (${chats.length}) · ⌘⇧T reopens the last one`}>
+          <History className="size-3.5" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 gap-0 p-1">
+        <div className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">Closed chats</div>
+        <div className="max-h-80 overflow-y-auto">
+          {chats.map((c) => (
+            <div key={c.id} className="group/closed flex items-center gap-1 rounded-md transition-colors hover:bg-muted">
+              <button
+                onClick={() => { setOpen(false); onReopen(c); }}
+                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
+              >
+                <span className="min-w-0 flex-1 truncate text-sm">{c.title ?? "Untitled chat"}</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(c.updatedAt)}</span>
+              </button>
+              <button
+                onClick={() => (confirming === c.id ? onDelete(c) : setConfirming(c.id))}
+                title={confirming === c.id ? "Click again to delete this chat's history for good" : "Delete"}
+                className={cn(
+                  "mr-1 flex h-6 shrink-0 items-center justify-center rounded px-1 text-muted-foreground opacity-0 transition-colors group-hover/closed:opacity-100 hover:text-red-400",
+                  confirming === c.id && "bg-red-500/15 text-red-400 opacity-100",
+                )}
+              >
+                {confirming === c.id ? <span className="text-[11px]">Delete?</span> : <Trash2 className="size-3.5" />}
+              </button>
+            </div>
+          ))}
+        </div>
+        <div className="mt-1 border-t px-2 pt-1.5 pb-0.5 text-[10px] text-muted-foreground">
+          Reopening brings back the history; Claude picks up where it left off.
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function timeAgo(iso: string): string {
+  const s = Math.max(0, (Date.now() - new Date(iso).getTime()) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)}m ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)}h ago`;
+  return `${Math.floor(s / 86400)}d ago`;
+}
+
+/** Chat tabs have no icon of their own; one appears only while the agent works, waits on you, or failed. */
+function ChatTabIcon({ status, wait }: { status?: Chat["status"]; wait: WaitKind | null }) {
+  if (wait) return <WaitIcon kind={wait} />;
+  if (status === "running") return <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-400" />;
+  if (status === "needs_approval") return <ShieldAlert className="size-3.5 shrink-0 animate-pulse text-amber-400" />;
+  if (status === "error") return <CircleAlert className="size-3.5 shrink-0 text-red-400" />;
+  return null;
 }
 
 type Direction = "left" | "right" | "up" | "down";
@@ -625,9 +913,12 @@ const CLASS_NAMES = {
   tabset:
     "group/tabset relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-background " +
     "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0 " +
-    "after:transition-opacity after:duration-200 after:ease-out [&.is-focused]:after:opacity-100",
+    // The outline only flashes when a pane gains focus; the tab's accent bar stays.
+    "pane-focus-flash",
   header: "flex h-8 shrink-0 items-stretch border-b bg-sidebar",
-  toolbar: "flex min-w-0 flex-1 items-center",
+  // Never narrower than its buttons (+, all tabs, split…): when tabs don't fit,
+  // the tab list shrinks and scrolls instead. It grows to fill the rest.
+  toolbar: "flex flex-[1_0_auto] items-center",
   // Scrolls sideways (trackpad, wheel, or the tab list menu) without a scrollbar
   // in the way of the close buttons.
   tabList: "flex min-w-0 flex-initial items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
@@ -649,18 +940,26 @@ function TabListMenu({
   tabset,
   onSelect,
   onClose,
+  titleOf,
+  chatState,
 }: {
   tabset: TabsetNode<TabData>;
   onSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
+  titleOf: (tab: TabNode<TabData>) => string;
+  /** A chat tab's agent state, to show which tabs need you. */
+  chatState: (tab: TabNode<TabData>) => { status: Chat["status"]; wait: WaitKind | null } | null;
 }) {
   const hidden = useTabListOverflow({ includePartiallyVisible: true });
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   if (hidden.length === 0 && !open) return null;
+  // The most pressing thing any chat here waits on (approval, then plan, then question).
+  const waits = tabset.tabs.map((t) => chatState(t)?.wait).filter(Boolean) as WaitKind[];
+  const attention = (["approval", "plan", "question"] as WaitKind[]).find((k) => waits.includes(k)) ?? null;
 
   const q = filter.trim().toLowerCase();
-  const tabs = tabset.tabs.filter((t) => !q || (t.title ?? "").toLowerCase().includes(q));
+  const tabs = tabset.tabs.filter((t) => !q || titleOf(t).toLowerCase().includes(q));
   return (
     <Popover
       open={open}
@@ -670,7 +969,12 @@ function TabListMenu({
       }}
     >
       <PopoverTrigger asChild>
-        <button title={`All tabs (${tabset.tabs.length})`} className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums")}>
+        <button
+          title={attention ? `All tabs (${tabset.tabs.length}) · ${WAIT[attention].label}` : `All tabs (${tabset.tabs.length})`}
+          className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums", attention && WAIT[attention].text)}
+        >
+          {/* A hidden chat waiting on you shows here too. */}
+          {attention && <WaitIcon kind={attention} className="mr-0.5 size-3" />}
           {tabset.tabs.length}
           <ChevronDown className="size-3" />
         </button>
@@ -708,13 +1012,13 @@ function TabListMenu({
               )}
             >
               {t.data.kind === "chat" ? (
-                <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
+                <ChatTabIcon {...(chatState(t) ?? { wait: null })} />
               ) : t.data.kind === "browser" ? (
                 <Globe className="size-3.5 shrink-0 text-muted-foreground" />
               ) : (
                 <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
               )}
-              <span className="min-w-0 flex-1 truncate">{t.title}</span>
+              <span className="min-w-0 flex-1 truncate">{titleOf(t)}</span>
               {!t.disableClose && (
                 <button
                   title="Close tab"

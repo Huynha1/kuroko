@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { delimiter, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
-import { TMUX_SOCKET } from "./protocol.ts";
+import { TMUX_SOCKET, type Task } from "./protocol.ts";
 
 const run = promisify(execFile);
 const TMUX_CONF = join(dirname(fileURLToPath(import.meta.url)), "..", "tmux.conf");
@@ -60,4 +60,17 @@ export function errorMessage(err: unknown): string {
     return err.stderr.trim();
   }
   return err instanceof Error ? err.message : String(err);
+}
+
+/** Extra terminals of a task are tmux sessions named `<task session>__<n>`. */
+export const EXTRA_SEPARATOR = "__";
+
+export function isTaskSession(task: Task, session: string): boolean {
+  return session === task.tmuxSession || session.startsWith(task.tmuxSession + EXTRA_SEPARATOR);
+}
+
+/** The task's terminals (tmux sessions), its first one first. */
+export async function taskSessions(task: Task): Promise<string[]> {
+  const names = (await tmuxSessionNames()).filter((s) => isTaskSession(task, s));
+  return names.includes(task.tmuxSession) ? names : [task.tmuxSession, ...names];
 }

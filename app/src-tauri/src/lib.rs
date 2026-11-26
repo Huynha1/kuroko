@@ -59,7 +59,7 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
     let sep = || PredefinedMenuItem::separator(app);
     let app_menu = Submenu::with_items(
         app,
-        "Agent Orchestrator",
+        "Kuroko",
         true,
         &[
             &PredefinedMenuItem::about(app, None, None)?,
@@ -136,6 +136,7 @@ pub fn run() {
             browser::browser_navigate,
             browser::browser_history,
             browser::browser_focus,
+            browser::browser_set_zoom,
             browser::browser_close,
             browser::browser_close_all,
             browser::browser_keep_only,

@@ -48,8 +48,10 @@ const PAGE_SCRIPT: &str = r#"
   const send = (path) => { try { window.location.href = "aobrowser://" + path; } catch (_) {} };
   const appKey = (e) => {
     const c = e.code, s = e.shiftKey, a = e.altKey;
-    if (/^Digit[1-9]$/.test(c)) return !s && !a;
-    if (["KeyT", "KeyW", "KeyJ", "KeyN", "KeyL", "KeyR"].includes(c)) return !s && !a;
+    if (/^Digit[0-9]$/.test(c)) return !s && !a; // ⌘1…⌘9 tabs, ⌘0 reset zoom
+    if (c === "Equal" || c === "Minus") return !a; // ⌘+ / ⌘− zoom (⌘+ is ⌘⇧=)
+    if (c === "KeyT") return !a; // ⌘T new tab, ⌘⇧T reopen closed chat
+    if (["KeyW", "KeyJ", "KeyN", "KeyL", "KeyR"].includes(c)) return !s && !a;
     if (c === "KeyD") return !a;
     if (c === "KeyB") return !a; // ⌘B sidebar, ⌘⇧B new browser tab
     if (c === "Enter") return s && !a;
@@ -191,6 +193,12 @@ pub async fn browser_history(browsers: tauri::State<'_, Browsers>, id: String, a
         other => return Err(format!("unknown action: {other}")),
     }
     .map_err(|e| e.to_string())
+}
+
+/// Page zoom (1.0 = 100%), set per browser tab with ⌘+ / ⌘− / ⌘0.
+#[tauri::command]
+pub async fn browser_set_zoom(browsers: tauri::State<'_, Browsers>, id: String, scale: f64) -> Result<(), String> {
+    browsers.get(&id)?.set_zoom(scale.clamp(0.3, 3.0)).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

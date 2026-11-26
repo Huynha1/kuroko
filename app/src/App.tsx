@@ -42,7 +42,7 @@ function animateSidebar() {
 }
 
 export default function App() {
-  const { projects, repos, tasks, connection, error: connectionError } = useDaemonState();
+  const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError } = useDaemonState();
   const [selection, setSelection] = useState<Selection>(null);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);
@@ -211,7 +211,9 @@ export default function App() {
             onBack={closeSettings}
           />
         )}
-        <div className="h-full w-full">
+        {/* A strip in the sidebar colour along the bottom edge, so the bottom bars
+            (sidebar footer, a pane's tabs) clear the window's rounded corners. */}
+        <div className="h-full w-full bg-sidebar pb-1.5">
         <ResizablePanelGroup orientation="horizontal">
           <ResizablePanel
             panelRef={sidebarRef}
@@ -244,6 +246,9 @@ export default function App() {
               />
             ) : (
             <Sidebar
+              naming={naming}
+              chats={chats}
+              approvals={approvals}
               onToggleSidebar={toggleSidebar}
               onOpenSettings={openSettings}
               projects={projects}
@@ -276,6 +281,9 @@ export default function App() {
                     task={task}
                     projects={projects}
                     repos={repos}
+                    chats={chats}
+                    approvals={approvals}
+                    naming={naming}
                     onOpenProject={(id) => setSelection({ kind: "project", id })}
                     onEditAppearance={editAppearance}
                     active={!settings}
@@ -290,6 +298,7 @@ export default function App() {
                     onOpenTask={(id) => setSelection({ kind: "task", id })}
                     onNewTask={() => openNewTask()}
                     onRemoved={() => setSelection(null)}
+                    onEditAppearance={() => editAppearance("project", project.id)}
                     onError={setError}
                   />
                 ) : repo ? (

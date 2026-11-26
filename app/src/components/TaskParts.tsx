@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import {
-  ArrowUp,
   Check,
   CircleAlert,
+  Loader2,
+  CircleCheck,
   Copy,
   FolderGit2,
   GitBranch,
@@ -13,11 +14,9 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ScrollArea } from "@/components/ui/scroll-area";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import { StatusDot, statusLabel } from "@/components/StatusBadge";
-import { attachCommand, daemon, errorText } from "@/lib/daemon";
+import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
+import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -35,7 +34,10 @@ export function TaskHeader({
   onEditAppearance,
   onRemove,
   onError,
+  wait,
 }: {
+  /** What the task's agents are waiting on you for, if anything. */
+  wait?: WaitKind | null;
   task: Task;
   projects: Project[];
   onOpenProject: (id: string) => void;
@@ -43,7 +45,6 @@ export function TaskHeader({
   onRemove: () => void;
   onError: (message: string) => void;
 }) {
-  const project = projects.find((p) => p.id === task.projectId);
   const [title, setTitle] = useState(task.title);
   useEffect(() => setTitle(task.title), [task.id, task.title]);
 
@@ -86,14 +87,16 @@ export function TaskHeader({
           title="Move to another project"
           className="h-7 max-w-48 min-w-0 shrink gap-1.5 border-transparent px-2 text-xs text-muted-foreground shadow-none transition-colors hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted"
         >
-          {project ? <ItemIcon icon={project.icon} color={project.color} /> : <Layers className="size-3.5 shrink-0" />}
+          {/* The chosen item's icon shows through SelectValue. */}
           <SelectValue />
         </SelectTrigger>
         <SelectContent align="start">
-          <SelectItem value={NO_PROJECT}>No project</SelectItem>
+          <SelectItem value={NO_PROJECT}>
+            <Layers className="size-3.5 shrink-0 text-muted-foreground" /> No project
+          </SelectItem>
           {projects.map((p) => (
             <SelectItem key={p.id} value={p.id}>
-              {p.title}
+              <ItemIcon icon={p.icon} color={p.color} /> {p.title}
             </SelectItem>
           ))}
           {task.projectId && (
@@ -106,9 +109,20 @@ export function TaskHeader({
       </Select>
       <span className="shrink-0 text-muted-foreground/50">/</span>
 
-      <span title={statusLabel(task.status)} className="flex shrink-0 items-center pl-1">
-        <StatusDot status={task.status} />
-      </span>
+      {/* Only while something's happening (the same icons as the tabs and sidebar); nothing when idle. */}
+      {wait ? (
+        <span title={WAIT[wait].label} className="flex shrink-0 items-center pl-1">
+          <WaitIcon kind={wait} />
+        </span>
+      ) : task.status === "running" ? (
+        <span title="Working" className="flex shrink-0 items-center pl-1">
+          <Loader2 className="size-3.5 animate-spin text-sky-400" />
+        </span>
+      ) : task.status === "error" ? (
+        <span title="An agent hit an error" className="flex shrink-0 items-center pl-1">
+          <CircleAlert className="size-3.5 text-red-400" />
+        </span>
+      ) : null}
       {task.urgent && urgentButton}
       <button
         onClick={() => onEditAppearance("task", task.id)}
@@ -167,6 +181,16 @@ export function TaskHeader({
 
       <div className="flex-1" />
 
+      {task.completedAt && (
+        <button
+          onClick={() => void daemon.setTaskCompleted(task.id, false).catch((err) => onError(errorText(err)))}
+          title="Reopen (stop it being deleted)"
+          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-emerald-500/10 px-2 text-[11px] text-emerald-300 transition-colors hover:bg-emerald-500/20"
+        >
+          <CircleCheck className="size-3.5" />
+          Completed · {deletesIn(task.completedAt).toLowerCase()} · Reopen
+        </button>
+      )}
       {!task.urgent && urgentButton}
       {task.branch ? (
         <span
@@ -200,41 +224,7 @@ export function TaskHeader({
   );
 }
 
-/** The chat tab. Phase 4 replaces the details with the agent conversation. */
-export function TaskChat({ task, repos, onError }: { task: Task; repos: Repo[]; onError: (m: string) => void }) {
-  const [draft, setDraft] = useState("");
-
-  return (
-    <div className="flex h-full flex-col bg-background">
-      <ScrollArea className="min-h-0 flex-1">
-        <div className="mx-auto max-w-3xl space-y-4 p-6">
-          <TaskRepos task={task} repos={repos} onError={onError} />
-          <TaskDetails task={task} />
-          <p className="text-center text-sm text-muted-foreground">
-            Agent chat arrives in Phase 4. For now, use the terminal tabs to work in the task folder.
-          </p>
-        </div>
-      </ScrollArea>
-
-      <div className="shrink-0 border-t p-3">
-        <div className="mx-auto flex max-w-3xl items-end gap-2">
-          <Textarea
-            value={draft}
-            onChange={(e) => setDraft(e.target.value)}
-            placeholder="Message the agent… (wired up in Phase 4)"
-            className="max-h-48 min-h-10 resize-none"
-            rows={1}
-          />
-          <Button size="icon" className="size-10 shrink-0" disabled title="Send (Phase 4)">
-            <ArrowUp className="size-4" />
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function TaskRepos({ task, repos, onError }: { task: Task; repos: Repo[]; onError: (m: string) => void }) {
+export function TaskRepos({ task, repos, onError }: { task: Task; repos: Repo[]; onError: (m: string) => void }) {
   const [adding, setAdding] = useState(false);
   const available = repos.filter((r) => !task.repos.some((tr) => tr.repoId === r.id));
 
@@ -301,7 +291,7 @@ function TaskRepos({ task, repos, onError }: { task: Task; repos: Repo[]; onErro
   );
 }
 
-function TaskDetails({ task }: { task: Task }) {
+export function TaskDetails({ task }: { task: Task }) {
   const rows: [string, string][] = [
     ...(task.ticketKey ? [["Ticket", task.ticketKey] as [string, string]] : []),
     ["Folder", task.folderPath],

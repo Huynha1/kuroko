@@ -153,3 +153,48 @@
   -webkit-user-select: none !important;
   user-select: none !important;
 }
+
+/* Text with a light sweeping across it: "Working…" while an agent runs. */
+.shimmer-text {
+  background: linear-gradient(90deg, var(--muted-foreground) 25%, var(--foreground) 50%, var(--muted-foreground) 75%);
+  background-size: 200% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: shimmer 1.8s linear infinite;
+}
+@keyframes shimmer {
+  from { background-position: 150% 0; }
+  to { background-position: -50% 0; }
+}
+
+/* WebKit fills a selection's "gaps" (the empty space beside the lines) out to
+   the nearest selection root, which was the whole scrolling pane. A positioned
+   element is a selection root, so each message stops the fill at its own edges. */
+.chat-items > *,
+.chat-items p,
+.chat-items li {
+  position: relative;
+}
+
+/* In the chat, only text is selectable. Otherwise WebKit paints a selection
+   across the whole width of the pane (the empty margins around the column). */
+.chat-timeline {
+  -webkit-user-select: none;
+  user-select: none;
+}
+.chat-timeline :is(p, li, pre, code, h1, h2, h3, h4, blockquote, td, th, .whitespace-pre-wrap, .font-mono, input) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* A pane that gains focus: its outline appears, then fades away (the selected
+   tab's accent bar is the lasting sign). The class is added on focus, so the
+   animation runs each time. */
+.pane-focus-flash.is-focused::after {
+  animation: pane-focus-flash 900ms ease-out forwards;
+}
+@keyframes pane-focus-flash {
+  0%, 35% { opacity: 1; }
+  100% { opacity: 0; }
+}

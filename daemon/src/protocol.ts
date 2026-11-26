@@ -19,7 +19,13 @@ export const PROJECTS_DIR = join(STATE_DIR, "projects");
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
-export const PROTOCOL_VERSION = 8;
+export const PROTOCOL_VERSION = 11;
+
+/** The title of a task made with ⌘N; its first chat names it. */
+export const NEW_CHAT_TITLE = "New chat";
+
+/** Completed tasks delete themselves this long after being marked completed. */
+export const COMPLETED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type TaskStatus = "running" | "needs_approval" | "idle" | "done" | "error";
 
@@ -88,16 +94,136 @@ export interface Task {
   label: TaskLabel | null;
   /** Flagged as urgent by the user: shown with a red "!" and listed first. */
   urgent: boolean;
+  /** When the user marked it completed (it then deletes itself after a week); null = open. */
+  completedAt: string | null;
   icon: string | null;
   color: string | null;
   createdAt: string;
   updatedAt: string;
 }
 
+/** What one chat's agent is doing. A task's status is worked out from its chats. */
+export type ChatStatus = "idle" | "running" | "needs_approval" | "error";
+
+/**
+ * One chat tab: its own Claude session, run through the Agent SDK in the task
+ * folder. `tabKey` ties it to the app's tab ("main" for a task's first chat).
+ */
+export interface Chat {
+  id: string;
+  taskId: string;
+  tabKey: string;
+  /** null until named (Phase 4 auto titles) or renamed. */
+  title: string | null;
+  /** Set by hand: never overwritten by an automatic title. */
+  titleByUser: boolean;
+  /** The Claude session, once it has started (for resuming and "Open in terminal"). */
+  sessionId: string | null;
+  /** The model picked for this chat (an alias like "sonnet" or a full id); null = Claude Code's default. */
+  model: string | null;
+  /** How tool use is approved: ask (default), accept edits, plan first, or auto (Claude decides). */
+  permissionMode: ChatMode;
+  /** Reasoning effort; null = the model's default. */
+  effort: Effort | null;
+  status: ChatStatus;
+  error: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+/**
+ * A chat history entry, stored in order:
+ * - "user": what the user sent, `{ text }`
+ * - "sdk": a message from the Agent SDK (assistant, tool results, result, init…)
+ * - "approval": the agent asked to use a tool (an `ApprovalRequest`)
+ * - "approval_result": how it was answered, `{ requestId, decision }`
+ * - "error": the run failed, `{ message }`
+ * - "notice": something the user should know, `{ message }` (e.g. stopped, daemon restarted)
+ */
+export type ChatEntryKind = "user" | "sdk" | "approval" | "approval_result" | "error" | "notice";
+
+export interface ChatEntry {
+  seq: number;
+  at: string;
+  kind: ChatEntryKind;
+  data: unknown;
+}
+
+/** A tool use waiting for the user's answer. */
+export interface ApprovalRequest {
+  requestId: string;
+  chatId: string;
+  toolName: string;
+  toolUseId: string;
+  input: Record<string, unknown>;
+  /** e.g. "Claude wants to edit src/app.ts", when the agent provides one. */
+  title: string | null;
+  description: string | null;
+  /** Whether "always allow" can be offered. */
+  canAlwaysAllow: boolean;
+  /** Set when the agent was blocked by a path outside the task folder. */
+  blockedPath: string | null;
+}
+
+export type ApprovalDecision = "allow" | "always" | "deny";
+
 export interface Snapshot {
   projects: Project[];
   repos: Repo[];
   tasks: Task[];
+  chats: Chat[];
+  /** Tool uses waiting for an answer, across all chats. */
+  approvals: ApprovalRequest[];
+  /** Chat and task ids whose title is being generated right now. */
+  naming: string[];
+}
+
+export const CHAT_MODES = ["auto", "default", "acceptEdits", "plan"] as const;
+export type ChatMode = (typeof CHAT_MODES)[number];
+
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export type Effort = (typeof EFFORTS)[number];
+
+/** A file to attach to a message: its bytes (pasted) or a path on disk (dropped or picked). */
+export interface AttachmentInput {
+  /** Its tag in the message text, e.g. "Image 1". */
+  label?: string;
+  name?: string;
+  mediaType?: string;
+  /** base64 */
+  data?: string;
+  path?: string;
+}
+
+/** A file attached to a message, saved in the task's `.attachments/` folder. */
+export interface Attachment {
+  name: string;
+  mediaType: string;
+  path: string;
+  /** Inside the task folder, e.g. ".attachments/20261126-195900-screenshot.png". */
+  relPath: string;
+  size: number;
+  /** Its tag in the message text, e.g. "Image 1". */
+  label?: string;
+}
+
+/** A model the chat can use, as Claude Code lists them. */
+export interface ChatModel {
+  value: string;
+  displayName: string;
+  description: string;
+  /** Effort levels it supports (none: no effort setting). */
+  efforts: Effort[];
+  /** Whether "auto" mode works with it. */
+  supportsAutoMode: boolean;
+}
+
+/** A slash command the chat box can offer: Claude Code's (skills, custom and built-in commands). */
+export interface ChatCommand {
+  name: string;
+  description: string;
+  argumentHint: string;
+  aliases?: string[];
 }
 
 export interface RepoInfo {
@@ -114,4 +240,8 @@ export type Response =
 
 export type Event =
   | { event: "hello"; protocolVersion: number; pid: number }
-  | { event: "state"; snapshot: Snapshot };
+  | { event: "state"; snapshot: Snapshot }
+  /** A new entry in a chat's history. */
+  | { event: "chat"; chatId: string; entry: ChatEntry }
+  /** Streaming output (not stored): an Anthropic stream event, e.g. a text delta. */
+  | { event: "chatStream"; chatId: string; stream: unknown };

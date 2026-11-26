@@ -3,12 +3,12 @@
 // PRAGMA user_version and migrated in place.
 
 import { DatabaseSync } from "node:sqlite";
-import { DB_PATH, type Project, type Repo, type Task, type TaskLabel, type TaskRepo, type TaskStatus } from "./protocol.ts";
+import { DB_PATH, type Chat, type ChatMode, type Effort, type ChatEntry, type ChatEntryKind, type ChatStatus, type Project, type Repo, type Task, type TaskLabel, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 10;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -75,6 +75,41 @@ const SCHEMA_V6 = `ALTER TABLE tasks ADD COLUMN urgent INTEGER NOT NULL DEFAULT 
 // v7: worktrees start without a branch; existing ones already have theirs.
 const SCHEMA_V7 = `ALTER TABLE task_repos ADD COLUMN branched INTEGER NOT NULL DEFAULT 1;`;
 
+// v8: agent chats (one Claude session each) and their history.
+const SCHEMA_V8 = `
+  CREATE TABLE chats (
+    id             TEXT PRIMARY KEY,
+    task_id        TEXT NOT NULL REFERENCES tasks(id) ON DELETE CASCADE,
+    tab_key        TEXT NOT NULL,
+    title          TEXT,
+    title_by_user  INTEGER NOT NULL DEFAULT 0,
+    session_id     TEXT,
+    status         TEXT NOT NULL DEFAULT 'idle',
+    error          TEXT,
+    created_at     TEXT NOT NULL,
+    updated_at     TEXT NOT NULL,
+    UNIQUE (task_id, tab_key)
+  );
+  CREATE TABLE chat_events (
+    chat_id  TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    seq      INTEGER NOT NULL,
+    at       TEXT NOT NULL,
+    kind     TEXT NOT NULL,
+    data     TEXT NOT NULL,
+    PRIMARY KEY (chat_id, seq)
+  );
+`;
+
+// v9: model, permission mode and effort per chat (null = Claude Code's default).
+const SCHEMA_V9 = `
+  ALTER TABLE chats ADD COLUMN model TEXT;
+  ALTER TABLE chats ADD COLUMN permission_mode TEXT NOT NULL DEFAULT 'default';
+  ALTER TABLE chats ADD COLUMN effort TEXT;
+`;
+
+// v10: tasks can be marked completed (and delete themselves a week later).
+const SCHEMA_V10 = `ALTER TABLE tasks ADD COLUMN completed_at TEXT;`;
+
 migrate();
 
 function migrate() {
@@ -89,6 +124,9 @@ function migrate() {
     if (version < 5) db.exec(SCHEMA_V5);
     if (version < 6) db.exec(SCHEMA_V6);
     if (version < 7) db.exec(SCHEMA_V7);
+    if (version < 8) db.exec(SCHEMA_V8);
+    if (version < 9) db.exec(SCHEMA_V9);
+    if (version < 10) db.exec(SCHEMA_V10);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -156,6 +194,7 @@ function toTask(r: Row): Task {
       .map(toTaskRepo),
     label: (r.label as TaskLabel | null) ?? null,
     urgent: Number(r.urgent ?? 0) === 1,
+    completedAt: (r.completed_at as string | null) ?? null,
     icon: (r.icon as string | null) ?? null,
     color: (r.color as string | null) ?? null,
     createdAt: r.created_at as string,
@@ -336,6 +375,10 @@ export function setTaskLabel(id: string, label: TaskLabel | null) {
   db.prepare("UPDATE tasks SET label = ?, updated_at = ? WHERE id = ?").run(label, new Date().toISOString(), id);
 }
 
+export function setTaskCompleted(id: string, completedAt: string | null) {
+  db.prepare("UPDATE tasks SET completed_at = ?, updated_at = ? WHERE id = ?").run(completedAt, new Date().toISOString(), id);
+}
+
 export function setTaskUrgent(id: string, urgent: boolean) {
   db.prepare("UPDATE tasks SET urgent = ?, updated_at = ? WHERE id = ?").run(urgent ? 1 : 0, new Date().toISOString(), id);
 }
@@ -350,4 +393,96 @@ export function setTaskStatus(id: string, status: TaskStatus) {
 
 export function usedPorts(): Set<number> {
   return new Set(db.prepare("SELECT port FROM tasks").all().map((r) => r.port as number));
+}
+
+// ── Chats ───────────────────────────────────────────────────────────────────
+
+const toChat = (r: Row): Chat => ({
+  id: r.id as string,
+  taskId: r.task_id as string,
+  tabKey: r.tab_key as string,
+  title: (r.title as string | null) ?? null,
+  titleByUser: Number(r.title_by_user) === 1,
+  sessionId: (r.session_id as string | null) ?? null,
+  model: (r.model as string | null) ?? null,
+  permissionMode: (r.permission_mode as ChatMode | null) ?? "default",
+  effort: (r.effort as Effort | null) ?? null,
+  status: r.status as ChatStatus,
+  error: (r.error as string | null) ?? null,
+  createdAt: r.created_at as string,
+  updatedAt: r.updated_at as string,
+});
+
+export function listChats(): Chat[] {
+  return db.prepare("SELECT * FROM chats ORDER BY created_at").all().map(toChat);
+}
+
+export function getChat(id: string): Chat | undefined {
+  const r = db.prepare("SELECT * FROM chats WHERE id = ?").get(id);
+  return r ? toChat(r) : undefined;
+}
+
+export function findChat(taskId: string, tabKey: string): Chat | undefined {
+  const r = db.prepare("SELECT * FROM chats WHERE task_id = ? AND tab_key = ?").get(taskId, tabKey);
+  return r ? toChat(r) : undefined;
+}
+
+export function chatsOfTask(taskId: string): Chat[] {
+  return db.prepare("SELECT * FROM chats WHERE task_id = ? ORDER BY created_at").all(taskId).map(toChat);
+}
+
+export function insertChat(c: Chat) {
+  db.prepare(`
+    INSERT INTO chats (id, task_id, tab_key, title, title_by_user, session_id, model, permission_mode, effort, status, error, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(c.id, c.taskId, c.tabKey, c.title, c.titleByUser ? 1 : 0, c.sessionId, c.model, c.permissionMode, c.effort, c.status, c.error, c.createdAt, c.updatedAt);
+}
+
+export function setChatStatus(id: string, status: ChatStatus, error: string | null = null) {
+  db.prepare("UPDATE chats SET status = ?, error = ?, updated_at = ? WHERE id = ?").run(status, error, new Date().toISOString(), id);
+}
+
+export function setChatModel(id: string, model: string | null) {
+  db.prepare("UPDATE chats SET model = ? WHERE id = ?").run(model, id);
+}
+
+export function setChatMode(id: string, mode: ChatMode) {
+  db.prepare("UPDATE chats SET permission_mode = ? WHERE id = ?").run(mode, id);
+}
+
+export function setChatEffort(id: string, effort: Effort | null) {
+  db.prepare("UPDATE chats SET effort = ? WHERE id = ?").run(effort, id);
+}
+
+export function touchChat(id: string) {
+  db.prepare("UPDATE chats SET updated_at = ? WHERE id = ?").run(new Date().toISOString(), id);
+}
+
+export function setChatSession(id: string, sessionId: string) {
+  db.prepare("UPDATE chats SET session_id = ? WHERE id = ?").run(sessionId, id);
+}
+
+export function setChatTitle(id: string, title: string | null, byUser: boolean) {
+  db.prepare("UPDATE chats SET title = ?, title_by_user = ?, updated_at = ? WHERE id = ?")
+    .run(title, byUser ? 1 : 0, new Date().toISOString(), id);
+}
+
+export function deleteChat(id: string) {
+  db.prepare("DELETE FROM chats WHERE id = ?").run(id);
+}
+
+/** Appends to a chat's history and returns the stored entry. */
+export function appendChatEntry(chatId: string, kind: ChatEntryKind, data: unknown): ChatEntry {
+  const last = db.prepare("SELECT MAX(seq) AS seq FROM chat_events WHERE chat_id = ?").get(chatId) as { seq: number | null };
+  const entry: ChatEntry = { seq: (last.seq ?? 0) + 1, at: new Date().toISOString(), kind, data };
+  db.prepare("INSERT INTO chat_events (chat_id, seq, at, kind, data) VALUES (?, ?, ?, ?, ?)")
+    .run(chatId, entry.seq, entry.at, kind, JSON.stringify(data));
+  return entry;
+}
+
+export function chatHistory(chatId: string, afterSeq = 0): ChatEntry[] {
+  return db
+    .prepare("SELECT seq, at, kind, data FROM chat_events WHERE chat_id = ? AND seq > ? ORDER BY seq")
+    .all(chatId, afterSeq)
+    .map((r) => ({ seq: r.seq as number, at: r.at as string, kind: r.kind as ChatEntryKind, data: JSON.parse(r.data as string) }));
 }

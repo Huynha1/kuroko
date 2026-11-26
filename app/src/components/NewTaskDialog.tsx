@@ -13,7 +13,8 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RepoChecklist } from "@/components/RepoChecklist";
 import { AppearanceButton } from "@/components/AppearanceDialog";
-import { MessageSquare } from "lucide-react";
+import { Layers, MessageSquare } from "lucide-react";
+import { ItemIcon } from "@/lib/appearance";
 import { daemon, errorText, previewTaskName } from "@/lib/daemon";
 import type { Project, Repo, Task } from "@/types";
 
@@ -132,10 +133,12 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                  <SelectItem value={NO_PROJECT}>
+                    <Layers className="size-3.5 shrink-0 text-muted-foreground" /> No project
+                  </SelectItem>
                   {projects.map((p) => (
                     <SelectItem key={p.id} value={p.id}>
-                      {p.title}
+                      <ItemIcon icon={p.icon} color={p.color} /> {p.title}
                     </SelectItem>
                   ))}
                 </SelectContent>

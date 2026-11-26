@@ -11,7 +11,7 @@ export type Connection = "connecting" | "connected" | "error";
  * connection drops.
  */
 export function useDaemonState() {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [] });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [] });
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
 
