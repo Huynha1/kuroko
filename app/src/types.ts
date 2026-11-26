@@ -76,6 +76,8 @@ export interface Chat {
   usage: ChatUsage | null;
   createdAt: string;
   updatedAt: string;
+  /** Set while handed over to the Claude Code CLI in a terminal: that terminal's tmux session. */
+  terminal: string | null;
 }
 
 /** A chat's tokens, cost and time (mirrors daemon/src/protocol.ts, which documents each field). */

@@ -55,6 +55,8 @@ type ToolItem = Extract<Item, { kind: "tool" }>;
  */
 export function ChatView({
   zoom = 1,
+  onOpenInTerminal,
+  onShowTerminal,
   task,
   repos,
   tabKey,
@@ -64,6 +66,10 @@ export function ChatView({
 }: {
   /** ⌘+ / ⌘− zoom of the conversation and message box (1 = 100%). */
   zoom?: number;
+  /** Continue this chat in the Claude Code CLI, in a terminal tab. */
+  onOpenInTerminal: (chat: Chat) => void;
+  /** Bring a terminal's tab into view. */
+  onShowTerminal: (session: string) => void;
   task: Task;
   repos: Repo[];
   /** "main" for the task's first chat, otherwise the tab's own id. */
@@ -117,6 +123,10 @@ export function ChatView({
     atBottom.current = true;
     // Our own command: /rename <name>, or /rename alone to pick a name automatically.
     const rename = /^\/rename(?:\s+([\s\S]*))?$/.exec(text);
+    if (/^\/terminal\s*$/.test(text) && !files.length) {
+      if (current) onOpenInTerminal(current);
+      return true;
+    }
     if (rename && !files.length) {
       const name = rename[1]?.trim();
       try {
@@ -275,6 +285,9 @@ export function ChatView({
         )}
       </div>
 
+      {current?.terminal ? (
+        <TerminalHandoff chat={current} onShow={() => onShowTerminal(current.terminal!)} onError={onError} />
+      ) : (
       <Composer
         zoom={zoom}
         controls={current && <ChatControls chat={current} activeModel={activeModel} onError={onError} />}
@@ -297,6 +310,7 @@ export function ChatView({
         onSend={send}
         onStop={stop}
       />
+      )}
     </div>
   );
 }
@@ -648,7 +662,58 @@ function ApprovalBar({ request, onRespond }: { request: ApprovalRequest; onRespo
 /** Commands the app handles itself, offered alongside Claude Code's. */
 const APP_COMMANDS: ChatCommand[] = [
   { name: "rename", description: "Rename this chat (on its own: pick a name from the conversation)", argumentHint: "[name]" },
+  { name: "terminal", description: "Continue this chat in Claude Code in a terminal tab (claude --resume)", argumentHint: "" },
 ];
+
+/**
+ * In place of the message box while the chat continues in the terminal: where
+ * it is, and taking it back. Taking it back while Claude still runs there would
+ * put two processes on one session, so that asks first.
+ */
+function TerminalHandoff({ chat, onShow, onError }: { chat: Chat; onShow: () => void; onError: (m: string) => void }) {
+  const [stillRunning, setStillRunning] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const takeBack = async (force: boolean) => {
+    setBusy(true);
+    try {
+      await daemon.returnChatFromTerminal(chat.id, force);
+      setStillRunning(false);
+    } catch (err) {
+      if (errorText(err).includes("CLAUDE_RUNNING")) setStillRunning(true);
+      else onError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const n = chat.terminal?.split("__")[1];
+  return (
+    <div className="shrink-0 border-t px-3 pt-3 pb-3">
+      <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-sky-500/40 bg-sky-500/5 px-4 py-3 text-sm duration-200 animate-in fade-in-0">
+        <SquareTerminal className="size-4 shrink-0 text-sky-400" />
+        <div className="min-w-0 flex-1">
+          <div>Continuing in Claude Code, in Terminal{n ? ` ${n}` : ""}</div>
+          <p className="text-xs text-muted-foreground">
+            {stillRunning
+              ? "Claude is still running there. Exit it first (type /exit), or take the chat back anyway."
+              : "If Claude asks whether you trust the folder, choose Yes (once per task). When you're done, exit Claude (/exit) and take the chat back; what you did there shows up here."}
+          </p>
+        </div>
+        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onShow}>
+          Show terminal
+        </Button>
+        {stillRunning ? (
+          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={() => void takeBack(true)}>
+            Take back anyway
+          </Button>
+        ) : (
+          <Button size="sm" className="h-7 text-xs" disabled={busy} onClick={() => void takeBack(false)}>
+            Return to chat
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 function Composer({
   zoom,

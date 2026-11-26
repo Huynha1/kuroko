@@ -18,6 +18,7 @@ import { errorMessage } from "./exec.ts";
 import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminalTools.ts";
 import { generateTitle } from "./titles.ts";
 import { getSettings } from "./settings.ts";
+import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
@@ -166,6 +167,7 @@ export function openChat(taskId: string, tabKey: string): Chat {
     status: "idle",
     error: null,
     usage: null,
+    terminal: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -186,6 +188,7 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
   if (!task) throw new Error("Task not found");
   if (!existsSync(task.folderPath)) throw new Error("The task's folder is missing.");
   if (!text.trim() && !files.length) throw new Error("Message is empty");
+  if (chat.terminal) throw new Error("This chat is open in a terminal. Return it to the chat first.");
 
   // Working in a completed task again reopens it.
   if (task.completedAt) {
@@ -201,6 +204,70 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
   clearIdle(session);
   session.inbox.push(saved.length ? messageContent(text, saved, bytes) : text);
   refreshStatus(chatId);
+}
+
+// ── Handing over to the terminal ("Open in terminal") ───────────────────────
+
+/**
+ * Gets a chat ready to continue in the Claude Code CLI: stops the app's own
+ * process for it (two processes must never write one session) and notes how
+ * far the session went, so its new messages can be brought back later.
+ * The caller opens the terminal and calls `handedOff`.
+ */
+export async function prepareHandoff(chatId: string): Promise<{ sessionId: string; cwd: string; count: number }> {
+  const chat = requireChat(chatId);
+  const task = db.getTask(chat.taskId);
+  if (!task) throw new Error("Task not found");
+  if (!chat.sessionId) throw new Error("Send a message first: there's no Claude session to open yet.");
+  if (chat.status === "running" || chat.status === "needs_approval") {
+    throw new Error("Claude is working in this chat. Stop it (or let it finish), then open it in the terminal.");
+  }
+  close(chatId);
+  const count = (await sessionMessages(chat.sessionId, task.folderPath).catch(() => [])).length;
+  return { sessionId: chat.sessionId, cwd: task.folderPath, count };
+}
+
+export function handedOff(chatId: string, terminal: string, count: number) {
+  db.setChatTerminal(chatId, terminal, count);
+  record(chatId, "notice", { message: "Continuing in the terminal with Claude Code. Return here when you're done." });
+  listener.changed();
+}
+
+/**
+ * Takes a chat back from the terminal: copies what happened there into the
+ * chat's history; the next message resumes the session in the app.
+ */
+export async function takeBack(chatId: string) {
+  const chat = requireChat(chatId);
+  const task = db.getTask(chat.taskId);
+  if (!task || !chat.terminal) return;
+  const from = db.chatTerminalFrom(chatId);
+  const all = chat.sessionId ? await sessionMessages(chat.sessionId, task.folderPath).catch(() => []) : [];
+  const added = all.slice(from);
+  db.setChatTerminal(chatId, null, null);
+  record(chatId, "notice", {
+    message: added.length
+      ? `Back from the terminal. What happened there (${added.length} message${added.length === 1 ? "" : "s"}):`
+      : "Back from the terminal (nothing new there).",
+  });
+  for (const m of added) {
+    const msg = m.message as { content?: unknown } | null;
+    if (m.type === "user") {
+      const content = msg?.content;
+      const text =
+        typeof content === "string"
+          ? content
+          : Array.isArray(content)
+            ? content.filter((b: { type?: string }) => b.type === "text").map((b: { text?: string }) => b.text ?? "").join("\n")
+            : "";
+      const hasToolResult = Array.isArray(content) && content.some((b: { type?: string }) => b.type === "tool_result");
+      if (hasToolResult) record(chatId, "sdk", { type: "user", message: msg, parent_tool_use_id: m.parent_tool_use_id });
+      else if (text.trim() && !text.startsWith("<")) record(chatId, "user", { text, via: "terminal" });
+    } else if (m.type === "assistant") {
+      record(chatId, "sdk", { type: "assistant", message: msg, parent_tool_use_id: m.parent_tool_use_id, uuid: m.uuid });
+    }
+  }
+  listener.changed();
 }
 
 /** An attachment of this chat's task, to show in the app. */

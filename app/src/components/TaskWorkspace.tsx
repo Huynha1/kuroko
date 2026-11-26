@@ -321,6 +321,37 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     [task, workspaceRef, onError, activeTabsetId, focusNewTab],
   );
 
+  /** Shows a terminal's tab (opening one if needed), e.g. a chat handed over to the CLI. */
+  const showTerminal = useCallback(
+    (session: string) => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      const tabId = terminalTab(task, session).id;
+      const sets = allTabsets(ws.getModel().root);
+      const holder = sets.find((t) => t.tabs.some((x) => x.id === tabId));
+      if (holder) {
+        if (holder.collapsed) ws.expandTabset(holder.id);
+        ws.selectTab(tabId);
+      } else {
+        const terms = terminalTabsets(ws.getModel().root)[0];
+        if (terms) {
+          if (terms.collapsed) ws.expandTabset(terms.id);
+          ws.addTab(terminalTab(task, session), { tabsetId: terms.id, select: true });
+        } else {
+          const here = activeTabsetId();
+          if (here) ws.addTab(terminalTab(task, session), { target: { region: "right", tabsetId: here }, select: true });
+          else ws.addTab(terminalTab(task, session), { target: { edge: "bottom" }, select: true });
+        }
+      }
+      focusNewTab(tabId);
+    },
+    [task, workspaceRef, activeTabsetId, focusNewTab],
+  );
+  const openChatInTerminal = useCallback(
+    (chat: Chat) => void daemon.openChatInTerminal(chat.id).then(showTerminal).catch((err) => onError(errorText(err))),
+    [showTerminal, onError],
+  );
+
   /** Opens a browser tab: blank ("New tab") unless a URL is given. */
   const addBrowser = useCallback(
     (tabsetId?: string, region?: "right" | "bottom", url = "") => {
@@ -611,6 +642,12 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   >
                     <Sparkles /> Regenerate title
                   </ContextMenuItem>
+                  <ContextMenuItem
+                    disabled={!chat?.sessionId}
+                    onSelect={() => chat && (chat.terminal ? showTerminal(chat.terminal) : openChatInTerminal(chat))}
+                  >
+                    <SquareTerminal /> {chat?.terminal ? "Show its terminal" : "Open in terminal"}
+                  </ContextMenuItem>
                   {chat?.titleByUser && (
                     <ContextMenuItem onSelect={() => void daemon.renameChat(chat.id, "").catch((err) => onError(errorText(err)))}>
                       <RotateCcw /> Use automatic title
@@ -718,6 +755,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             {tab.data.kind === "chat" ? (
               <ChatView
                 zoom={tab.data.zoom ?? 1}
+                onOpenInTerminal={openChatInTerminal}
+                onShowTerminal={showTerminal}
                 task={task}
                 repos={repos}
                 tabKey={tab.data.chatId ?? "main"}

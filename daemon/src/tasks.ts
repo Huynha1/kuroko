@@ -16,6 +16,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameS
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import * as chats from "./chats.ts";
+import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
 import { EXTRA_SEPARATOR, errorMessage, git, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxSessionNames } from "./exec.ts";
 import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
@@ -496,6 +497,12 @@ export async function setTaskProject(taskId: string, projectId: string | null): 
   const moved = parts.flatMap(({ repo, to }) => (repo ? [{ repo, to }] : []));
 
   db.setTaskLocation(task.id, project?.id ?? null, target, moved.map((m) => ({ repoId: m.repo.id, worktreePath: m.to })));
+  // Claude files sessions by folder: move the task's chats' sessions along, so they still resume.
+  moveSessions(
+    db.chatsOfTask(task.id).flatMap((c) => (c.sessionId ? [c.sessionId] : [])),
+    task.folderPath,
+    target,
+  );
   const updated = db.getTask(task.id)!;
   writeTaskNotes(updated);
   return updated;

@@ -21,6 +21,7 @@ await ensureSingleInstance();
 const db = await import("./db.ts");
 const tasks = await import("./tasks.ts");
 const chats = await import("./chats.ts");
+const exec = await import("./exec.ts");
 const agentSettings = await import("./settings.ts");
 const limits = await import("./limits.ts");
 const { errorMessage } = await import("./exec.ts");
@@ -260,6 +261,34 @@ async function handle(req: Request): Promise<unknown> {
       chats.applySettings();
       broadcast({ event: "state", snapshot: snapshot() });
       return updated;
+    }
+
+    case "chats.openInTerminal": {
+      // Continue the chat's session in the Claude Code CLI, in a new terminal tab.
+      const chatId = str(p, "chatId");
+      const chat = db.getChat(chatId);
+      if (!chat) throw new Error("Chat not found");
+      if (chat.terminal && (await exec.tmuxHasSession(chat.terminal))) return chat.terminal;
+      const prep = await chats.prepareHandoff(chatId);
+      const session = await tasks.serialized(() => tasks.createTerminal(chat.taskId));
+      await exec.tmux("send-keys", "-t", `=${session}:`, "-l", "--", `claude --resume ${prep.sessionId}`);
+      await exec.tmux("send-keys", "-t", `=${session}:`, "Enter");
+      chats.handedOff(chatId, session, prep.count);
+      return session;
+    }
+
+    case "chats.returnFromTerminal": {
+      // Refuse while Claude still runs there (two processes on one session), unless forced.
+      const chat = db.getChat(str(p, "chatId"));
+      if (!chat) throw new Error("Chat not found");
+      if (chat.terminal && p.force !== true && (await exec.tmuxHasSession(chat.terminal))) {
+        const cmd = await exec
+          .tmux("display-message", "-p", "-t", `=${chat.terminal}:`, "#{pane_current_command}")
+          .catch(() => "");
+        if (cmd && !/^-?(zsh|bash|fish|sh|dash|tmux)$/.test(cmd)) throw new Error("CLAUDE_RUNNING");
+      }
+      await chats.takeBack(chat.id);
+      return null;
     }
 
     case "chats.regenerateTitle":

@@ -81,6 +81,7 @@ const tasks: Task[] = [
   task("New colour tokens", "p2", ["r3"], "done", "sparkles", "violet"),
   task("Research: tmux vs zellij", null, [], "idle"),
   task("A task with a really long title that should truncate nicely in the sidebar", null, ["r1"], "error"),
+  { ...task("Old spike: SSE vs websockets", null, [], "idle"), completedAt: new Date(Date.now() - 2 * 86_400_000).toISOString() },
 ];
 
 // A task whose repos have no changes yet: no branch.
@@ -134,9 +135,15 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
 
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 const previewSettings = { compactAt: null as number | null };
+// Fresh copies each time, like the daemon's JSON: the app compares by identity.
 const snapshot = (): Snapshot => ({
-  projects, repos, tasks, chats, approvals, naming: [],
-  settings: previewSettings,
+  projects: projects.map((x) => ({ ...x })),
+  repos: [...repos],
+  tasks: tasks.map((x) => ({ ...x })),
+  chats: chats.map((x) => ({ ...x })),
+  approvals: [...approvals],
+  naming: [],
+  settings: { ...previewSettings },
   planLimits: { plan: "pro", fiveHour: { percent: 41, resetsAt: inHours(3.2) }, weekly: { percent: 72, resetsAt: inHours(110) }, at: new Date().toISOString() },
 });
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
@@ -155,11 +162,14 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       let c = chats.find((x) => x.taskId === t.id && x.tabKey === p.tabKey);
       if (!c) {
         const now = new Date().toISOString();
-        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: null, permissionMode: "default", effort: null, status: "idle", error: null, usage: null, createdAt: now, updatedAt: now };
+        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: null, permissionMode: "default", effort: null, status: "idle", error: null, usage: null, terminal: null, createdAt: now, updatedAt: now };
         chats.push(c);
         const sample = t.id === tasks[0]?.id && c.tabKey === "main";
         histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : []);
-        if (sample) c.status = "needs_approval";
+        if (sample) {
+          c.status = "needs_approval";
+          c.sessionId = "preview-session";
+        }
         // Sample figures for the status line.
         if (sample)
           c.usage = {
@@ -205,6 +215,20 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "chats.send":
     case "chats.interrupt":
     case "chats.rename":
+    case "chats.openInTerminal": {
+      const c = chats.find((x) => x.id === p.chatId);
+      const t = c && tasks.find((x) => x.id === c.taskId);
+      if (!c || !t) throw new Error("Chat not found");
+      c.terminal = `${t.tmuxSession}__2`;
+      changed();
+      return c.terminal;
+    }
+    case "chats.returnFromTerminal": {
+      const c = chats.find((x) => x.id === p.chatId);
+      if (c) c.terminal = null;
+      changed();
+      return null;
+    }
     case "chats.close":
     case "chats.remove":
       return null;

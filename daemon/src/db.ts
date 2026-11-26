@@ -9,7 +9,7 @@ import { DB_PATH, type Chat, type ChatUsage, type ChatMode, type Effort, type Ch
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 11;
+const SCHEMA_VERSION = 12;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -134,6 +134,12 @@ const SCHEMA_V11 = `
   CREATE INDEX chat_usage_at ON chat_usage (at);
 `;
 
+// v12: a chat handed over to the CLI in a terminal ("Open in terminal").
+const SCHEMA_V12 = `
+  ALTER TABLE chats ADD COLUMN terminal TEXT;
+  ALTER TABLE chats ADD COLUMN terminal_from INTEGER;
+`;
+
 migrate();
 
 function migrate() {
@@ -155,6 +161,7 @@ function migrate() {
       db.exec(SCHEMA_V11);
       backfillUsage();
     }
+    if (version < 12) db.exec(SCHEMA_V12);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -438,6 +445,7 @@ const toChat = (r: Row): Chat => ({
   status: r.status as ChatStatus,
   error: (r.error as string | null) ?? null,
   usage: usageOf(r.id as string),
+  terminal: (r.terminal as string | null) ?? null,
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string,
 });
@@ -481,6 +489,16 @@ export function setChatMode(id: string, mode: ChatMode) {
 
 export function setChatEffort(id: string, effort: Effort | null) {
   db.prepare("UPDATE chats SET effort = ? WHERE id = ?").run(effort, id);
+}
+
+/** Hands a chat to a terminal (session name, and how many session messages existed then), or takes it back (null). */
+export function setChatTerminal(id: string, terminal: string | null, from: number | null) {
+  db.prepare("UPDATE chats SET terminal = ?, terminal_from = ? WHERE id = ?").run(terminal, from, id);
+}
+
+export function chatTerminalFrom(id: string): number {
+  const r = db.prepare("SELECT terminal_from FROM chats WHERE id = ?").get(id) as { terminal_from: number | null } | undefined;
+  return r?.terminal_from ?? 0;
 }
 
 export function touchChat(id: string) {

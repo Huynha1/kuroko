@@ -61,6 +61,10 @@ export const daemon = {
   setChatEffort: (chatId: string, effort: Effort | null) => request<void>("chats.setEffort", { chatId, effort }),
   /** App-wide agent settings; running chats restart with them once idle. */
   setAgentSettings: (change: Partial<AgentSettings>) => request<AgentSettings>("settings.set", change),
+  /** Continues the chat in the Claude Code CLI (claude --resume) in a new terminal; returns its tmux session. */
+  openChatInTerminal: (chatId: string) => request<string>("chats.openInTerminal", { chatId }),
+  /** Takes the chat back from the terminal. Fails with "CLAUDE_RUNNING" while Claude still runs there, unless forced. */
+  returnChatFromTerminal: (chatId: string, force = false) => request<void>("chats.returnFromTerminal", { chatId, force }),
   regenerateChatTitle: (chatId: string) => request<string | null>("chats.regenerateTitle", { chatId }),
   regenerateTaskTitle: (taskId: string) => request<Task>("tasks.regenerateTitle", { taskId }),
   /** Its tab closed: stop the agent, keep the history. */

@@ -129,6 +129,11 @@ export interface Chat {
   error: string | null;
   /** Tokens, cost and time so far, for the status line; null before the first turn ends. */
   usage: ChatUsage | null;
+  /**
+   * Set while the chat is handed over to the Claude Code CLI ("Open in terminal"):
+   * the terminal (tmux session) it runs in. The app doesn't send to it meanwhile.
+   */
+  terminal: string | null;
   createdAt: string;
   updatedAt: string;
 }
