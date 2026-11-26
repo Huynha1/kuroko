@@ -4,6 +4,7 @@ import {
   TabCloseButton,
   TabsetMaximizeButton,
   Workspace,
+  useTabListOverflow,
   useWorkspaceRef,
   type TabNode,
   type TabsetNode,
@@ -11,15 +12,20 @@ import {
   type WorkspaceModelInput,
   type WorkspaceNode,
 } from "react-resizable-panels";
-import { Columns2, Maximize2, MessageSquare, MessageSquarePlus, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, Columns2, Globe, Maximize2, MessageSquare, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskChat, TaskHeader } from "@/components/TaskParts";
 import { TerminalView } from "@/components/TerminalView";
+import { BrowserView, browserTitle } from "@/components/BrowserView";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import type { Project, Repo, Task } from "@/types";
 
 /** A chat tab; the first one ("main") can't be closed. Each becomes its own agent session in Phase 4. */
-type TabData = { kind: "chat"; chatId?: string } | { kind: "terminal"; session: string };
+type TabData =
+  | { kind: "chat"; chatId?: string }
+  | { kind: "terminal"; session: string }
+  | { kind: "browser"; url: string };
 type Model = WorkspaceModel<TabData>;
 
 const CHAT_TAB: TabNode<TabData> = { id: "chat", title: "Chat", data: { kind: "chat" }, disableClose: true };
@@ -27,6 +33,11 @@ const CHAT_TAB: TabNode<TabData> = { id: "chat", title: "Chat", data: { kind: "c
 const storageKey = (taskId: string) => `workspace:v1:${taskId}`;
 
 /** A new chat tab titled "Chat 2", "Chat 3"… (one past the highest number in use). */
+/** A browser tab, by default on the task's dev server. */
+function newBrowserTab(url: string): TabNode<TabData> {
+  return { id: `browser:${crypto.randomUUID().slice(0, 8)}`, title: browserTitle(url), data: { kind: "browser", url } };
+}
+
 function newChatTab(model: Model): TabNode<TabData> {
   const nums = allTabs(model.root)
     .filter((t) => t.data.kind === "chat")
@@ -43,7 +54,7 @@ function terminalTab(task: Task, session: string): TabNode<TabData> {
 
 /**
  * Chat on top, the task's first terminal underneath: the layout before you change it.
- * A new chat (no repos yet) starts with the terminal hidden; ⌘J or its strip shows it.
+ * The terminal starts hidden; ⌘J or its strip shows it.
  */
 function defaultModel(task: Task): WorkspaceModelInput<TabData> {
   return {
@@ -58,7 +69,7 @@ function defaultModel(task: Task): WorkspaceModelInput<TabData> {
           size: "38%",
           tabs: [terminalTab(task, task.tmuxSession)],
           collapsible: true,
-          collapsed: task.repos.length === 0,
+          collapsed: true,
         },
       ],
     },
@@ -105,6 +116,8 @@ interface Props {
   repos: Repo[];
   onOpenProject: (id: string) => void;
   onEditAppearance: (kind: "task" | "project", id: string) => void;
+  /** False while something covers the workspace (settings): its shortcuts pause. */
+  active?: boolean;
   onRemove: () => void;
   onError: (message: string) => void;
 }
@@ -113,7 +126,7 @@ interface Props {
  * The task's tabs and splits: chat, terminals (and later browser, diff and file
  * tabs). Each task remembers its own layout.
  */
-export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppearance, onRemove, onError }: Props) {
+export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppearance, active = true, onRemove, onError }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const knownSessions = useRef<Set<string> | null>(null);
@@ -124,22 +137,45 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
   // rendered outside the tabset in React's tree), so only tab clicks counted.
   const [focusedId, setFocusedId] = useState<string | undefined>(undefined);
   const focusedRef = useRef<string | undefined>(undefined);
+  // True while a native browser page has keyboard focus (it's outside this
+  // document, so document.activeElement can't tell).
+  const pageFocused = useRef(false);
+
+  /** Marks the tabset holding this tab as focused (e.g. a click inside a browser page). */
+  const focusTabOf = (tabId: string, page = false) => {
+    const ws = workspaceRef.current;
+    const tabset = ws && allTabsets(ws.getModel().root).find((t) => t.tabs.some((x) => x.id === tabId));
+    if (!tabset) return;
+    pageFocused.current = page;
+    focusedRef.current = tabset.id;
+    setFocusedId(tabset.id);
+  };
 
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
     const onFocus = (e: Event) => {
+      pageFocused.current = false;
       const id = (e.target as Element | null)?.closest?.("[data-tabset-id]")?.getAttribute("data-tabset-id");
       if (id && id !== focusedRef.current) {
         focusedRef.current = id;
         setFocusedId(id);
       }
     };
+    // A click inside a browser tab's page goes to the frame, not this document:
+    // the window blurs and the frame becomes the active element.
+    const onBlur = () =>
+      setTimeout(() => {
+        const active = document.activeElement;
+        if (active?.tagName === "IFRAME" && el.contains(active)) onFocus({ target: active } as unknown as Event);
+      }, 0);
     el.addEventListener("pointerdown", onFocus, true);
     el.addEventListener("focusin", onFocus, true);
+    window.addEventListener("blur", onBlur);
     return () => {
       el.removeEventListener("pointerdown", onFocus, true);
       el.removeEventListener("focusin", onFocus, true);
+      window.removeEventListener("blur", onBlur);
     };
   }, [task.id]);
 
@@ -150,7 +186,8 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
     if (!el) return;
     const stop = () => document.documentElement.classList.remove("no-select");
     const onDown = (e: PointerEvent) => {
-      if (e.button !== 0 || !(e.target as Element | null)?.closest?.("[data-tabset-header]")) return;
+      // Tab drags and split resizes: either can pass over a browser tab's page.
+      if (e.button !== 0 || !(e.target as Element | null)?.closest?.("[data-tabset-header], [data-separator]")) return;
       document.documentElement.classList.add("no-select");
       window.getSelection()?.removeAllRanges();
       window.addEventListener("pointerup", stop, { once: true });
@@ -161,6 +198,20 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
       el.removeEventListener("pointerdown", onDown, true);
       stop();
     };
+  }, [task.id]);
+
+  // A vertical mouse wheel over a tab list scrolls it sideways.
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      const list = (e.target as Element | null)?.closest?.("[data-tab-list]") as HTMLElement | null;
+      if (!list || Math.abs(e.deltaX) > Math.abs(e.deltaY) || list.scrollWidth <= list.clientWidth) return;
+      e.preventDefault();
+      list.scrollLeft += e.deltaY;
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
   }, [task.id]);
 
   /** Our focused tabset if it still exists, else the library's idea of it. */
@@ -197,22 +248,41 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
 
   /** Opens a terminal: the task's first one if its tab was closed, otherwise a new one. */
   const addTerminal = useCallback(
-    async (place?: { tabsetId: string; region?: "right" | "bottom" }) => {
+    /** Where: a pane (optionally split off it), or "bottom" for a full-width pane along the bottom. */
+    async (place?: { tabsetId: string; region?: "right" | "bottom" } | "bottom") => {
       const ws = workspaceRef.current;
       if (!ws) return;
       try {
         const open = terminalSessions(ws.getModel());
         const session = open.has(task.tmuxSession) ? await daemon.createTerminal(task.id) : task.tmuxSession;
         const tab = terminalTab(task, session);
-        const tabsetId = place?.tabsetId ?? activeTabsetId();
-        if (place?.region && tabsetId) ws.addTab(tab, { target: { region: place.region, tabsetId }, select: true });
-        else ws.addTab(tab, { tabsetId, select: true });
+        if (place === "bottom") {
+          ws.addTab(tab, { target: { edge: "bottom" }, select: true });
+        } else {
+          const tabsetId = place?.tabsetId ?? activeTabsetId();
+          if (place?.region && tabsetId) ws.addTab(tab, { target: { region: place.region, tabsetId }, select: true });
+          else ws.addTab(tab, { tabsetId, select: true });
+        }
         focusNewTab(tab.id);
       } catch (err) {
         onError(errorText(err));
       }
     },
     [task, workspaceRef, onError, activeTabsetId, focusNewTab],
+  );
+
+  /** Opens a browser tab: blank ("New tab") unless a URL is given. */
+  const addBrowser = useCallback(
+    (tabsetId?: string, region?: "right" | "bottom", url = "") => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      const target = tabsetId ?? activeTabsetId();
+      const tab = newBrowserTab(url);
+      if (region && target) ws.addTab(tab, { target: { region, tabsetId: target }, select: true });
+      else ws.addTab(tab, { tabsetId: target, select: true });
+      focusNewTab(tab.id);
+    },
+    [workspaceRef, activeTabsetId, focusNewTab],
   );
 
   /** Opens another chat in this task, as a tab next to the focused one. */
@@ -244,6 +314,15 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
       }
       knownSessions.current = now;
       setTerminalsHidden(areTerminalsHidden(model));
+      // Keep each pane's selected tab in view when it changes (keyboard, list menu, new tab).
+      requestAnimationFrame(() => {
+        for (const t of allTabsets(model.root)) {
+          if (!t.selectedId) continue;
+          containerRef.current
+            ?.querySelector(`[data-tab-key="${CSS.escape(t.selectedId)}"]`)
+            ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+        }
+      });
     },
     [task.id],
   );
@@ -258,6 +337,11 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
   const toggleTerminals = useCallback(() => {
     const ws = workspaceRef.current;
     if (!ws) return;
+    // No terminal pane left (all closed): bring one back along the bottom.
+    if (terminalTabsets(ws.getModel().root).length === 0) {
+      void addTerminal("bottom");
+      return;
+    }
     const hide = !areTerminalsHidden(ws.getModel());
     for (const tabset of terminalTabsets(ws.getModel().root)) {
       if (hide) {
@@ -267,7 +351,7 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
         ws.expandTabset(tabset.id);
       }
     }
-  }, [workspaceRef]);
+  }, [workspaceRef, addTerminal]);
 
   // Keyboard shortcuts for tabs and panes. Capture phase, so they work while a
   // terminal has focus. Skipped while a dialog is open.
@@ -275,8 +359,11 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
   //   ⌘1…⌘8 go to tab, ⌘9 last tab   ⌘⇧[ ⌘⇧] previous / next tab
   //   ⌘⌥←↑→↓ focus the pane in that direction
   //   ⌘D split right, ⌘⇧D split down   ⌘⇧↩ maximize / restore pane   ⌘J hide / show terminals
+  const activeRef = useRef(active);
+  activeRef.current = active;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      if (!activeRef.current) return;
       if (!e.metaKey || e.ctrlKey || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       const ws = workspaceRef.current;
       if (!ws) return;
@@ -292,8 +379,13 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
 
       if (code === "KeyT" && !shift && !alt) {
         handled();
-        if (focusedTabKind() === "terminal") void addTerminal();
+        const kind = focusedTabKind();
+        if (kind === "terminal") void addTerminal();
+        else if (kind === "browser") addBrowser();
         else addChat();
+      } else if (code === "KeyB" && shift && !alt) {
+        handled();
+        addBrowser();
       } else if (code === "KeyW" && !shift && !alt) {
         handled(); // always swallow ⌘W so it never closes the window
         if (!tabset || !selected || selected.disableClose) return;
@@ -330,7 +422,9 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
       } else if (code === "KeyD" && !alt && tabsetId) {
         handled();
         const region = shift ? "bottom" : "right";
-        if (focusedTabKind() === "terminal") void addTerminal({ tabsetId, region });
+        const kind = focusedTabKind();
+        if (kind === "terminal") void addTerminal({ tabsetId, region });
+        else if (kind === "browser") addBrowser(tabsetId, region);
         else addChat(tabsetId, region);
       } else if (code === "Enter" && shift && !alt && tabsetId) {
         handled();
@@ -340,11 +434,13 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [addTerminal, addChat, toggleTerminals, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addTerminal, addChat, addBrowser, toggleTerminals, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Which kind of tab has focus: the element with focus first, else the active tabset's selected tab. */
   const focusedTabKind = (): TabData["kind"] => {
+    if (pageFocused.current) return "browser";
     if (document.activeElement?.closest(".xterm")) return "terminal";
+    if (document.activeElement?.tagName === "IFRAME") return "browser";
     const ws = workspaceRef.current;
     const id = activeTabsetId();
     if (!ws || !id) return "chat";
@@ -380,9 +476,10 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
             return (
               <div
                 {...props}
+                data-tab-key={tab.id}
                 className={cn(
                   props.className,
-                  "group relative flex h-full cursor-default items-center gap-1.5 border-r px-3 text-xs transition-colors duration-200 select-none",
+                  "group relative flex h-full max-w-52 shrink-0 cursor-default items-center gap-1.5 border-r px-3 text-xs transition-colors duration-200 select-none",
                   selected
                     ? "bg-background text-muted-foreground group-[.is-focused]/tabset:text-foreground " +
                         // Accent bar that grows from the centre when the pane gains focus.
@@ -393,6 +490,8 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
               >
                 {tab.data.kind === "chat" ? (
                   <MessageSquare className="size-3.5 shrink-0" />
+                ) : tab.data.kind === "browser" ? (
+                  <Globe className="size-3.5 shrink-0" />
                 ) : (
                   <SquareTerminal className="size-3.5 shrink-0" />
                 )}
@@ -407,17 +506,36 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
             // Each pane only offers what fits it: chat panes add chats, terminal
             // panes add terminals and can be hidden. Splits work from either.
             const terminalsOnly = tabset.tabs.length > 0 && tabset.tabs.every((t) => t.data.kind === "terminal");
+            // "+" right after the tabs (like a browser): a new tab of the kind this pane shows.
+            const selected = tabset.tabs.find((t) => t.id === tabset.selectedId) ?? tabset.tabs[0];
+            const kind = terminalsOnly ? "terminal" : (selected?.data.kind ?? "chat");
+            const newHere = () =>
+              kind === "terminal"
+                ? void addTerminal({ tabsetId: tabset.id })
+                : kind === "browser"
+                  ? addBrowser(tabset.id)
+                  : addChat(tabset.id);
             return (
-            <div className="flex items-center gap-0.5 px-1">
-              {terminalsOnly ? (
-                <ToolbarButton title="New terminal here (⌘T)" onClick={() => void addTerminal({ tabsetId: tabset.id })}>
-                  <Plus className="size-3.5" />
-                </ToolbarButton>
-              ) : (
-                <ToolbarButton title="New chat here (⌘T)" onClick={() => addChat(tabset.id)}>
-                  <MessageSquarePlus className="size-3.5" />
-                </ToolbarButton>
-              )}
+            <div className="flex min-w-0 flex-1 items-center gap-0.5 px-1">
+              <ToolbarButton title={`New ${kind === "browser" ? "browser tab" : kind} (⌘T)`} onClick={newHere}>
+                <Plus className="size-4" />
+              </ToolbarButton>
+              {/* Empty space: clicking it on a collapsed pane opens it, as the strip used to. */}
+              <div
+                className="h-full flex-1"
+                onClick={() => tabset.collapsed && workspaceRef.current?.expandTabset(tabset.id)}
+              />
+              <TabListMenu
+                tabset={tabset}
+                onSelect={(id) => {
+                  workspaceRef.current?.selectTab(id);
+                  focusTabset(tabset.id);
+                }}
+                onClose={(id) => workspaceRef.current?.closeTab(id)}
+              />
+              <ToolbarButton title="New browser tab (⌘⇧B)" onClick={() => addBrowser(tabset.id)}>
+                <Globe className="size-3.5" />
+              </ToolbarButton>
               <ToolbarButton
                 title="New terminal to the right (⌘D)"
                 onClick={() => void addTerminal({ tabsetId: tabset.id, region: "right" })}
@@ -452,6 +570,16 @@ export function TaskWorkspace({ task, projects, repos, onOpenProject, onEditAppe
           renderTabContent={(tab) =>
             tab.data.kind === "chat" ? (
               <TaskChat task={task} repos={repos} onError={onError} />
+            ) : tab.data.kind === "browser" ? (
+              <BrowserView
+                browserId={`${task.id}:${tab.id}`}
+                url={tab.data.url}
+                port={task.port}
+                // Remember the page in the saved layout; the tab shows the page's title.
+                onNavigate={(url) => workspaceRef.current?.updateTab(tab.id, { data: { kind: "browser", url } })}
+                onTitle={(title) => workspaceRef.current?.updateTab(tab.id, { title })}
+                onPageFocus={() => focusTabOf(tab.id, true)}
+              />
             ) : (
               <TerminalView taskId={task.id} session={tab.data.session} />
             )
@@ -499,8 +627,10 @@ const CLASS_NAMES = {
     "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0 " +
     "after:transition-opacity after:duration-200 after:ease-out [&.is-focused]:after:opacity-100",
   header: "flex h-8 shrink-0 items-stretch border-b bg-sidebar",
-  toolbar: "flex shrink-0 items-center",
-  tabList: "flex min-w-0 flex-1 items-stretch overflow-x-auto",
+  toolbar: "flex min-w-0 flex-1 items-center",
+  // Scrolls sideways (trackpad, wheel, or the tab list menu) without a scrollbar
+  // in the way of the close buttons.
+  tabList: "flex min-w-0 flex-initial items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
   tabPanels: "relative min-h-0 flex-1 overflow-hidden",
   tabContent: "absolute inset-0 overflow-hidden",
   dropIndicator: "rounded-md border border-primary/60 bg-primary/15 transition-[inset] duration-150",
@@ -510,6 +640,101 @@ const CLASS_NAMES = {
 // A fixed square with the icon centred (an inline icon sits on the text baseline and looks low).
 const TOOLBAR_BUTTON =
   "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+
+/**
+ * "All tabs" menu for a pane, like a browser's tab search: shown only when some
+ * of the pane's tabs don't fit. Lists every tab, with a filter when there are many.
+ */
+function TabListMenu({
+  tabset,
+  onSelect,
+  onClose,
+}: {
+  tabset: TabsetNode<TabData>;
+  onSelect: (tabId: string) => void;
+  onClose: (tabId: string) => void;
+}) {
+  const hidden = useTabListOverflow({ includePartiallyVisible: true });
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  if (hidden.length === 0 && !open) return null;
+
+  const q = filter.trim().toLowerCase();
+  const tabs = tabset.tabs.filter((t) => !q || (t.title ?? "").toLowerCase().includes(q));
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (!o) setFilter("");
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button title={`All tabs (${tabset.tabs.length})`} className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums")}>
+          {tabset.tabs.length}
+          <ChevronDown className="size-3" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 gap-0 p-1" sideOffset={4}>
+        {tabset.tabs.length > 6 && (
+          <input
+            autoFocus
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && tabs[0]) {
+                onSelect(tabs[0].id);
+                setOpen(false);
+              }
+            }}
+            placeholder="Find a tab…"
+            className="mb-1 h-7 w-full rounded-md border border-input bg-transparent px-2 text-xs outline-none focus:border-sky-500/70"
+          />
+        )}
+        <div className="max-h-80 overflow-y-auto">
+          {tabs.map((t) => (
+            <div
+              key={t.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => {
+                onSelect(t.id);
+                setOpen(false);
+              }}
+              onKeyDown={(e) => e.key === "Enter" && (onSelect(t.id), setOpen(false))}
+              className={cn(
+                "group/item flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-xs outline-none transition-colors hover:bg-accent focus-visible:bg-accent",
+                t.id === tabset.selectedId && "bg-accent/60 font-medium",
+              )}
+            >
+              {t.data.kind === "chat" ? (
+                <MessageSquare className="size-3.5 shrink-0 text-muted-foreground" />
+              ) : t.data.kind === "browser" ? (
+                <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+              ) : (
+                <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+              )}
+              <span className="min-w-0 flex-1 truncate">{t.title}</span>
+              {!t.disableClose && (
+                <button
+                  title="Close tab"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onClose(t.id);
+                  }}
+                  className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity group-hover/item:opacity-100 hover:bg-background hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              )}
+            </div>
+          ))}
+          {tabs.length === 0 && <p className="px-2 py-1.5 text-xs text-muted-foreground">No tabs match.</p>}
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
 
 function ToolbarButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
   return (

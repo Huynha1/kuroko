@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, FolderGit2, FolderPlus, MessageSquare, Plus, Search, Settings2, X } from "lucide-react";
+import { ChevronRight, FolderGit2, FolderPlus, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -35,6 +35,8 @@ interface Props {
   onRemoveTask: (id: string) => void;
   onProjectRemoved: (id: string) => void;
   onEditAppearance: (kind: "task" | "project", id: string) => void;
+  onToggleSidebar: () => void;
+  onOpenSettings: () => void;
   onError: (message: string) => void;
 }
 
@@ -56,6 +58,8 @@ export function Sidebar({
   onRemoveTask,
   onProjectRemoved,
   onEditAppearance,
+  onToggleSidebar,
+  onOpenSettings,
   onError,
 }: Props) {
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
@@ -187,9 +191,12 @@ export function Sidebar({
     tasks.length === 0 && projectGroups.length === 0 && connection === "connected";
 
   return (
-    <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
-      <div className="flex h-11 shrink-0 items-center border-b px-3">
-        <span className="truncate text-sm font-semibold">Agent Orchestrator</span>
+    <div className="flex h-full min-w-[200px] flex-col bg-sidebar text-sidebar-foreground duration-200 animate-in fade-in-0">
+      <div className="flex h-11 shrink-0 items-center border-b pr-1.5 pl-3">
+        <span className="flex-1 truncate text-sm font-semibold">Agent Orchestrator</span>
+        <IconButton title="Hide sidebar (⌘B)" onClick={onToggleSidebar}>
+          <PanelLeftClose className="size-4" />
+        </IconButton>
       </div>
 
       {/* One bar: project filter | search, then New project. */}
@@ -274,8 +281,7 @@ export function Sidebar({
             <SectionHeader
               title="Tasks"
               action={{
-                label: repos.length ? "New task (⌘N)" : "Add a repo first",
-                disabled: !repos.length,
+                label: "New task (⌘N)",
                 onClick: onNewTask,
               }}
             />
@@ -285,9 +291,7 @@ export function Sidebar({
                   ? "No projects ticked in the filter."
                   : q
                   ? `No tasks match "${query.trim()}".`
-                  : !repos.length
-                    ? "Add a repo below, then create a task."
-                    : activeProject
+                  : activeProject
                       ? `No tasks in ${activeProject.title} yet. Press + to start one.`
                       : "No tasks yet. Press + to start one."}
               </p>
@@ -422,19 +426,30 @@ export function Sidebar({
         </div>
       </ScrollArea>
 
-      <div
-        className="flex h-8 shrink-0 items-center gap-2 border-t px-3 text-xs text-muted-foreground"
-        title={connectionError ?? undefined}
-      >
-        <span
-          className={cn(
-            "size-1.5 rounded-full",
-            connection === "connected" && "bg-emerald-500",
-            connection === "connecting" && "animate-pulse bg-amber-500",
-            connection === "error" && "bg-red-500",
-          )}
-        />
-        {connection === "connected" ? "Daemon connected" : connection === "connecting" ? "Connecting…" : "Daemon unreachable, retrying"}
+      {/* Footer: settings, and the daemon's status. */}
+      <div className="flex h-10 shrink-0 items-center gap-2 border-t pr-3 pl-1.5 text-xs text-muted-foreground">
+        <button
+          onClick={onOpenSettings}
+          title="Settings (⌘,)"
+          className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+        >
+          <Settings className="size-4" />
+          Settings
+        </button>
+        <span className="flex-1" />
+        <span className="flex min-w-0 items-center gap-1.5" title={connectionError ?? undefined}>
+          <span
+            className={cn(
+              "size-1.5 shrink-0 rounded-full",
+              connection === "connected" && "bg-emerald-500",
+              connection === "connecting" && "animate-pulse bg-amber-500",
+              connection === "error" && "bg-red-500",
+            )}
+          />
+          <span className="truncate">
+            {connection === "connected" ? "Daemon connected" : connection === "connecting" ? "Connecting…" : "Daemon unreachable"}
+          </span>
+        </span>
       </div>
     </div>
   );
@@ -470,6 +485,66 @@ function IconButton({ title, onClick, children }: { title: string; onClick: () =
       title={title}
       onClick={onClick}
       className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+    >
+      {children}
+    </button>
+  );
+}
+
+/** The sidebar when hidden: a slim rail to bring it back, plus the most used actions. */
+export function SidebarRail({
+  connection,
+  onExpand,
+  onNewTask,
+  onNewProject,
+  onSearch,
+  onSettings,
+}: {
+  connection: Connection;
+  onExpand: () => void;
+  onNewTask: () => void;
+  onNewProject: () => void;
+  onSearch: () => void;
+  onSettings: () => void;
+}) {
+  return (
+    <div className="flex h-full flex-col items-center gap-1 bg-sidebar py-2 text-sidebar-foreground duration-200 animate-in fade-in-0">
+      <RailButton title="Show sidebar (⌘B)" onClick={onExpand}>
+        <PanelLeftOpen className="size-4" />
+      </RailButton>
+      <div className="my-1 h-px w-6 bg-border" />
+      <RailButton title="Search (⌘F)" onClick={onSearch}>
+        <Search className="size-4" />
+      </RailButton>
+      <RailButton title="New task (⌘N)" onClick={onNewTask}>
+        <Plus className="size-4" />
+      </RailButton>
+      <RailButton title="New project" onClick={onNewProject}>
+        <FolderPlus className="size-4" />
+      </RailButton>
+      <div className="flex-1" />
+      <RailButton title="Settings (⌘,)" onClick={onSettings}>
+        <Settings className="size-4" />
+      </RailButton>
+      <span
+        title={connection === "connected" ? "Daemon connected" : connection === "connecting" ? "Connecting…" : "Daemon unreachable"}
+        className={cn(
+          "mb-1 size-1.5 rounded-full",
+          connection === "connected" && "bg-emerald-500",
+          connection === "connecting" && "animate-pulse bg-amber-500",
+          connection === "error" && "bg-red-500",
+        )}
+      />
+    </div>
+  );
+}
+
+function RailButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      title={title}
+      onClick={onClick}
+      className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
     >
       {children}
     </button>

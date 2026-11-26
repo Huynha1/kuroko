@@ -95,15 +95,16 @@ export function AppearancePicker({
     <div className="space-y-4">
       <div className="space-y-2">
         <div className="text-xs font-medium text-muted-foreground">Colour</div>
-        <div className="flex flex-wrap gap-2">
-          <Swatch title="No colour" selected={!color} onClick={() => onChange(icon, null)}>
-            <Ban className="size-3.5 text-muted-foreground" />
-          </Swatch>
+        {/* Ten per row in hue order; "no colour" ends the neutrals row. */}
+        <div className="grid grid-cols-10 justify-items-center gap-y-1.5">
           {Object.entries(COLORS).map(([name, c]) => (
             <Swatch key={name} title={c.label} selected={color === name} onClick={() => onChange(icon, name)}>
               <span className={cn("size-4 rounded-full", c.swatch)} />
             </Swatch>
           ))}
+          <Swatch title="No colour" selected={!color} onClick={() => onChange(icon, null)}>
+            <Ban className="size-3.5 text-muted-foreground" />
+          </Swatch>
         </div>
       </div>
       <div className="space-y-2">

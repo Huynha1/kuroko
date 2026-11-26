@@ -92,15 +92,20 @@ export function TerminalView({ taskId, session }: { taskId: string; session: str
     // Refit when the tab is resized, shown or split. Wait a frame so the layout
     // has settled (collapsing or expanding a pane resizes it in steps).
     let frame = 0;
+    let settle: ReturnType<typeof setTimeout> | undefined;
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(sync);
+      clearTimeout(settle);
+      // While the sidebar slides, wait for the end instead of resizing tmux every frame.
+      if (document.documentElement.classList.contains("sidebar-animating")) settle = setTimeout(sync, 280);
+      else frame = requestAnimationFrame(sync);
     });
     observer.observe(container);
 
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
+      clearTimeout(settle);
       observer.disconnect();
       input.dispose();
       if (ptyId !== null) void invoke("pty_close", { id: ptyId });

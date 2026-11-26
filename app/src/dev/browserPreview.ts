@@ -47,7 +47,7 @@ const task = (
     ? `/Users/you/.agent-orchestrator/projects/${projectId}/tasks/${name}`
     : `/Users/you/.agent-orchestrator/tasks/${name}`;
   return {
-    id: id(),
+    id: `t-${name}`, // stable across reloads, so saved tab layouts still apply
     name,
     title,
     ticketKey: /^[A-Z]+-\d+/.exec(title)?.[0] ?? null,
@@ -188,10 +188,15 @@ export function installBrowserPreview() {
         return result;
       }
       if (cmd.startsWith("plugin:opener|") || cmd.startsWith("plugin:dialog|")) return null;
+      if (cmd === "plugin:app|version") return "0.1.0 (browser preview)";
+      if (cmd === "plugin:path|resolve_directory") return "/Users/you";
+      if (cmd === "plugin:path|join") return ((args.paths as string[]) ?? []).join("/");
       if (cmd.startsWith("pty_")) throw new Error("Terminals don't run in the browser preview.");
       return null;
     },
     { shouldMockEvents: true },
   );
+  // Browser tabs fall back to a frame here: native webviews need the real app.
+  (window as unknown as { __AO_PREVIEW__?: boolean }).__AO_PREVIEW__ = true;
   console.info("[preview] Browser preview: sample data, no daemon.");
 }

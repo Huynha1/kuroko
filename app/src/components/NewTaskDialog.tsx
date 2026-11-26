@@ -50,7 +50,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
     setColor(null);
     setProjectId(pid);
     const initial = defaultRepoIds ?? projectDefaults(pid);
-    setSelected(new Set(initial.length ? initial : repos.length === 1 ? [repos[0].id] : []));
+    setSelected(new Set(initial));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
@@ -64,7 +64,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name || selected.size === 0) return;
+    if (!name) return;
     setBusy(true);
     setError(null);
     try {
@@ -93,7 +93,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
           <DialogHeader>
             <DialogTitle>New task</DialogTitle>
             <DialogDescription>
-              Each repo gets its own worktree on the same branch, all in one task folder.
+              A task gets its own folder, with a separate copy (worktree) of each repo you pick.
             </DialogDescription>
           </DialogHeader>
 
@@ -117,7 +117,11 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
                 onChange={(e) => setTitle(e.target.value)}
               />
             </div>
-            {name && <p className="font-mono text-xs text-muted-foreground">branch agent/{name}</p>}
+            {name && selected.size > 0 && (
+              <p className="text-xs text-muted-foreground">
+                Branch <code className="font-mono">agent/{name}</code>, created once there are changes.
+              </p>
+            )}
           </div>
 
           {projects.length > 0 && (
@@ -143,9 +147,15 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
           )}
 
           <div className="space-y-2">
-            <Label>Repos</Label>
-            <RepoChecklist repos={repos} selected={selected} onChange={setSelected} />
-            <p className="text-xs text-muted-foreground">You can add more repos to the task later.</p>
+            <Label>
+              Repos <span className="font-normal text-muted-foreground">(optional)</span>
+            </Label>
+            {repos.length > 0 && <RepoChecklist repos={repos} selected={selected} onChange={setSelected} />}
+            <p className="text-xs text-muted-foreground">
+              {selected.size === 0
+                ? "No repos: a plain task for research or planning. You can add repos later."
+                : "You can add more repos to the task later."}
+            </p>
           </div>
 
           {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
@@ -154,7 +164,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!name || selected.size === 0 || busy}>
+            <Button type="submit" disabled={!name || busy}>
               {busy ? "Creating…" : "Create task"}
             </Button>
           </DialogFooter>

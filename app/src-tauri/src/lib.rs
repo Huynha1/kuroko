@@ -1,7 +1,9 @@
 // Rust side of the app:
 // - daemon.rs: bridge to the agent daemon (tasks, repos, projects)
 // - pty.rs:    pseudo-terminals for terminal tabs (tmux attach)
+// - browser.rs: native webviews for browser tabs
 
+mod browser;
 mod daemon;
 mod pty;
 
@@ -10,7 +12,8 @@ use pty::{PtyEvent, Ptys};
 use serde_json::Value;
 use std::sync::Arc;
 use tauri::ipc::Channel;
-use tauri::menu::{Menu, PredefinedMenuItem, Submenu};
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::Emitter;
 use tauri::{Manager, State};
 
 /// Forward one request to the daemon and return its result.
@@ -61,6 +64,9 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         &[
             &PredefinedMenuItem::about(app, None, None)?,
             &sep()?,
+            // ⌘, from the menu reaches the app wherever focus is (terminal, web page).
+            &MenuItem::with_id(app, "settings", "Settings…", true, Some("CmdOrCtrl+,"))?,
+            &sep()?,
             &PredefinedMenuItem::hide(app, None)?,
             &PredefinedMenuItem::hide_others(app, None)?,
             &PredefinedMenuItem::show_all(app, None)?,
@@ -89,7 +95,13 @@ fn app_menu(app: &tauri::AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         true,
         &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?],
     )?;
-    Menu::with_items(app, &[&app_menu, &edit, &view, &window])
+    let help = Submenu::with_items(
+        app,
+        "Help",
+        true,
+        &[&MenuItem::with_id(app, "shortcuts", "Keyboard Shortcuts", true, Some("CmdOrCtrl+/"))?],
+    )?;
+    Menu::with_items(app, &[&app_menu, &edit, &view, &window, &help])
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -98,6 +110,19 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(Ptys::default())
+        .manage(browser::Browsers::default())
+        .on_menu_event(|app, event| {
+            // Payload: which settings section to open.
+            match event.id().as_ref() {
+                "settings" => {
+                    let _ = app.emit("open-settings", "");
+                }
+                "shortcuts" => {
+                    let _ = app.emit("open-settings", "shortcuts");
+                }
+                _ => {}
+            }
+        })
         .setup(|app| {
             app.manage(Arc::new(Daemon::new(app.handle().clone())));
             app.set_menu(app_menu(app.handle())?)?;
@@ -105,6 +130,15 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             daemon_request,
+            browser::browser_open,
+            browser::browser_set_bounds,
+            browser::browser_set_visible,
+            browser::browser_navigate,
+            browser::browser_history,
+            browser::browser_focus,
+            browser::browser_close,
+            browser::browser_close_all,
+            browser::browser_keep_only,
             pty_open,
             pty_write,
             pty_resize,

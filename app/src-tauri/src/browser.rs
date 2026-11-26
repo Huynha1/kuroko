@@ -1,0 +1,240 @@
+//! Browser tabs: native WebKit views (child webviews) laid over the app.
+//!
+//! Like cmux's "portal" pattern: the React tab renders an empty placeholder and
+//! keeps telling us where it is; each browser tab gets a real webview here,
+//! positioned over that placeholder. Real webviews (not iframes) can show any
+//! site, including ones that refuse to be embedded, with real history.
+//!
+//! Logins and cookies are shared across all tasks: every browser uses WebKit's
+//! default, persistent data store, like one normal browser.
+//!
+//! The page talks back through navigations to `aobrowser://…`, which we cancel
+//! in `on_navigation`: app shortcuts pressed inside the page (`key/…`) and the
+//! page gaining focus (`focus`). This avoids opening Tauri's IPC to websites.
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::sync::Mutex;
+use tauri::webview::PageLoadEvent;
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Rect, Url, Webview, WebviewBuilder, WebviewUrl, Window};
+
+#[derive(Default)]
+pub struct Browsers(Mutex<HashMap<String, Webview>>);
+
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+enum BrowserEvent {
+    Loading { id: String, url: String },
+    Loaded { id: String, url: String },
+    Title { id: String, title: String },
+    Key { id: String, code: String, shift: bool, alt: bool },
+    Focus { id: String },
+}
+
+const EVENT: &str = "browser-event";
+
+/// A bare WKWebView's user agent has no "Version/… Safari/…" part, so sites like
+/// Google take it for an old or unknown browser and serve their basic pages.
+/// Identify as Safari, which is what the engine is.
+const USER_AGENT: &str =
+    "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
+
+/// Injected into every page (top frame only). Forwards the app's own ⌘
+/// shortcuts, and focus, to the app; everything else stays with the page.
+const PAGE_SCRIPT: &str = r#"
+(() => {
+  if (window.top !== window || window.__aoBrowser) return;
+  window.__aoBrowser = true;
+  const send = (path) => { try { window.location.href = "aobrowser://" + path; } catch (_) {} };
+  const appKey = (e) => {
+    const c = e.code, s = e.shiftKey, a = e.altKey;
+    if (/^Digit[1-9]$/.test(c)) return !s && !a;
+    if (["KeyT", "KeyW", "KeyJ", "KeyN", "KeyL", "KeyR"].includes(c)) return !s && !a;
+    if (c === "KeyD") return !a;
+    if (c === "KeyB") return !a; // ⌘B sidebar, ⌘⇧B new browser tab
+    if (c === "Enter") return s && !a;
+    if (c === "BracketLeft" || c === "BracketRight") return s && !a;
+    if (c.startsWith("Arrow")) return a && !s;
+    return false;
+  };
+  window.addEventListener("keydown", (e) => {
+    if (!e.metaKey || e.ctrlKey || !appKey(e)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    send("key/" + e.code + "/" + (e.shiftKey ? 1 : 0) + (e.altKey ? 1 : 0));
+  }, true);
+  window.addEventListener("focus", () => send("focus"));
+})();
+"#;
+
+fn label_for(id: &str) -> String {
+    let clean: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
+    format!("browser-{clean}")
+}
+
+fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
+    Rect {
+        position: LogicalPosition::new(x, y).into(),
+        size: LogicalSize::new(width.max(1.0), height.max(1.0)).into(),
+    }
+}
+
+impl Browsers {
+    fn get(&self, id: &str) -> Result<Webview, String> {
+        self.0.lock().unwrap().get(id).cloned().ok_or_else(|| "browser closed".to_string())
+    }
+}
+
+/// Opens a browser webview (hidden until `browser_set_visible`).
+#[tauri::command]
+pub async fn browser_open(
+    app: AppHandle,
+    window: Window,
+    browsers: tauri::State<'_, Browsers>,
+    id: String,
+    url: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    if browsers.0.lock().unwrap().contains_key(&id) {
+        return Ok(());
+    }
+    let url = Url::parse(&url).map_err(|e| format!("invalid URL: {e}"))?;
+
+    let nav_app = app.clone();
+    let nav_id = id.clone();
+    let load_app = app.clone();
+    let load_id = id.clone();
+    let title_app = app.clone();
+    let title_id = id.clone();
+
+    let builder = WebviewBuilder::new(label_for(&id), WebviewUrl::External(url))
+        .user_agent(USER_AGENT)
+        .initialization_script(PAGE_SCRIPT)
+        .on_navigation(move |url| {
+            if url.scheme() != "aobrowser" {
+                return true;
+            }
+            let path = format!("{}{}", url.host_str().unwrap_or(""), url.path());
+            let mut parts = path.split('/');
+            let event = match (parts.next(), parts.next(), parts.next()) {
+                (Some("key"), Some(code), Some(mods)) => Some(BrowserEvent::Key {
+                    id: nav_id.clone(),
+                    code: code.to_string(),
+                    shift: mods.starts_with('1'),
+                    alt: mods.get(1..2) == Some("1"),
+                }),
+                (Some("focus"), _, _) => Some(BrowserEvent::Focus { id: nav_id.clone() }),
+                _ => None,
+            };
+            if let Some(e) = event {
+                let _ = nav_app.emit(EVENT, e);
+            }
+            false // never actually navigate to aobrowser://
+        })
+        .on_page_load(move |_webview, payload| {
+            let url = payload.url().to_string();
+            let e = match payload.event() {
+                PageLoadEvent::Started => BrowserEvent::Loading { id: load_id.clone(), url },
+                PageLoadEvent::Finished => BrowserEvent::Loaded { id: load_id.clone(), url },
+            };
+            let _ = load_app.emit(EVENT, e);
+        })
+        .on_document_title_changed(move |_webview, title| {
+            let _ = title_app.emit(EVENT, BrowserEvent::Title { id: title_id.clone(), title });
+        });
+
+    let webview = window
+        .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
+        .map_err(|e| e.to_string())?;
+    webview.hide().map_err(|e| e.to_string())?;
+    browsers.0.lock().unwrap().insert(id, webview);
+    Ok(())
+}
+
+/// Moves and resizes a browser to match its placeholder (logical pixels in the window).
+#[tauri::command]
+pub async fn browser_set_bounds(
+    browsers: tauri::State<'_, Browsers>,
+    id: String,
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> Result<(), String> {
+    browsers.get(&id)?.set_bounds(rect(x, y, width, height)).map_err(|e| e.to_string())
+}
+
+/// Shows or hides a browser (hidden while its tab isn't visible or something overlaps it).
+#[tauri::command]
+pub async fn browser_set_visible(browsers: tauri::State<'_, Browsers>, id: String, visible: bool) -> Result<(), String> {
+    let webview = browsers.get(&id)?;
+    if visible { webview.show() } else { webview.hide() }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn browser_navigate(browsers: tauri::State<'_, Browsers>, id: String, url: String) -> Result<(), String> {
+    let url = Url::parse(&url).map_err(|e| format!("invalid URL: {e}"))?;
+    browsers.get(&id)?.navigate(url).map_err(|e| e.to_string())
+}
+
+/// "back", "forward" or "reload".
+#[tauri::command]
+pub async fn browser_history(browsers: tauri::State<'_, Browsers>, id: String, action: String) -> Result<(), String> {
+    let webview = browsers.get(&id)?;
+    match action.as_str() {
+        "back" => webview.eval("history.back()"),
+        "forward" => webview.eval("history.forward()"),
+        "reload" => webview.reload(),
+        other => return Err(format!("unknown action: {other}")),
+    }
+    .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub async fn browser_focus(browsers: tauri::State<'_, Browsers>, id: String) -> Result<(), String> {
+    browsers.get(&id)?.set_focus().map_err(|e| e.to_string())
+}
+
+/// Hides first: a native view must never stay on screen, even if closing it fails.
+fn shut(webview: Webview) {
+    let _ = webview.hide();
+    if let Err(e) = webview.close() {
+        eprintln!("[browser] close failed: {e}");
+    }
+}
+
+#[tauri::command]
+pub async fn browser_close(browsers: tauri::State<'_, Browsers>, id: String) -> Result<(), String> {
+    let webview = browsers.0.lock().unwrap().remove(&id);
+    if let Some(w) = webview {
+        shut(w);
+    }
+    Ok(())
+}
+
+/// Closes every browser view. The app calls this when its page (re)loads: views
+/// from before a reload have no tab left to control them.
+#[tauri::command]
+pub async fn browser_close_all(browsers: tauri::State<'_, Browsers>) -> Result<(), String> {
+    let all: Vec<Webview> = browsers.0.lock().unwrap().drain().map(|(_, w)| w).collect();
+    for w in all {
+        shut(w);
+    }
+    Ok(())
+}
+
+/// Shows only these browser views and hides the rest: the app reports which
+/// ones belong to tabs that are actually on screen.
+#[tauri::command]
+pub async fn browser_keep_only(browsers: tauri::State<'_, Browsers>, ids: Vec<String>) -> Result<(), String> {
+    let map = browsers.0.lock().unwrap();
+    for (id, w) in map.iter() {
+        if !ids.contains(id) {
+            let _ = w.hide();
+        }
+    }
+    Ok(())
+}

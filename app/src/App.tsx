@@ -1,8 +1,11 @@
 import { useEffect, useState } from "react";
+import { usePanelRef } from "react-resizable-panels";
 import { X } from "lucide-react";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TooltipProvider } from "@/components/ui/tooltip";
-import { Sidebar } from "@/components/Sidebar";
+import { Sidebar, SidebarRail } from "@/components/Sidebar";
+import { SettingsView } from "@/components/SettingsView";
+import { listen } from "@tauri-apps/api/event";
 import { TaskWorkspace } from "@/components/TaskWorkspace";
 import { RepoView } from "@/components/RepoView";
 import { ProjectView } from "@/components/ProjectView";
@@ -15,6 +18,28 @@ import { useDaemonState } from "@/hooks/useDaemonState";
 import type { ProjectFilter, Selection } from "@/types";
 import { daemon, errorText } from "@/lib/daemon";
 import { NO_PROJECT, isShown, loadFilter, saveFilter, singleProject } from "@/lib/projectFilter";
+
+const SIDEBAR_KEY = "sidebar:collapsed";
+const SIDEBAR_WIDTH_KEY = "sidebar:width";
+
+/** The sidebar's last open width (pixels), so showing it again restores it. */
+function savedSidebarWidth(): number {
+  try {
+    const w = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY));
+    return w >= 200 && w <= 420 ? w : 260;
+  } catch {
+    return 260;
+  }
+}
+
+let sidebarAnimationTimer: ReturnType<typeof setTimeout> | undefined;
+/** Turns on the panel width transition (index.css) for one hide/show. */
+function animateSidebar() {
+  const root = document.documentElement;
+  root.classList.add("sidebar-animating");
+  clearTimeout(sidebarAnimationTimer);
+  sidebarAnimationTimer = setTimeout(() => root.classList.remove("sidebar-animating"), 260);
+}
 
 export default function App() {
   const { projects, repos, tasks, connection, error: connectionError } = useDaemonState();
@@ -70,8 +95,23 @@ export default function App() {
     else setSelection(null);
   }, [task, repo, project, tasks, repos, connection]);
 
+  // Settings cover the whole window; what you had open stays loaded underneath
+  // (terminals attached, tabs as they were), so Back (or Esc) is instant.
+  // ⌘, comes from the app menu (works wherever focus is), see lib.rs.
+  const [settings, setSettings] = useState<{ section?: string; closing?: boolean } | null>(null);
+  const showSettings = (section?: string) => setSettings({ section });
+  const openSettings = () => showSettings();
+  /** Fades out first (150 ms), then goes away. */
+  const closeSettings = () => {
+    setSettings((s) => (s ? { ...s, closing: true } : s));
+    setTimeout(() => setSettings((s) => (s?.closing ? null : s)), 150);
+  };
+  useEffect(() => {
+    const unlisten = listen<string>("open-settings", ({ payload }) => showSettings(payload || undefined));
+    return () => void unlisten.then((fn) => fn());
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   const openNewTask = (repoId?: string, projectId?: string) => {
-    if (!repos.length) return;
     const filterProject = singleProject(projectFilter);
     setNewTask({
       projectId: projectId ?? project?.id ?? task?.projectId ?? filterProject,
@@ -92,17 +132,67 @@ export default function App() {
     }
   };
 
+  // ── Sidebar: hide to a slim rail (button or ⌘B), remembered across restarts ──
+  const sidebarRef = usePanelRef();
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
   useEffect(() => {
+    if (sidebarCollapsed) sidebarRef.current?.collapse();
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0");
+    } catch {
+      // storage unavailable: just not remembered
+    }
+  }, [sidebarCollapsed]);
+  /** Hide/show with a short slide (only on toggle, never while dragging the edge). */
+  const toggleSidebar = () => {
+    const p = sidebarRef.current;
+    if (!p) return;
+    animateSidebar();
+    if (p.isCollapsed()) p.resize(savedSidebarWidth());
+    else p.collapse();
+  };
+  /** Opens the sidebar if needed, then focuses its search (⌘F with the sidebar hidden). */
+  const openSearch = () => {
+    if (sidebarRef.current?.isCollapsed()) {
+      animateSidebar();
+      sidebarRef.current.resize(savedSidebarWidth());
+    }
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyF", key: "f", metaKey: true, bubbles: true })),
+      ),
+    );
+  };
+
+  useEffect(() => {
+    // e.code, not e.key: shortcuts pressed inside a browser tab's page arrive as
+    // synthetic events that only carry the code.
     const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey) return;
-      const key = e.key.toLowerCase();
-      if (key === "t" && !task && connection === "connected") {
+      if (!e.metaKey || e.ctrlKey || e.altKey) return;
+      if (e.code === "KeyT" && !e.shiftKey && !task && connection === "connected") {
         // With a task open, its workspace handles ⌘T (terminal or chat, depending on focus).
         e.preventDefault();
         void newChat();
-      } else if (key === "n") {
+      } else if (e.code === "KeyN" && !e.shiftKey) {
         e.preventDefault();
         openNewTask();
+      } else if (e.code === "Comma" && !e.shiftKey) {
+        e.preventDefault();
+        openSettings();
+      } else if (e.code === "KeyB" && !e.shiftKey) {
+        e.preventDefault();
+        toggleSidebar();
+      } else if (e.code === "KeyF" && !e.shiftKey && sidebarCollapsed && !document.activeElement?.closest(".xterm")) {
+        e.preventDefault();
+        openSearch();
       }
     };
     window.addEventListener("keydown", onKey);
@@ -111,10 +201,51 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <div className="h-screen w-screen overflow-hidden bg-background text-foreground">
+      <div className="relative h-screen w-screen overflow-hidden bg-background text-foreground">
+        {/* Settings cover the app (which stays loaded underneath) and animate in and out. */}
+        {settings && (
+          <SettingsView
+            connection={connection}
+            section={settings.section}
+            closing={!!settings.closing}
+            onBack={closeSettings}
+          />
+        )}
+        <div className="h-full w-full">
         <ResizablePanelGroup orientation="horizontal">
-          <ResizablePanel defaultSize={260} minSize={200} maxSize={420} groupResizeBehavior="preserve-pixel-size">
+          <ResizablePanel
+            panelRef={sidebarRef}
+            defaultSize={savedSidebarWidth()}
+            minSize={200}
+            maxSize={420}
+            collapsible
+            collapsedSize={44}
+            groupResizeBehavior="preserve-pixel-size"
+            className="overflow-hidden"
+            onResize={(size) => {
+              setSidebarCollapsed(size.inPixels < 100);
+              if (size.inPixels >= 200) {
+                try {
+                  localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(size.inPixels)));
+                } catch {
+                  // not remembered
+                }
+              }
+            }}
+          >
+            {sidebarCollapsed ? (
+              <SidebarRail
+                connection={connection}
+                onExpand={toggleSidebar}
+                onNewTask={() => openNewTask()}
+                onNewProject={() => setNewProjectOpen(true)}
+                onSearch={openSearch}
+                onSettings={openSettings}
+              />
+            ) : (
             <Sidebar
+              onToggleSidebar={toggleSidebar}
+              onOpenSettings={openSettings}
               projects={projects}
               repos={repos}
               tasks={tasks}
@@ -136,6 +267,7 @@ export default function App() {
               }}
               onError={setError}
             />
+            )}
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel minSize={400}>
@@ -146,6 +278,7 @@ export default function App() {
                     repos={repos}
                     onOpenProject={(id) => setSelection({ kind: "project", id })}
                     onEditAppearance={editAppearance}
+                    active={!settings}
                     onRemove={() => setRemovingTaskId(task.id)}
                     onError={setError}
                   />
@@ -175,6 +308,7 @@ export default function App() {
                 )}
           </ResizablePanel>
         </ResizablePanelGroup>
+        </div>
 
         {error && (
           <div className="fixed right-4 bottom-4 z-50 flex max-w-md items-start gap-3 rounded-md border border-destructive/40 bg-background px-4 py-3 text-sm shadow-lg">

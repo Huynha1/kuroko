@@ -139,7 +139,15 @@
   }
 }
 
+/* Sidebar hide/show: animate the panel widths (only while toggling; see App.tsx). */
+.sidebar-animating [data-slot="resizable-panel"] {
+  transition: flex-grow 200ms ease-out;
+}
+
 /* While dragging a tab: no text selection anywhere (WebKit needs the prefix). */
+.no-select iframe {
+  pointer-events: none;
+}
 .no-select,
 .no-select * {
   -webkit-user-select: none !important;

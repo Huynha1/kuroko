@@ -93,11 +93,10 @@ export const ICONS: Record<string, LucideIcon> = {
 };
 
 /** Colour name → icon (text) class and swatch (background) class. */
-// Order is the swatch order: around the colour wheel, then neutrals.
+// Order is the swatch order: around the colour wheel (red → rose), then neutrals.
 // Existing names keep their meaning (stored values); new ones are only added.
 export const COLORS: Record<string, { text: string; swatch: string; label: string }> = {
   red: { text: "text-red-400", swatch: "bg-red-400", label: "Red" },
-  rose: { text: "text-rose-400", swatch: "bg-rose-400", label: "Rose" },
   orange: { text: "text-orange-400", swatch: "bg-orange-400", label: "Orange" },
   amber: { text: "text-amber-400", swatch: "bg-amber-400", label: "Amber" },
   yellow: { text: "text-yellow-300", swatch: "bg-yellow-300", label: "Yellow" },
@@ -112,6 +111,7 @@ export const COLORS: Record<string, { text: string; swatch: string; label: strin
   purple: { text: "text-purple-400", swatch: "bg-purple-400", label: "Purple" },
   fuchsia: { text: "text-fuchsia-400", swatch: "bg-fuchsia-400", label: "Fuchsia" },
   pink: { text: "text-pink-400", swatch: "bg-pink-400", label: "Pink" },
+  rose: { text: "text-rose-400", swatch: "bg-rose-400", label: "Rose" },
   brown: { text: "text-amber-700", swatch: "bg-amber-700", label: "Brown" },
   slate: { text: "text-slate-400", swatch: "bg-slate-400", label: "Grey" },
   white: { text: "text-zinc-100", swatch: "bg-zinc-100", label: "White" },

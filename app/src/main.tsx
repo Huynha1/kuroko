@@ -11,12 +11,18 @@ const preview =
     ? import("./dev/browserPreview").then((m) => m.installBrowserPreview())
     : Promise.resolve();
 
-void preview.then(() =>
+const render = () =>
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <ErrorBoundary>
         <App />
       </ErrorBoundary>
     </React.StrictMode>,
-  ),
-);
+  );
+
+// Browser tabs are native views that outlive a page reload: close any left
+// over before rendering (so a new tab's view is never caught by the cleanup).
+void preview
+  .then(() => import("./components/BrowserView"))
+  .then((m) => m.closeOrphanBrowsers())
+  .finally(render);

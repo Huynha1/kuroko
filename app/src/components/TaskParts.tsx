@@ -61,9 +61,25 @@ export function TaskHeader({
     daemon.setTaskProject(task.id, value === NO_PROJECT ? null : value).catch((err) => onError(errorText(err)));
   };
 
+  // Red "!" before the title when urgent; otherwise a faint toggle on the right, shown on hover.
+  const urgentButton = (
+    <button
+      onClick={() => daemon.setTaskUrgent(task.id, !task.urgent).catch((err) => onError(errorText(err)))}
+      title={task.urgent ? "Urgent (click to unmark)" : "Mark as urgent"}
+      className={cn(
+        "flex size-6 shrink-0 items-center justify-center rounded-md transition-[opacity,color] hover:bg-muted",
+        task.urgent
+          ? "text-red-500"
+          : "text-muted-foreground/60 opacity-0 group-hover/header:opacity-100 focus-visible:opacity-100 hover:text-red-400",
+      )}
+    >
+      <CircleAlert className="size-3.5" />
+    </button>
+  );
+
   // Breadcrumb: Project / ● Title ............ branch  🗑
   return (
-    <header className="flex h-11 shrink-0 items-center gap-1 border-b px-3">
+    <header className="group/header flex h-11 shrink-0 items-center gap-1 border-b px-3">
       <Select value={task.projectId ?? NO_PROJECT} onValueChange={moveToProject}>
         <SelectTrigger
           size="sm"
@@ -93,20 +109,11 @@ export function TaskHeader({
       <span title={statusLabel(task.status)} className="flex shrink-0 items-center pl-1">
         <StatusDot status={task.status} />
       </span>
-      <button
-        onClick={() => daemon.setTaskUrgent(task.id, !task.urgent).catch((err) => onError(errorText(err)))}
-        title={task.urgent ? "Urgent (click to unmark)" : "Mark as urgent"}
-        className={cn(
-          "flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted",
-          task.urgent ? "text-red-500" : "text-muted-foreground/40 hover:text-red-400",
-        )}
-      >
-        <CircleAlert className="size-3.5" />
-      </button>
+      {task.urgent && urgentButton}
       <button
         onClick={() => onEditAppearance("task", task.id)}
         title="Icon and colour"
-        className="flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted"
+        className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted"
       >
         <ItemIcon icon={task.icon} color={task.color} fallback={MessageSquare} />
       </button>
@@ -116,6 +123,9 @@ export function TaskHeader({
           {title || " "}
         </span>
         <input
+          // size=1: an input is ~20 characters wide by default, which left a gap
+          // after short titles; the invisible copy above sets the real width.
+          size={1}
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           onBlur={saveTitle}
@@ -157,6 +167,7 @@ export function TaskHeader({
 
       <div className="flex-1" />
 
+      {!task.urgent && urgentButton}
       {task.branch ? (
         <span
           className="flex min-w-0 items-center gap-1 px-1 font-mono text-[11px] text-muted-foreground"
