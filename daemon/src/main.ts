@@ -21,6 +21,8 @@ await ensureSingleInstance();
 const db = await import("./db.ts");
 const tasks = await import("./tasks.ts");
 const chats = await import("./chats.ts");
+const agentSettings = await import("./settings.ts");
+const limits = await import("./limits.ts");
 const { errorMessage } = await import("./exec.ts");
 
 await tasks.reconcile();
@@ -35,6 +37,9 @@ chats.setChatListener({
     void mutate(async () => tasks.renameTask(taskId, title)).catch(() => {});
   },
 });
+
+// The plan's 5-hour and weekly limits, for the status line.
+limits.startPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0, openQuery: chats.anyOpenQuery });
 
 // Worktrees start without a branch: give them one as soon as they have changes.
 setInterval(() => {
@@ -249,6 +254,14 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     }
 
+    case "settings.set": {
+      const compactAt = p.compactAt === null ? null : typeof p.compactAt === "number" ? p.compactAt : undefined;
+      const updated = agentSettings.updateSettings(compactAt === undefined ? {} : { compactAt });
+      chats.applySettings();
+      broadcast({ event: "state", snapshot: snapshot() });
+      return updated;
+    }
+
     case "chats.regenerateTitle":
       return chats.regenerateTitle(str(p, "chatId"));
 
@@ -295,6 +308,8 @@ function snapshot(): Snapshot {
     chats: db.listChats(),
     approvals: chats.approvals(),
     naming: chats.naming(),
+    planLimits: limits.planLimits(),
+    settings: agentSettings.getSettings(),
   };
 }
 

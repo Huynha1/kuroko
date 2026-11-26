@@ -42,7 +42,7 @@ function animateSidebar() {
 }
 
 export default function App() {
-  const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError } = useDaemonState();
+  const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError, settings: agentSettings } = useDaemonState();
   const [selection, setSelection] = useState<Selection>(null);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);
@@ -172,6 +172,13 @@ export default function App() {
     );
   };
 
+  // Other parts of the app can open a settings section (e.g. the chat's status line).
+  useEffect(() => {
+    const onOpen = (e: Event) => showSettings((e as CustomEvent<string>).detail);
+    window.addEventListener("ao:settings", onOpen);
+    return () => window.removeEventListener("ao:settings", onOpen);
+  }, []);
+
   useEffect(() => {
     // e.code, not e.key: shortcuts pressed inside a browser tab's page arrive as
     // synthetic events that only carry the code.
@@ -181,6 +188,11 @@ export default function App() {
         // With a task open, its workspace handles ⌘T (terminal or chat, depending on focus).
         e.preventDefault();
         void newChat();
+      } else if (e.code === "KeyR" && e.shiftKey) {
+        // ⌘⇧R reloads the app's interface (⌘R alone is for reloading a web page tab).
+        // Agents keep running: they live in the background process.
+        e.preventDefault();
+        window.location.reload();
       } else if (e.code === "KeyN" && !e.shiftKey) {
         e.preventDefault();
         openNewTask();
@@ -206,14 +218,15 @@ export default function App() {
         {settings && (
           <SettingsView
             connection={connection}
+            agentSettings={agentSettings}
             section={settings.section}
             closing={!!settings.closing}
             onBack={closeSettings}
           />
         )}
-        {/* A strip in the sidebar colour along the bottom edge, so the bottom bars
-            (sidebar footer, a pane's tabs) clear the window's rounded corners. */}
-        <div className="h-full w-full bg-sidebar pb-1.5">
+        {/* No strip along the bottom edge (it read as a grey gap under the black terminal
+            tab): the bars at the bottom pad themselves instead, to clear the rounded corners. */}
+        <div className="h-full w-full bg-sidebar">
         <ResizablePanelGroup orientation="horizontal">
           <ResizablePanel
             panelRef={sidebarRef}

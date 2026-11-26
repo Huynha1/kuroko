@@ -19,7 +19,7 @@ export const PROJECTS_DIR = join(STATE_DIR, "projects");
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
-export const PROTOCOL_VERSION = 11;
+export const PROTOCOL_VERSION = 14;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -127,8 +127,42 @@ export interface Chat {
   effort: Effort | null;
   status: ChatStatus;
   error: string | null;
+  /** Tokens, cost and time so far, for the status line; null before the first turn ends. */
+  usage: ChatUsage | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/**
+ * A chat's usage, from the SDK's figures at the end of each turn. Session
+ * totals are for the current Claude session (a /clear starts a new one);
+ * times and turns add up every turn of the chat. Costs are the SDK's estimate
+ * at list prices, not a bill.
+ */
+export interface ChatUsage {
+  /** The model of the last turn, as the API reports it (e.g. "claude-opus-5-5"). */
+  model: string | null;
+  /** Tokens in the context window now, and the window's size (null if unknown). */
+  contextTokens: number | null;
+  contextWindow: number | null;
+  costUsd: number;
+  turnCostUsd: number;
+  /** Session totals: new input, output, and cache reads and writes. */
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  /** The last turn's input (new + cache) and output tokens. */
+  turnInputTokens: number;
+  turnOutputTokens: number;
+  /** Finished turns in this chat. */
+  turns: number;
+  /** Time Claude spent working, and time waiting on the API, over all turns. */
+  workMs: number;
+  apiMs: number;
+  lastTurnMs: number;
+  /** When the last turn ended. */
+  at: string;
 }
 
 /**
@@ -167,6 +201,16 @@ export interface ApprovalRequest {
 
 export type ApprovalDecision = "allow" | "always" | "deny";
 
+/** App-wide settings for how agents run (Settings → Claude). */
+export interface AgentSettings {
+  /**
+   * Compact a conversation once its context reaches this many tokens (at least
+   * 100k), so long chats stay cheaper per message. null = Claude Code's default,
+   * close to the model's full window (about 1M for Opus).
+   */
+  compactAt: number | null;
+}
+
 export interface Snapshot {
   projects: Project[];
   repos: Repo[];
@@ -176,6 +220,28 @@ export interface Snapshot {
   approvals: ApprovalRequest[];
   /** Chat and task ids whose title is being generated right now. */
   naming: string[];
+  /** The Claude plan's usage limits; null when unknown or not on a plan (e.g. an API key). */
+  planLimits: PlanLimits | null;
+  settings: AgentSettings;
+}
+
+/** One usage window of the Claude plan. */
+export interface LimitWindow {
+  /** Share of the window used, 0–100. */
+  percent: number;
+  /** When it resets (ISO time); null before the window has started. */
+  resetsAt: string | null;
+}
+
+/** The plan's limits, account-wide (claude.ai, the CLI and this app all count). */
+export interface PlanLimits {
+  /** e.g. "pro", "max". */
+  plan: string | null;
+  fiveHour: LimitWindow | null;
+  /** The weekly limit for all models. */
+  weekly: LimitWindow | null;
+  /** When they were read. */
+  at: string;
 }
 
 export const CHAT_MODES = ["auto", "default", "acceptEdits", "plan"] as const;

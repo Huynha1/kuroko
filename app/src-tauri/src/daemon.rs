@@ -5,6 +5,10 @@
 //! matches responses to requests by id, and re-emits pushed events to the
 //! frontend as `daemon-event`. If the daemon isn't running, it is started as a
 //! detached process so it outlives the app window.
+//!
+//! A daemon left running from before an update speaks an older protocol (its
+//! `hello` says which version). On connecting, an outdated daemon is stopped
+//! and a new one started, so the app never talks to old code.
 
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -14,7 +18,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
-use tokio::net::unix::OwnedWriteHalf;
+use tokio::net::unix::{OwnedReadHalf, OwnedWriteHalf};
 use tokio::net::UnixStream;
 use tokio::sync::{oneshot, Mutex};
 
@@ -84,42 +88,33 @@ impl Daemon {
         Ok(())
     }
 
-    /// Connect to the daemon, starting it if needed, and spawn the reader task.
+    /// Connect to the daemon, starting it if needed (or replacing an outdated
+    /// one), and spawn the reader task.
     async fn connect(&self) -> Result<(u64, OwnedWriteHalf), String> {
-        let socket = state_dir().join("daemon.sock");
-        let stream = match UnixStream::connect(&socket).await {
-            Ok(s) => s,
-            Err(_) => {
-                spawn_daemon()?;
-                let mut last_err = String::new();
-                let mut connected = None;
-                for _ in 0..50 {
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                    match UnixStream::connect(&socket).await {
-                        Ok(s) => {
-                            connected = Some(s);
-                            break;
-                        }
-                        Err(e) => last_err = e.to_string(),
-                    }
+        let (mut lines, write_half) = {
+            let (reader, writer, hello) = open().await?;
+            match hello_version(&hello) {
+                Some((version, pid)) if version != expected_version() => {
+                    eprintln!("daemon speaks protocol {version}, expected {}: restarting it", expected_version());
+                    drop((reader, writer));
+                    stop_daemon(pid).await;
+                    let (reader, writer, hello) = open().await?;
+                    let _ = self.app.emit("daemon-event", hello);
+                    (reader, writer)
                 }
-                connected.ok_or_else(|| {
-                    format!(
-                        "couldn't start the daemon ({last_err}); see {}",
-                        state_dir().join("daemon.log").display()
-                    )
-                })?
+                _ => {
+                    let _ = self.app.emit("daemon-event", hello);
+                    (reader, writer)
+                }
             }
         };
 
-        let (read_half, write_half) = stream.into_split();
         let generation = self.next_generation.fetch_add(1, Ordering::Relaxed);
         let pending = self.pending.clone();
         let writer = self.writer.clone();
         let app = self.app.clone();
 
         tauri::async_runtime::spawn(async move {
-            let mut lines = BufReader::new(read_half).lines();
             while let Ok(Some(line)) = lines.next_line().await {
                 let Ok(msg) = serde_json::from_str::<Value>(&line) else { continue };
                 if msg.get("event").is_some() {
@@ -155,6 +150,88 @@ impl Daemon {
         });
 
         Ok((generation, write_half))
+    }
+}
+
+type Lines = tokio::io::Lines<BufReader<OwnedReadHalf>>;
+
+/// Connects (starting the daemon if it isn't running) and reads its `hello`.
+async fn open() -> Result<(Lines, OwnedWriteHalf, Value), String> {
+    let socket = state_dir().join("daemon.sock");
+    let stream = match UnixStream::connect(&socket).await {
+        Ok(s) => s,
+        Err(_) => {
+            spawn_daemon()?;
+            let mut last_err = String::new();
+            let mut connected = None;
+            for _ in 0..50 {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                match UnixStream::connect(&socket).await {
+                    Ok(s) => {
+                        connected = Some(s);
+                        break;
+                    }
+                    Err(e) => last_err = e.to_string(),
+                }
+            }
+            connected.ok_or_else(|| {
+                format!(
+                    "couldn't start the daemon ({last_err}); see {}",
+                    state_dir().join("daemon.log").display()
+                )
+            })?
+        }
+    };
+    let (read_half, write_half) = stream.into_split();
+    let mut lines = BufReader::new(read_half).lines();
+    // The daemon greets every connection first.
+    let hello = match tokio::time::timeout(Duration::from_secs(5), lines.next_line()).await {
+        Ok(Ok(Some(line))) => serde_json::from_str::<Value>(&line).unwrap_or(Value::Null),
+        _ => return Err("the daemon didn't say hello".into()),
+    };
+    Ok((lines, write_half, hello))
+}
+
+/// The protocol version this app was built with, from the daemon's own source.
+fn expected_version() -> u64 {
+    const PROTOCOL: &str = include_str!("../../../daemon/src/protocol.ts");
+    PROTOCOL
+        .lines()
+        .find_map(|l| l.trim().strip_prefix("export const PROTOCOL_VERSION = "))
+        .and_then(|v| v.trim_end_matches(';').trim().parse().ok())
+        .expect("PROTOCOL_VERSION in daemon/src/protocol.ts")
+}
+
+/// (protocol version, pid) from a `hello` event.
+fn hello_version(hello: &Value) -> Option<(u64, u32)> {
+    if hello.get("event")?.as_str()? != "hello" {
+        return None;
+    }
+    let version = hello.get("protocolVersion")?.as_u64()?;
+    let pid = hello.get("pid")?.as_u64()? as u32;
+    Some((version, pid))
+}
+
+/// Asks a daemon to shut down (SIGTERM: it closes its agents and removes its
+/// socket) and waits up to 5 s for it to exit.
+async fn stop_daemon(pid: u32) {
+    use std::process::{Command, Stdio};
+    let signal = |args: &[&str]| {
+        Command::new("kill")
+            .args(args)
+            .arg(pid.to_string())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+    };
+    signal(&[]);
+    for _ in 0..50 {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        if !signal(&["-0"]) {
+            return;
+        }
     }
 }
 

@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
+import { setPlanLimits } from "@/lib/statusLine";
 import type { DaemonEvent, Snapshot } from "@/types";
 
 export type Connection = "connecting" | "connected" | "error";
@@ -11,7 +12,7 @@ export type Connection = "connecting" | "connected" | "error";
  * connection drops.
  */
 export function useDaemonState() {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [] });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [], planLimits: null, settings: { compactAt: null } });
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
 
@@ -25,6 +26,7 @@ export function useDaemonState() {
         .then((s) => {
           if (cancelled) return;
           setSnapshot(s);
+          setPlanLimits(s.planLimits ?? null);
           setConnection("connected");
           setError(null);
         })
@@ -37,7 +39,10 @@ export function useDaemonState() {
     };
 
     const unlisten = listen<DaemonEvent>("daemon-event", ({ payload }) => {
-      if (payload.event === "state") setSnapshot(payload.snapshot);
+      if (payload.event === "state") {
+        setSnapshot(payload.snapshot);
+        setPlanLimits(payload.snapshot.planLimits ?? null);
+      }
       if (payload.event === "disconnected") {
         setConnection("connecting");
         clearTimeout(retry);

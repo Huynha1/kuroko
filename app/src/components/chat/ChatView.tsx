@@ -39,6 +39,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChatControls, MODES } from "@/components/chat/ChatControls";
+import { StatusLine } from "@/components/chat/StatusLine";
 import { buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
@@ -277,6 +278,7 @@ export function ChatView({
       <Composer
         zoom={zoom}
         controls={current && <ChatControls chat={current} activeModel={activeModel} onError={onError} />}
+        status={current && <StatusLine chat={current} task={task} />}
         onCycleMode={() => {
           if (!current) return;
           const i = MODES.findIndex((m) => m.value === current.permissionMode);
@@ -657,6 +659,7 @@ function Composer({
   onPasteFiles,
   onPickFiles,
   controls,
+  status,
   onCycleMode,
   chatId,
   disabled,
@@ -665,8 +668,10 @@ function Composer({
   onSend,
   onStop,
 }: {
-  /** Model, effort and mode, under the box. */
+  /** Model, effort and mode, in the box's bottom row. */
   controls?: ReactNode;
+  /** The status line, under the box. */
+  status?: ReactNode;
   onCycleMode: () => void;
   chatId?: string;
   disabled: boolean;
@@ -752,7 +757,7 @@ function Composer({
       : "Message Claude… (/ for commands, ⇧↩ for a new line)";
   return (
     <div className="shrink-0 border-t px-3 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
-      {/* One box, like Claude's apps: files on top, the text, then a row with attach, settings and send. */}
+      {/* One box, like Claude's apps: files on top, the text, then a row with attach, the chat's settings and send. */}
       <div
         className={cn(
           "relative mx-auto max-w-3xl rounded-xl border border-input bg-transparent transition-colors focus-within:border-sky-500/70 dark:bg-input/30",
@@ -769,15 +774,8 @@ function Composer({
           />
         )}
         <PendingFiles files={files} onRemove={onRemoveFile} />
-        <div className="flex items-end gap-1 p-1.5">
-          <button
-            onClick={onPickFiles}
-            disabled={disabled}
-            title="Attach files (or paste, or drag them onto the chat)"
-            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
-          >
-            <Paperclip className="size-4" />
-          </button>
+        {/* The text, full width. */}
+        <div className="flex px-1.5 pt-1.5">
         {/* Grows with the text without measuring it: an invisible copy of the text sets
             the height (measuring breaks under ⌘+ / ⌘− zoom). Scrolls past 15 lines. */}
         <div
@@ -840,6 +838,18 @@ function Composer({
           className="block h-full w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto bg-transparent break-words outline-none placeholder:text-muted-foreground"
         />
         </div>
+        </div>
+        {/* Attach on the left; model, effort and mode, then send, on the right. */}
+        <div className="flex items-center gap-1 px-1.5 pb-1.5">
+          <button
+            onClick={onPickFiles}
+            disabled={disabled}
+            title="Attach files (or paste, or drag them onto the chat)"
+            className="flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <Paperclip className="size-4" />
+          </button>
+          <div className="ml-auto min-w-0">{controls}</div>
           {showStop ? (
             <Button size="icon" variant="secondary" className="size-8 shrink-0 rounded-lg" onClick={onStop} title="Stop (Esc)">
               <Square className="size-3 fill-current" />
@@ -857,8 +867,8 @@ function Composer({
           )}
         </div>
       </div>
-      {/* Model, effort and mode, under the box. */}
-      <div className="mx-auto mt-1 max-w-3xl">{controls}</div>
+      {/* Under the box: the status line, with the whole row to itself. */}
+      {status && <div className="mx-auto mt-1.5 max-w-3xl px-1.5">{status}</div>}
     </div>
   );
 }

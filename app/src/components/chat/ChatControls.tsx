@@ -90,9 +90,12 @@ export function ChatControls({
       <Picker
         title="Mode"
         trigger={mode.label}
+        // A mode other than Manual shows in colour (like Claude Code's mode line), not as a
+        // filled chip: that looked like a button stuck pressed.
         triggerClassName={cn(
-          chat.permissionMode !== "default" && "bg-muted text-foreground",
-          chat.permissionMode === "plan" && "text-sky-300",
+          chat.permissionMode === "acceptEdits" && "text-violet-300 hover:text-violet-200",
+          chat.permissionMode === "plan" && "text-sky-300 hover:text-sky-200",
+          chat.permissionMode === "auto" && "text-amber-300 hover:text-amber-200",
         )}
         onOpen={loadModels}
         options={MODES.map((m) => ({

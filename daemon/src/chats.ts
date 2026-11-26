@@ -17,6 +17,9 @@ import * as db from "./db.ts";
 import { errorMessage } from "./exec.ts";
 import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminalTools.ts";
 import { generateTitle } from "./titles.ts";
+import { getSettings } from "./settings.ts";
+import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
+import { refreshFrom as refreshLimits } from "./limits.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
 import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type Task, type TaskStatus } from "./protocol.ts";
 
@@ -72,6 +75,10 @@ interface Live {
   interrupted: boolean;
   /** Commands the session says only work in a terminal. */
   terminalCommands: Set<string>;
+  /** Model and context size from Claude's last reply, for the turn's usage row. */
+  lastReply: LastReply;
+  /** Settings changed while it was busy: close it once the turn ends, to restart with them. */
+  restartWhenIdle?: boolean;
 }
 
 const live = new Map<string, Live>();
@@ -108,6 +115,11 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
       this.waiting({ value: msg, done: false });
       this.waiting = null;
     } else this.items.push(msg);
+  }
+
+  /** Messages sent but not yet picked up by Claude (queued follow-ups). */
+  waitingItems(): number {
+    return this.items.length;
   }
 
   end() {
@@ -153,6 +165,7 @@ export function openChat(taskId: string, tabKey: string): Chat {
     effort: null,
     status: "idle",
     error: null,
+    usage: null,
     createdAt: now,
     updatedAt: now,
   };
@@ -345,6 +358,18 @@ export async function setModel(chatId: string, model: string | null) {
   await live.get(chatId)?.query.setModel(model ?? undefined);
 }
 
+/**
+ * Settings changed. A running Claude Code process only reads them at start, so
+ * idle chats close now and busy ones after their current reply; the next
+ * message resumes the session with the new settings (history kept, no cost).
+ */
+export function applySettings() {
+  for (const [chatId, session] of [...live]) {
+    if (db.getChat(chatId)?.status === "idle" && !session.inbox.waitingItems()) close(chatId);
+    else session.restartWhenIdle = true;
+  }
+}
+
 /** The chat's process, started (without sending anything, so no tokens) if it isn't running. */
 function ensureLive(chatId: string): Live {
   const chat = requireChat(chatId);
@@ -401,6 +426,12 @@ export function recover() {
   for (const task of db.listTasks()) syncTaskStatus(task);
 }
 
+/** Any open chat process (for reading the plan's limits without starting one). */
+export function anyOpenQuery(): Query | null {
+  for (const s of live.values()) if (!s.closing) return s.query;
+  return null;
+}
+
 export function shutdownAll() {
   for (const id of [...live.keys()]) close(id);
 }
@@ -416,6 +447,8 @@ function start(chat: Chat, task: Task): Live {
       cwd: task.folderPath,
       resume: chat.sessionId ?? undefined,
       model: chat.model ?? undefined,
+      // Compact sooner than the model's full window, if set (Settings → Claude).
+      ...(getSettings().compactAt ? { settings: { autoCompactWindow: getSettings().compactAt! } } : {}),
       includePartialMessages: true,
       permissionMode: chat.permissionMode,
       effort: chat.effort ?? undefined,
@@ -450,7 +483,7 @@ function start(chat: Chat, task: Task): Live {
     },
   });
 
-  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set() };
+  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null } };
   live.set(chatId, session);
   void pump(chatId, session);
   return session;
@@ -502,7 +535,9 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
     const stopped = msg.type === "result" && msg.is_error && session.interrupted;
     record(chatId, "sdk", stopped ? { ...msg, ao_interrupted: true } : msg);
   }
+  trackReply(session.lastReply, msg);
   if (msg.type === "result") {
+    recordUsage(chatId, session, msg);
     // A turn finished. Another queued message may follow; otherwise wait for one.
     const stopped = session.interrupted;
     session.interrupted = false;
@@ -511,7 +546,28 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
       setStatus(chatId, "error", message);
     } else refreshStatus(chatId, "idle");
     armIdle(chatId, session);
+    if (session.restartWhenIdle && !session.inbox.waitingItems() && !hasPending(chatId)) close(chatId);
   }
+}
+
+/**
+ * Stores the turn's tokens, cost and time for the status line. The context size
+ * from Claude's last reply is then replaced by the SDK's own report (what
+ * /context shows), asked for while the process is still open.
+ */
+function recordUsage(chatId: string, session: Live, msg: SDKMessage) {
+  const chat = db.getChat(chatId);
+  if (!chat) return;
+  const id = db.insertUsage(chatId, chat.taskId, usageFromResult(msg, session.lastReply));
+  refreshLimits(session.query);
+  session.query
+    .getContextUsage({ detail: "summary" })
+    .then((c) => {
+      if (!db.getChat(chatId) || !c.maxTokens) return;
+      db.setUsageContext(id, c.totalTokens, c.maxTokens);
+      listener.changed();
+    })
+    .catch(() => {}); // Closed meanwhile: the estimate from the last reply stays.
 }
 
 function hasToolResult(msg: SDKMessage): boolean {

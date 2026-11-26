@@ -548,7 +548,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
           onModelChanged={onModelChanged}
           hiddenTabBehavior="keep-mounted"
           className="h-full w-full"
-          classNames={{ ...CLASS_NAMES, tabset: (t: TabsetNode<TabData>) => cn(CLASS_NAMES.tabset, t.id === focusedId && "is-focused") }}
+          classNames={{ ...CLASS_NAMES, tabset: (t: TabsetNode<TabData>) => cn(CLASS_NAMES.tabset, t.id === focusedId && "is-focused", t.collapsed && "is-collapsed") }}
           renderSeparator={() => (
             <Separator className="bg-border transition-colors hover:bg-primary/60 aria-[orientation=horizontal]:h-px aria-[orientation=vertical]:w-px" />
           )}
@@ -563,7 +563,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   props.className,
                   "group relative flex h-full max-w-52 shrink-0 cursor-default items-center gap-1.5 border-r px-3 text-xs transition-colors duration-200 select-none",
                   selected
-                    ? "bg-background text-muted-foreground group-[.is-focused]/tabset:text-foreground " +
+                    ? "bg-background text-muted-foreground group-[.is-focused]/tabset:text-foreground group-[.is-collapsed]/tabset:bg-transparent " +
                         // Accent bar that grows from the centre when the pane gains focus.
                         "before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:origin-center before:scale-x-0 before:bg-sky-500 " +
                         "before:transition-transform before:duration-200 before:ease-out group-[.is-focused]/tabset:before:scale-x-100"
@@ -915,7 +915,11 @@ const CLASS_NAMES = {
     "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0 " +
     // The outline only flashes when a pane gains focus; the tab's accent bar stays.
     "pane-focus-flash",
-  header: "flex h-8 shrink-0 items-stretch border-b bg-sidebar",
+  // Collapsed (terminals hidden), the bar usually sits on the window's bottom edge: it grows
+  // by 6px of padding to clear the rounded corners, without a bottom line, so it reads as one bar.
+  header:
+    "flex h-8 shrink-0 items-stretch border-b bg-sidebar " +
+    "group-[.is-collapsed]/tabset:h-[38px] group-[.is-collapsed]/tabset:border-b-0 group-[.is-collapsed]/tabset:pb-1.5",
   // Never narrower than its buttons (+, all tabs, split…): when tabs don't fit,
   // the tab list shrinks and scrolls instead. It grows to fill the rest.
   toolbar: "flex flex-[1_0_auto] items-center",

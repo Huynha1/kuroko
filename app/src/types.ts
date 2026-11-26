@@ -72,8 +72,30 @@ export interface Chat {
   effort: Effort | null;
   status: ChatStatus;
   error: string | null;
+  /** For the status line; null before the first turn ends. */
+  usage: ChatUsage | null;
   createdAt: string;
   updatedAt: string;
+}
+
+/** A chat's tokens, cost and time (mirrors daemon/src/protocol.ts, which documents each field). */
+export interface ChatUsage {
+  model: string | null;
+  contextTokens: number | null;
+  contextWindow: number | null;
+  costUsd: number;
+  turnCostUsd: number;
+  inputTokens: number;
+  outputTokens: number;
+  cacheReadTokens: number;
+  cacheWriteTokens: number;
+  turnInputTokens: number;
+  turnOutputTokens: number;
+  turns: number;
+  workMs: number;
+  apiMs: number;
+  lastTurnMs: number;
+  at: string;
 }
 
 export type ChatEntryKind = "user" | "sdk" | "approval" | "approval_result" | "error" | "notice";
@@ -107,6 +129,24 @@ export interface Snapshot {
   approvals: ApprovalRequest[];
   /** Chat and task ids whose title is being generated right now. */
   naming: string[];
+  /** The Claude plan's 5-hour and weekly limits; null when unknown. */
+  planLimits: PlanLimits | null;
+  /** App-wide agent settings (Settings → Claude). */
+  settings: AgentSettings;
+}
+
+/** One usage window of the Claude plan (mirrors daemon/src/protocol.ts). */
+export interface LimitWindow {
+  /** 0–100 */
+  percent: number;
+  resetsAt: string | null;
+}
+
+export interface PlanLimits {
+  plan: string | null;
+  fiveHour: LimitWindow | null;
+  weekly: LimitWindow | null;
+  at: string;
 }
 
 /** A file to attach: its bytes (pasted, base64) or a path on disk (dropped or picked). */
@@ -174,3 +214,9 @@ export type Selection =
 /** Which tasks the sidebar shows: all, those without a project, or one project's. */
 /** Projects shown in the sidebar: null = all, else ticked project ids (and "none" for no project). */
 export type ProjectFilter = string[] | null;
+
+/** App-wide settings for how agents run (mirrors daemon/src/protocol.ts). */
+export interface AgentSettings {
+  /** Compact a conversation at this many tokens (≥ 100k); null = Claude Code's default, near the model's full window. */
+  compactAt: number | null;
+}

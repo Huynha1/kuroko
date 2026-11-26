@@ -3,12 +3,13 @@
 // PRAGMA user_version and migrated in place.
 
 import { DatabaseSync } from "node:sqlite";
-import { DB_PATH, type Chat, type ChatMode, type Effort, type ChatEntry, type ChatEntryKind, type ChatStatus, type Project, type Repo, type Task, type TaskLabel, type TaskRepo, type TaskStatus } from "./protocol.ts";
+import { trackReply, usageFromResult, type LastReply, type UsageRow } from "./usage.ts";
+import { DB_PATH, type Chat, type ChatUsage, type ChatMode, type Effort, type ChatEntry, type ChatEntryKind, type ChatStatus, type Project, type Repo, type Task, type TaskLabel, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 10;
+const SCHEMA_VERSION = 11;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -110,6 +111,29 @@ const SCHEMA_V9 = `
 // v10: tasks can be marked completed (and delete themselves a week later).
 const SCHEMA_V10 = `ALTER TABLE tasks ADD COLUMN completed_at TEXT;`;
 
+// v11: usage per finished turn, for the status line (and later totals per task, project and day).
+const SCHEMA_V11 = `
+  CREATE TABLE chat_usage (
+    id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id             TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+    task_id             TEXT NOT NULL,
+    at                  TEXT NOT NULL,
+    session_id          TEXT,
+    model               TEXT,
+    cost_usd            REAL NOT NULL,
+    input_tokens        INTEGER NOT NULL,
+    output_tokens       INTEGER NOT NULL,
+    cache_read_tokens   INTEGER NOT NULL,
+    cache_write_tokens  INTEGER NOT NULL,
+    duration_ms         INTEGER NOT NULL,
+    api_ms              INTEGER NOT NULL,
+    context_tokens      INTEGER,
+    context_window      INTEGER
+  );
+  CREATE INDEX chat_usage_chat ON chat_usage (chat_id, id);
+  CREATE INDEX chat_usage_at ON chat_usage (at);
+`;
+
 migrate();
 
 function migrate() {
@@ -127,6 +151,10 @@ function migrate() {
     if (version < 8) db.exec(SCHEMA_V8);
     if (version < 9) db.exec(SCHEMA_V9);
     if (version < 10) db.exec(SCHEMA_V10);
+    if (version < 11) {
+      db.exec(SCHEMA_V11);
+      backfillUsage();
+    }
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -409,6 +437,7 @@ const toChat = (r: Row): Chat => ({
   effort: (r.effort as Effort | null) ?? null,
   status: r.status as ChatStatus,
   error: (r.error as string | null) ?? null,
+  usage: usageOf(r.id as string),
   createdAt: r.created_at as string,
   updatedAt: r.updated_at as string,
 });
@@ -485,4 +514,66 @@ export function chatHistory(chatId: string, afterSeq = 0): ChatEntry[] {
     .prepare("SELECT seq, at, kind, data FROM chat_events WHERE chat_id = ? AND seq > ? ORDER BY seq")
     .all(chatId, afterSeq)
     .map((r) => ({ seq: r.seq as number, at: r.at as string, kind: r.kind as ChatEntryKind, data: JSON.parse(r.data as string) }));
+}
+
+// ── Usage ───────────────────────────────────────────────────────────────────
+
+/** Stores a finished turn's usage; returns its row id (to add the exact context size later). */
+export function insertUsage(chatId: string, taskId: string, u: UsageRow, at = new Date().toISOString()): number {
+  const r = db.prepare(`
+    INSERT INTO chat_usage (chat_id, task_id, at, session_id, model, cost_usd, input_tokens, output_tokens,
+      cache_read_tokens, cache_write_tokens, duration_ms, api_ms, context_tokens, context_window)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(chatId, taskId, at, u.sessionId, u.model, u.costUsd, u.inputTokens, u.outputTokens,
+    u.cacheReadTokens, u.cacheWriteTokens, u.durationMs, u.apiMs, u.contextTokens, u.contextWindow);
+  return Number(r.lastInsertRowid);
+}
+
+/** The SDK's exact context report, which arrives just after the turn's row. */
+export function setUsageContext(id: number, tokens: number, window: number) {
+  db.prepare("UPDATE chat_usage SET context_tokens = ?, context_window = ? WHERE id = ?").run(tokens, window, id);
+}
+
+function usageOf(chatId: string): ChatUsage | null {
+  const [last, prev] = db.prepare("SELECT * FROM chat_usage WHERE chat_id = ? ORDER BY id DESC LIMIT 2").all(chatId);
+  if (!last) return null;
+  const totals = db
+    .prepare("SELECT COUNT(*) AS turns, SUM(duration_ms) AS work, SUM(api_ms) AS api FROM chat_usage WHERE chat_id = ?")
+    .get(chatId) as { turns: number; work: number; api: number };
+  const n = (r: Row | undefined, k: string) => Number(r?.[k] ?? 0);
+  // Totals run on within one session; a new session (or a /clear) starts again from zero.
+  const continues = !!prev && prev.session_id === last.session_id && n(last, "cost_usd") >= n(prev, "cost_usd");
+  const turn = (k: string) => n(last, k) - (continues ? n(prev, k) : 0);
+  return {
+    model: (last.model as string | null) ?? null,
+    contextTokens: (last.context_tokens as number | null) ?? null,
+    contextWindow: (last.context_window as number | null) ?? null,
+    costUsd: n(last, "cost_usd"),
+    turnCostUsd: turn("cost_usd"),
+    inputTokens: n(last, "input_tokens"),
+    outputTokens: n(last, "output_tokens"),
+    cacheReadTokens: n(last, "cache_read_tokens"),
+    cacheWriteTokens: n(last, "cache_write_tokens"),
+    turnInputTokens: turn("input_tokens") + turn("cache_read_tokens") + turn("cache_write_tokens"),
+    turnOutputTokens: turn("output_tokens"),
+    turns: totals.turns,
+    workMs: totals.work ?? 0,
+    apiMs: totals.api ?? 0,
+    lastTurnMs: n(last, "duration_ms"),
+    at: last.at as string,
+  };
+}
+
+/** v11: rebuilds usage rows from the results already in each chat's history. */
+function backfillUsage() {
+  const chats = db.prepare("SELECT id, task_id FROM chats").all();
+  const events = db.prepare("SELECT at, data FROM chat_events WHERE chat_id = ? AND kind = 'sdk' ORDER BY seq");
+  for (const c of chats) {
+    const last: LastReply = { model: null, contextTokens: null };
+    for (const e of events.all(c.id as string)) {
+      const msg = JSON.parse(e.data as string) as { type?: string };
+      trackReply(last, msg);
+      if (msg.type === "result") insertUsage(c.id as string, c.task_id as string, usageFromResult(msg, last), e.at as string);
+    }
+  }
 }

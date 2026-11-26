@@ -499,8 +499,8 @@ export function Sidebar({
         </div>
       </ScrollArea>
 
-      {/* Footer: settings, and the daemon's status. */}
-      <div className="flex h-10 shrink-0 items-center gap-2 border-t pr-3 pl-1.5 text-xs text-muted-foreground">
+      {/* Footer: settings, and the daemon's status. Extra room at the bottom clears the window's rounded corner. */}
+      <div className="flex h-[46px] shrink-0 items-center gap-2 border-t pr-3 pb-1.5 pl-1.5 text-xs text-muted-foreground">
         <button
           onClick={onOpenSettings}
           title="Settings (⌘,)"

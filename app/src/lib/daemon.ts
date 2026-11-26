@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -59,6 +59,8 @@ export const daemon = {
   setChatModel: (chatId: string, model: string | null) => request<void>("chats.setModel", { chatId, model }),
   setChatMode: (chatId: string, mode: ChatMode) => request<void>("chats.setMode", { chatId, mode }),
   setChatEffort: (chatId: string, effort: Effort | null) => request<void>("chats.setEffort", { chatId, effort }),
+  /** App-wide agent settings; running chats restart with them once idle. */
+  setAgentSettings: (change: Partial<AgentSettings>) => request<AgentSettings>("settings.set", change),
   regenerateChatTitle: (chatId: string) => request<string | null>("chats.regenerateTitle", { chatId }),
   regenerateTaskTitle: (taskId: string) => request<Task>("tasks.regenerateTitle", { taskId }),
   /** Its tab closed: stop the agent, keep the history. */

@@ -132,7 +132,13 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
   return list.map((e, i) => ({ seq: i + 1, at, ...e }));
 }
 
-const snapshot = (): Snapshot => ({ projects, repos, tasks, chats, approvals, naming: [] });
+const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
+const previewSettings = { compactAt: null as number | null };
+const snapshot = (): Snapshot => ({
+  projects, repos, tasks, chats, approvals, naming: [],
+  settings: previewSettings,
+  planLimits: { plan: "pro", fiveHour: { percent: 41, resetsAt: inHours(3.2) }, weekly: { percent: 72, resetsAt: inHours(110) }, at: new Date().toISOString() },
+});
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
 const findTask = (taskId: unknown) => {
   const t = tasks.find((x) => x.id === taskId);
@@ -149,15 +155,26 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       let c = chats.find((x) => x.taskId === t.id && x.tabKey === p.tabKey);
       if (!c) {
         const now = new Date().toISOString();
-        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: null, permissionMode: "default", effort: null, status: "idle", error: null, createdAt: now, updatedAt: now };
+        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: null, permissionMode: "default", effort: null, status: "idle", error: null, usage: null, createdAt: now, updatedAt: now };
         chats.push(c);
         const sample = t.id === tasks[0]?.id && c.tabKey === "main";
         histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : []);
         if (sample) c.status = "needs_approval";
+        // Sample figures for the status line.
+        if (sample)
+          c.usage = {
+            model: "claude-opus-5-5", contextTokens: 168_400, contextWindow: 200_000, costUsd: 1.84, turnCostUsd: 0.21,
+            inputTokens: 4_210, outputTokens: 38_900, cacheReadTokens: 1_240_000, cacheWriteTokens: 96_300,
+            turnInputTokens: 171_200, turnOutputTokens: 2_350, turns: 12, workMs: 412_000, apiMs: 351_000, lastTurnMs: 38_000, at: now,
+          };
         changed();
       }
       return c;
     }
+    case "settings.set":
+      if ("compactAt" in p) previewSettings.compactAt = (p.compactAt as number | null) ?? null;
+      changed();
+      return previewSettings;
     case "chats.models":
       return [
         { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", efforts: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
