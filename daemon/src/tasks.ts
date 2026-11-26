@@ -4,20 +4,20 @@
 //
 //   ~/.agent-orchestrator/tasks/<task>/
 //   ├── CLAUDE.md        generated: what the task is and which repos are here
-//   ├── <repo-a>/        git worktree of repo A on branch agent/<task>
-//   └── <repo-b>/        git worktree of repo B on the same branch
+//   ├── <repo-a>/        git worktree of repo A (detached until it has changes,
+//   └── <repo-b>/        then on branch agent/<task>; the same name in every repo)
 //
 // The agent and the tmux terminal run in the task folder, so they see every
 // repo side by side. Creating a task is all-or-nothing: if any step fails,
 // everything done so far is undone.
 
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import * as db from "./db.ts";
-import { errorMessage, git, tmux, tmuxHasSession } from "./exec.ts";
-import { PROJECTS_DIR, TASKS_DIR, type Project, type Repo, type RepoInfo, type Task, type TaskRepo } from "./protocol.ts";
+import { errorMessage, git, tmux, tmuxAttachCommand, tmuxHasSession, tmuxSessionNames } from "./exec.ts";
+import { PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
 const SETUP_SCRIPT = ".agent-orchestrator/setup.sh";
@@ -115,6 +115,8 @@ export function createProject(params: { title: string; description?: string; def
     title,
     folderPath,
     defaultRepoIds: repoIds,
+    icon: null,
+    color: null,
     createdAt: new Date().toISOString(),
   };
   db.insertProject(project);
@@ -158,7 +160,23 @@ export function setProjectNotes(id: string, content: string) {
 
 // ── Tasks ───────────────────────────────────────────────────────────────────
 
-export async function createTask(params: { title: string; repoIds: string[]; projectId?: string | null }): Promise<Task> {
+/** A quick, untitled chat (⌘T): no repos, no project, no branch until repos are attached. */
+export async function createChat(): Promise<Task> {
+  let name: string;
+  do name = `chat-${randomUUID().slice(0, 6)}`;
+  while (db.taskNameTaken(name));
+  return createTask({ title: NEW_CHAT_TITLE, repoIds: [], name });
+}
+
+const NEW_CHAT_TITLE = "New chat";
+
+export async function createTask(params: {
+  title: string;
+  repoIds: string[];
+  projectId?: string | null;
+  /** Folder/session name; derived from the title when not given. */
+  name?: string;
+}): Promise<Task> {
   const title = params.title.trim();
   if (!title) throw new Error("Give the task a title.");
   const project = params.projectId ? db.getProject(params.projectId) : undefined;
@@ -168,23 +186,17 @@ export async function createTask(params: { title: string; repoIds: string[]; pro
     if (!repo) throw new Error("Repo not found");
     return repo;
   });
-  if (repos.length === 0) throw new Error("Pick at least one repo.");
-
-  const { name, ticketKey } = taskName(title);
+  const derived = taskName(title);
+  const name = params.name ?? derived.name;
+  const ticketKey = derived.ticketKey;
   if (!name) throw new Error("The title needs at least one letter or number.");
   if (db.taskNameTaken(name)) throw new Error(`A task named "${name}" already exists.`);
 
-  const branch = `agent/${name}`;
   // Inside the project folder, so the project's CLAUDE.md applies to this task too.
   const folderPath = project ? join(project.folderPath, "tasks", name) : join(TASKS_DIR, name);
   if (existsSync(folderPath)) throw new Error(`Folder already exists: ${folderPath}`);
   const tmuxSession = name;
   if (await tmuxHasSession(tmuxSession)) throw new Error(`tmux session ${tmuxSession} already exists.`);
-  for (const repo of repos) {
-    if (await branchExists(repo.repoPath, branch)) {
-      throw new Error(`Branch ${branch} already exists in ${repo.name}. Pick another title or delete the branch.`);
-    }
-  }
 
   const port = nextFreePort();
   const created: { repo: Repo; taskRepo: TaskRepo }[] = [];
@@ -194,7 +206,6 @@ export async function createTask(params: { title: string; repoIds: string[]; pro
     if (tmuxStarted) await tmux("kill-session", "-t", `=${tmuxSession}`).catch(() => {});
     for (const { repo, taskRepo } of created.reverse()) {
       await git(repo.repoPath, "worktree", "remove", "--force", taskRepo.worktreePath).catch(() => {});
-      await git(repo.repoPath, "branch", "-D", branch).catch(() => {});
     }
     // Safe: the folder was checked not to exist before we started.
     rmSync(folderPath, { recursive: true, force: true });
@@ -204,9 +215,9 @@ export async function createTask(params: { title: string; repoIds: string[]; pro
   try {
     mkdirSync(folderPath, { recursive: true });
 
-    // 1. One worktree per repo, all on the same branch.
+    // 1. One worktree per repo, detached: the branch comes once there are changes.
     for (const repo of repos) {
-      created.push({ repo, taskRepo: await addWorktree(repo, folderPath, branch) });
+      created.push({ repo, taskRepo: await addWorktree(repo, folderPath) });
     }
 
     const now = new Date().toISOString();
@@ -217,12 +228,16 @@ export async function createTask(params: { title: string; repoIds: string[]; pro
       ticketKey,
       projectId: project?.id ?? null,
       status: "idle",
-      branch,
+      branch: "",
       folderPath,
       tmuxSession,
       port,
       sessionId: null,
       repos: created.map((c) => c.taskRepo),
+      label: null,
+      urgent: false,
+      icon: null,
+      color: null,
       createdAt: now,
       updatedAt: now,
     };
@@ -254,16 +269,12 @@ export async function addRepoToTask(params: { taskId: string; repoId: string }):
   if (!isManagedFolder(task.folderPath)) {
     throw new Error("This task was created before multi-repo support, so repos can't be added to it.");
   }
-  if (await branchExists(repo.repoPath, task.branch)) {
-    throw new Error(`Branch ${task.branch} already exists in ${repo.name}.`);
-  }
-
-  const taskRepo = await addWorktree(repo, task.folderPath, task.branch);
+  // Detached like the others; it gets the task's branch once it has changes.
+  const taskRepo = await addWorktree(repo, task.folderPath);
   try {
     db.insertTaskRepo(task.id, taskRepo);
   } catch (err) {
     await git(repo.repoPath, "worktree", "remove", "--force", taskRepo.worktreePath).catch(() => {});
-    await git(repo.repoPath, "branch", "-D", task.branch).catch(() => {});
     throw err;
   }
   const updated = db.getTask(task.id)!;
@@ -272,10 +283,66 @@ export async function addRepoToTask(params: { taskId: string; repoId: string }):
   return updated;
 }
 
+/**
+ * Gives the task's branch to every worktree that now has work (changes or new
+ * commits) but no branch yet. The branch is named from the task's title the
+ * first time; later repos get the same name. Returns true if anything changed.
+ */
+export async function syncTaskBranches(taskId: string): Promise<boolean> {
+  const task = db.getTask(taskId);
+  if (!task) return false;
+  let branch = task.branch;
+  let changed = false;
+  for (const tr of task.repos) {
+    if (tr.branched || !existsSync(tr.worktreePath)) continue;
+    const repo = db.getRepo(tr.repoId);
+    if (!repo || !(await worktreeHasWork(tr))) continue;
+    if (!branch) branch = await freeBranchName(task);
+    try {
+      // switch -c keeps both uncommitted changes and detached commits.
+      await git(tr.worktreePath, "switch", "-c", branch);
+    } catch (err) {
+      console.error(`[branches] ${task.name}/${repo.name}: couldn't create ${branch}: ${errorMessage(err)}`);
+      continue;
+    }
+    if (!task.branch) db.setTaskBranch(task.id, branch);
+    db.setTaskRepoBranched(task.id, tr.repoId);
+    changed = true;
+  }
+  if (changed) writeTaskNotes(db.getTask(task.id)!);
+  return changed;
+}
+
+/** Checks every task with unbranched worktrees (run every few seconds). */
+export async function syncAllBranches(): Promise<boolean> {
+  let changed = false;
+  for (const t of db.listTasks()) {
+    if (t.repos.some((r) => !r.branched)) changed = (await syncTaskBranches(t.id)) || changed;
+  }
+  return changed;
+}
+
+/** agent/<name from the title>, with -2, -3… if it's taken in any of the task's repos. */
+async function freeBranchName(task: Task): Promise<string> {
+  const base = `agent/${taskName(task.title).name || task.name}`;
+  for (let n = 1; ; n++) {
+    const candidate = n === 1 ? base : `${base}-${n}`;
+    let taken = false;
+    for (const tr of task.repos) {
+      const repo = db.getRepo(tr.repoId);
+      if (repo && (await branchExists(repo.repoPath, candidate))) taken = true;
+    }
+    if (!taken) return candidate;
+  }
+}
+
 export async function removeTask(params: { taskId: string; force?: boolean; deleteBranches?: boolean }) {
   const task = db.getTask(params.taskId);
   if (!task) throw new Error("Task not found");
-  const parts = task.repos.map((tr) => ({ tr, repo: db.getRepo(tr.repoId) }));
+  // Commits made on a detached worktree would be lost with it: branch them first.
+  await syncTaskBranches(task.id);
+  const current = db.getTask(task.id)!;
+  const parts = current.repos.map((tr) => ({ tr, repo: db.getRepo(tr.repoId) }));
 
   if (!params.force) {
     const dirty: string[] = [];
@@ -287,7 +354,9 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
     if (dirty.length) throw new Error(`UNCOMMITTED_CHANGES:${dirty.join(",")}`);
   }
 
-  await tmux("kill-session", "-t", `=${task.tmuxSession}`).catch(() => {});
+  for (const session of await taskSessions(task)) {
+    await tmux("kill-session", "-t", `=${session}`).catch(() => {});
+  }
 
   for (const { tr, repo } of parts) {
     if (!repo) continue;
@@ -296,7 +365,11 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
     } else {
       await git(repo.repoPath, "worktree", "prune").catch(() => {});
     }
-    if (params.deleteBranches) await git(repo.repoPath, "branch", "-D", task.branch).catch(() => {});
+    if (!tr.branched || !current.branch) continue;
+    // Delete the branch if asked, or if it has no commits of its own (nothing to lose).
+    if (params.deleteBranches || !(await hasOwnCommits(repo.repoPath, current.branch, tr.baseBranch))) {
+      await git(repo.repoPath, "branch", "-D", current.branch).catch(() => {});
+    }
   }
 
   // The task folder now only holds our generated notes; remove it if it's ours.
@@ -314,6 +387,137 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
  * Run at startup: bring tmux back in line with the database (e.g. after a
  * reboot killed the tmux server) and flag tasks whose files have vanished.
  */
+/** Renames a task. Its folder, terminal sessions and existing branch keep their names. */
+/** Sets (or clears, with null) the icon and colour of a task or project. */
+export function setAppearance(params: { kind: string; id: string; icon: string | null; color: string | null }) {
+  const { kind, id } = params;
+  if (kind !== "task" && kind !== "project") throw new Error("kind must be task or project");
+  if (kind === "task" ? !db.getTask(id) : !db.getProject(id)) throw new Error(`${kind === "task" ? "Task" : "Project"} not found`);
+  // Names from the app's palette, e.g. "rocket" or "sky": short and plain.
+  const clean = (v: string | null) => {
+    if (v === null || v === "") return null;
+    if (!/^[a-z0-9-]{1,32}$/.test(v)) throw new Error(`Invalid icon or colour name: ${v}`);
+    return v;
+  };
+  db.setAppearance(kind, id, clean(params.icon), clean(params.color));
+}
+
+/** Sets (or clears, with null) a task's workflow label. */
+export function setTaskLabel(taskId: string, label: string | null) {
+  if (!db.getTask(taskId)) throw new Error("Task not found");
+  if (label !== null && !(TASK_LABELS as readonly string[]).includes(label)) throw new Error(`Unknown label: ${label}`);
+  db.setTaskLabel(taskId, label as TaskLabel | null);
+}
+
+/** Flags or unflags a task as urgent. */
+export function setTaskUrgent(taskId: string, urgent: boolean) {
+  if (!db.getTask(taskId)) throw new Error("Task not found");
+  db.setTaskUrgent(taskId, urgent);
+}
+
+export function renameTask(taskId: string, title: string): Task {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  const t = title.trim();
+  if (!t) throw new Error("Give the task a title.");
+  db.setTaskTitle(task.id, t, taskName(t).ticketKey);
+  const updated = db.getTask(task.id)!;
+  writeTaskNotes(updated);
+  return updated;
+}
+
+/**
+ * Moves a task into a project (or out of one). Its folder moves under the
+ * project so the project's CLAUDE.md applies, then `git worktree repair` updates
+ * each repo. Shells already open keep working but show the old path until you `cd`.
+ */
+export async function setTaskProject(taskId: string, projectId: string | null): Promise<Task> {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  if ((task.projectId ?? null) === projectId) return task;
+  const project = projectId ? db.getProject(projectId) : undefined;
+  if (projectId && !project) throw new Error("Project not found");
+  if (!isManagedFolder(task.folderPath)) {
+    throw new Error("This task was created before projects existed, so it can't be moved.");
+  }
+
+  const target = project ? join(project.folderPath, "tasks", task.name) : join(TASKS_DIR, task.name);
+  if (existsSync(target)) throw new Error(`Folder already exists: ${target}`);
+  mkdirSync(dirname(target), { recursive: true });
+
+  // Rename the whole folder in one step (open shells keep a valid working
+  // directory), then tell each repo where its worktree went.
+  renameSync(task.folderPath, target);
+  const parts = task.repos.map((tr) => ({ tr, repo: db.getRepo(tr.repoId), to: join(target, basename(tr.worktreePath)) }));
+  try {
+    for (const { repo, to } of parts) if (repo) await git(repo.repoPath, "worktree", "repair", to);
+  } catch (err) {
+    renameSync(target, task.folderPath);
+    for (const { repo, tr } of parts) if (repo) await git(repo.repoPath, "worktree", "repair", tr.worktreePath).catch(() => {});
+    throw new Error(`Couldn't move the task: ${errorMessage(err)}`);
+  }
+  const moved = parts.flatMap(({ repo, to }) => (repo ? [{ repo, to }] : []));
+
+  db.setTaskLocation(task.id, project?.id ?? null, target, moved.map((m) => ({ repoId: m.repo.id, worktreePath: m.to })));
+  const updated = db.getTask(task.id)!;
+  writeTaskNotes(updated);
+  return updated;
+}
+
+// ── Terminals ───────────────────────────────────────────────────────────────
+//
+// Each terminal tab is its own tmux session: <task> for the first, then
+// <task>__2, <task>__3, … Separate sessions (rather than windows in one
+// session) because tmux clients attached to the same session always show the
+// same window, so two tabs would mirror each other.
+
+const EXTRA_SEPARATOR = "__";
+
+function isTaskSession(task: Task, session: string): boolean {
+  return session === task.tmuxSession || session.startsWith(task.tmuxSession + EXTRA_SEPARATOR);
+}
+
+async function taskSessions(task: Task): Promise<string[]> {
+  const names = (await tmuxSessionNames()).filter((s) => isTaskSession(task, s));
+  return names.includes(task.tmuxSession) ? names : [task.tmuxSession, ...names];
+}
+
+async function startSession(task: Task, session: string) {
+  await tmux("new-session", "-d", "-s", session, "-c", task.folderPath, "-e", `PORT=${task.port}`);
+}
+
+/** Opens another terminal for the task and returns its session name. */
+export async function createTerminal(taskId: string): Promise<string> {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  const existing = new Set(await tmuxSessionNames());
+  let n = 2;
+  while (existing.has(`${task.tmuxSession}${EXTRA_SEPARATOR}${n}`)) n++;
+  const session = `${task.tmuxSession}${EXTRA_SEPARATOR}${n}`;
+  await startSession(task, session);
+  return session;
+}
+
+/**
+ * The command a terminal tab runs to attach. Recreates the session first if it
+ * has gone (e.g. after a reboot, or the shell was exited), so saved tabs still work.
+ */
+export async function terminalAttachCommand(taskId: string, session: string): Promise<string[]> {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  if (!isTaskSession(task, session)) throw new Error("That terminal doesn't belong to this task.");
+  if (!(await tmuxHasSession(session))) await startSession(task, session);
+  return tmuxAttachCommand(session);
+}
+
+/** Closes an extra terminal for good. The task's first terminal can't be closed. */
+export async function closeTerminal(taskId: string, session: string) {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  if (!isTaskSession(task, session) || session === task.tmuxSession) return;
+  await tmux("kill-session", "-t", `=${session}`).catch(() => {});
+}
+
 export async function reconcile() {
   for (const task of db.listTasks()) {
     if (!existsSync(task.folderPath) || task.repos.some((r) => !existsSync(r.worktreePath))) {
@@ -329,16 +533,39 @@ export async function reconcile() {
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
-async function addWorktree(repo: Repo, folderPath: string, branch: string): Promise<TaskRepo> {
+/** A detached worktree at the repo's current commit: no branch until there are changes. */
+async function addWorktree(repo: Repo, folderPath: string): Promise<TaskRepo> {
   const baseBranch = await git(repo.repoPath, "rev-parse", "--abbrev-ref", "HEAD");
   const worktreePath = join(folderPath, repo.name);
   try {
-    await git(repo.repoPath, "worktree", "add", "-b", branch, worktreePath, "HEAD");
+    await git(repo.repoPath, "worktree", "add", "--detach", worktreePath, "HEAD");
   } catch (err) {
     throw new Error(`${repo.name}: git worktree add failed: ${errorMessage(err)}`);
   }
   copyEnvFiles(repo.repoPath, worktreePath);
-  return { repoId: repo.id, worktreePath, baseBranch };
+  return { repoId: repo.id, worktreePath, baseBranch, branched: false };
+}
+
+/** Whether a branch has commits that its base branch doesn't. */
+async function hasOwnCommits(repoPath: string, branch: string, base: string): Promise<boolean> {
+  if (!base || base === "HEAD") return true; // unknown base: assume it does, keep it
+  try {
+    return (await git(repoPath, "rev-list", "--count", `${base}..${branch}`)) !== "0";
+  } catch {
+    return true;
+  }
+}
+
+/** Whether a detached worktree has work: uncommitted changes, or commits not on its base branch. */
+async function worktreeHasWork(tr: TaskRepo): Promise<boolean> {
+  if (await git(tr.worktreePath, "status", "--porcelain")) return true;
+  if (!tr.baseBranch || tr.baseBranch === "HEAD") return false;
+  try {
+    await git(tr.worktreePath, "merge-base", "--is-ancestor", "HEAD", tr.baseBranch);
+    return false; // HEAD is already part of the base branch: nothing new
+  } catch {
+    return true;
+  }
 }
 
 async function runSetupScript(task: Task, repo: Repo) {
@@ -360,7 +587,12 @@ function writeTaskNotes(task: Task) {
       ? `Project: ${project.title}. Shared instructions are in \`../../CLAUDE.md\` (loaded automatically); ` +
         `reference files for the whole project are in \`../../docs/\`.`
       : null,
-    `Branch in every repo: \`${task.branch}\``,
+    task.branch
+      ? `Branch: \`${task.branch}\` (the same name in every repo that has changes).`
+      : task.repos.length
+        ? "No branch yet: the repos are detached at their base commit. The app creates a branch named " +
+          "after this task as soon as a repo has changes, keeping them; just edit and commit as usual."
+        : "No repos attached yet.",
     `Dev server port: \`$PORT\` (${task.port})`,
     "",
     "## Repos in this task",

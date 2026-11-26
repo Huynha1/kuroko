@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { FolderOpen, Layers, Plus, Trash2 } from "lucide-react";
+import { FolderOpen, Plus, Trash2 } from "lucide-react";
+import { ItemIcon } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -81,7 +82,7 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
-        <Layers className="size-4 shrink-0 text-muted-foreground" />
+        <ItemIcon icon={project.icon} color={project.color} className="size-4" />
         <Input
           value={title}
           onChange={(e) => setTitle(e.target.value)}
@@ -182,8 +183,10 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
                       className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-muted/50"
                     >
                       <StatusDot status={t.status} />
-                      <span className="truncate">{t.title}</span>
-                      <span className="ml-auto font-mono text-[11px] text-muted-foreground">{t.branch}</span>
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-muted-foreground" title={t.branch || "No changes yet, so no branch yet"}>
+                        {t.branch || "no branch yet"}
+                      </span>
                     </button>
                   </li>
                 ))}

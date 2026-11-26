@@ -128,3 +128,20 @@
     @apply font-sans;
     }
 }
+/* macOS "Reduce motion": turn off animations everywhere (see UI principles in the vault). */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* While dragging a tab: no text selection anywhere (WebKit needs the prefix). */
+.no-select,
+.no-select * {
+  -webkit-user-select: none !important;
+  user-select: none !important;
+}

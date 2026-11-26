@@ -59,7 +59,7 @@ function SelectTrigger({
 function SelectContent({
   className,
   children,
-  position = "item-aligned",
+  position = "popper", // open below the trigger; "item-aligned" overlaps it and gets clipped near the top of the window
   align = "center",
   ...props
 }: React.ComponentProps<typeof SelectPrimitive.Content>) {

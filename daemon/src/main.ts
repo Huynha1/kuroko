@@ -20,9 +20,17 @@ await ensureSingleInstance();
 // Imported after the single-instance check so a second daemon never opens the DB.
 const db = await import("./db.ts");
 const tasks = await import("./tasks.ts");
-const { tmuxAttachCommand, errorMessage } = await import("./exec.ts");
+const { errorMessage } = await import("./exec.ts");
 
 await tasks.reconcile();
+
+// Worktrees start without a branch: give them one as soon as they have changes.
+setInterval(() => {
+  void tasks
+    .serialized(() => tasks.syncAllBranches())
+    .then((changed) => changed && broadcast({ event: "state", snapshot: snapshot() }))
+    .catch((err) => console.error("[branches]", err));
+}, 10_000);
 
 const server = createServer((socket) => {
   clients.add(socket);
@@ -116,6 +124,41 @@ async function handle(req: Request): Promise<unknown> {
         }),
       );
 
+    case "tasks.createChat":
+      return mutate(() => tasks.createChat());
+
+    case "appearance.set":
+      return mutate(async () =>
+        tasks.setAppearance({
+          kind: str(p, "kind"),
+          id: str(p, "id"),
+          icon: typeof p.icon === "string" ? p.icon : null,
+          color: typeof p.color === "string" ? p.color : null,
+        }),
+      );
+
+    case "tasks.setLabel":
+      return mutate(async () =>
+        tasks.setTaskLabel(str(p, "taskId"), typeof p.label === "string" && p.label ? p.label : null),
+      );
+
+    case "tasks.syncBranches": {
+      const changed = await tasks.serialized(() => tasks.syncTaskBranches(str(p, "taskId")));
+      if (changed) broadcast({ event: "state", snapshot: snapshot() });
+      return changed;
+    }
+
+    case "tasks.setUrgent":
+      return mutate(async () => tasks.setTaskUrgent(str(p, "taskId"), p.urgent === true));
+
+    case "tasks.rename":
+      return mutate(async () => tasks.renameTask(str(p, "taskId"), str(p, "title")));
+
+    case "tasks.setProject":
+      return mutate(() =>
+        tasks.setTaskProject(str(p, "taskId"), typeof p.projectId === "string" && p.projectId ? p.projectId : null),
+      );
+
     case "tasks.addRepo":
       return mutate(() => tasks.addRepoToTask({ taskId: str(p, "taskId"), repoId: str(p, "repoId") }));
 
@@ -124,11 +167,14 @@ async function handle(req: Request): Promise<unknown> {
         tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches === true }),
       );
 
-    case "tasks.attachCommand": {
-      const task = db.getTask(str(p, "taskId"));
-      if (!task) throw new Error("Task not found");
-      return tmuxAttachCommand(task.tmuxSession);
-    }
+    case "terminals.create":
+      return tasks.serialized(() => tasks.createTerminal(str(p, "taskId")));
+
+    case "terminals.attach":
+      return tasks.terminalAttachCommand(str(p, "taskId"), str(p, "session"));
+
+    case "terminals.close":
+      return tasks.closeTerminal(str(p, "taskId"), str(p, "session")).then(() => null);
 
     default:
       throw new Error(`unknown method: ${req.method}`);

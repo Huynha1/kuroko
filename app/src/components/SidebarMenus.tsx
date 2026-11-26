@@ -1,0 +1,233 @@
+import type { ReactNode } from "react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { CircleAlert, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
+import { LABELS, LABEL_ORDER } from "@/lib/labels";
+import { cn } from "@/lib/utils";
+import {
+  ContextMenu,
+  ContextMenuContent,
+  ContextMenuItem,
+  ContextMenuRadioGroup,
+  ContextMenuRadioItem,
+  ContextMenuSeparator,
+  ContextMenuShortcut,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
+  ContextMenuTrigger,
+} from "@/components/ui/context-menu";
+import { attachCommand, daemon, errorText } from "@/lib/daemon";
+import type { Project, Repo, Task, TaskLabel } from "@/types";
+
+const NO_PROJECT = "none";
+const NO_LABEL = "none";
+
+/** Right-click menu for a task in the sidebar. */
+export function TaskMenu({
+  task,
+  projects,
+  onOpen,
+  onRename,
+  onAppearance,
+  onRemove,
+  onError,
+  children,
+}: {
+  task: Task;
+  projects: Project[];
+  onOpen: () => void;
+  onRename: () => void;
+  onAppearance: () => void;
+  onRemove: () => void;
+  onError: (message: string) => void;
+  children: ReactNode;
+}) {
+  const fail = (err: unknown) => onError(errorText(err));
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ContextMenuItem onSelect={onOpen}>
+          <ExternalLink /> Open
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onRename}>
+          <Pencil /> Rename
+        </ContextMenuItem>
+        {/* Phase 4: asks a small model for a title from the conversation (same call as auto-naming). */}
+        <ContextMenuItem disabled>
+          <Sparkles /> Regenerate title
+          <ContextMenuShortcut>Phase 4</ContextMenuShortcut>
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onAppearance}>
+          <Palette /> Icon and colour…
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => daemon.setTaskUrgent(task.id, !task.urgent).catch(fail)}>
+          <CircleAlert className={task.urgent ? undefined : "text-red-500"} />
+          {task.urgent ? "Unmark urgent" : "Mark as urgent"}
+        </ContextMenuItem>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>
+            <Tag /> Label
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent className="w-44">
+            <ContextMenuRadioGroup
+              value={task.label ?? NO_LABEL}
+              onValueChange={(v) => daemon.setTaskLabel(task.id, v === NO_LABEL ? null : (v as TaskLabel)).catch(fail)}
+            >
+              <ContextMenuRadioItem value={NO_LABEL}>No label</ContextMenuRadioItem>
+              {LABEL_ORDER.map((l) => (
+                <ContextMenuRadioItem key={l} value={l}>
+                  <span className={cn("size-2 rounded-full", LABELS[l].dot)} />
+                  {LABELS[l].text}
+                </ContextMenuRadioItem>
+              ))}
+            </ContextMenuRadioGroup>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+        <ContextMenuSub>
+          <ContextMenuSubTrigger>
+            <Layers /> Move to project
+          </ContextMenuSubTrigger>
+          <ContextMenuSubContent className="w-48">
+            <ContextMenuRadioGroup
+              value={task.projectId ?? NO_PROJECT}
+              onValueChange={(v) => daemon.setTaskProject(task.id, v === NO_PROJECT ? null : v).catch(fail)}
+            >
+              <ContextMenuRadioItem value={NO_PROJECT}>No project</ContextMenuRadioItem>
+              {projects.map((p) => (
+                <ContextMenuRadioItem key={p.id} value={p.id}>
+                  {p.title}
+                </ContextMenuRadioItem>
+              ))}
+            </ContextMenuRadioGroup>
+          </ContextMenuSubContent>
+        </ContextMenuSub>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => revealItemInDir(task.folderPath).catch(fail)}>
+          <FolderOpen /> Show in Finder
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(task.folderPath)}>
+          <Copy /> Copy folder path
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(attachCommand(task))}>
+          <Copy /> Copy attach command
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem variant="destructive" onSelect={onRemove}>
+          <Trash2 /> Delete task…
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+/** Right-click menu for a repo in the sidebar. */
+export function RepoMenu({
+  repo,
+  taskCount,
+  onOpen,
+  onNewTask,
+  onRemoved,
+  onError,
+  children,
+}: {
+  repo: Repo;
+  taskCount: number;
+  onOpen: () => void;
+  onNewTask: () => void;
+  onRemoved: () => void;
+  onError: (message: string) => void;
+  children: ReactNode;
+}) {
+  const fail = (err: unknown) => onError(errorText(err));
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ContextMenuItem onSelect={onOpen}>
+          <ExternalLink /> Open
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onNewTask}>
+          <Plus /> New task with this repo
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => revealItemInDir(repo.repoPath).catch(fail)}>
+          <FolderOpen /> Show in Finder
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(repo.repoPath)}>
+          <Copy /> Copy path
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        {/* Only unregisters it; the repo on disk is untouched, so no confirmation needed. */}
+        <ContextMenuItem
+          variant="destructive"
+          disabled={taskCount > 0}
+          onSelect={() => daemon.removeRepo(repo.id).then(onRemoved, fail)}
+        >
+          <Trash2 /> {taskCount > 0 ? "Remove from app (has tasks)" : "Remove from app"}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
+
+
+/** Right-click menu for a project group header in the sidebar. */
+export function ProjectMenu({
+  project,
+  taskCount,
+  onOpen,
+  onFilter,
+  onAppearance,
+  onNewTask,
+  onRemoved,
+  onError,
+  children,
+}: {
+  project: Project;
+  taskCount: number;
+  onOpen: () => void;
+  onFilter: () => void;
+  onAppearance: () => void;
+  onNewTask: () => void;
+  onRemoved: () => void;
+  onError: (message: string) => void;
+  children: ReactNode;
+}) {
+  const fail = (err: unknown) => onError(errorText(err));
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
+      <ContextMenuContent className="w-56">
+        <ContextMenuItem onSelect={onOpen}>
+          <Settings2 /> Instructions and settings
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onNewTask}>
+          <Plus /> New task in this project
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onFilter}>
+          <Filter /> Show only this project
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={onAppearance}>
+          <Palette /> Icon and colour…
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => revealItemInDir(project.folderPath).catch(fail)}>
+          <FolderOpen /> Show in Finder
+        </ContextMenuItem>
+        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(project.folderPath)}>
+          <Copy /> Copy folder path
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        {/* Only unregisters it: the folder with CLAUDE.md and docs stays on disk. */}
+        <ContextMenuItem
+          variant="destructive"
+          disabled={taskCount > 0}
+          onSelect={() => daemon.removeProject(project.id).then(onRemoved, fail)}
+        >
+          <Trash2 /> {taskCount > 0 ? "Remove project (has tasks)" : "Remove project"}
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}

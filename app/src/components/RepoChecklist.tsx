@@ -27,8 +27,8 @@ export function RepoChecklist({
       {repos.map((repo) => (
         <label key={repo.id} className="flex cursor-pointer items-center gap-2.5 rounded px-1.5 py-1 hover:bg-muted">
           <Checkbox checked={selected.has(repo.id)} onCheckedChange={(v) => toggle(repo.id, v === true)} />
-          <span className="text-sm">{repo.name}</span>
-          <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">{repo.repoPath}</span>
+          <span className="shrink-0 text-sm whitespace-nowrap">{repo.name}</span>
+          <span className="ml-auto min-w-0 truncate font-mono text-[11px] text-muted-foreground">{repo.repoPath}</span>
         </label>
       ))}
     </div>

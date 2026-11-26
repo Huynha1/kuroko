@@ -19,9 +19,19 @@ export const PROJECTS_DIR = join(STATE_DIR, "projects");
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
-export const PROTOCOL_VERSION = 4;
+export const PROTOCOL_VERSION = 8;
 
 export type TaskStatus = "running" | "needs_approval" | "idle" | "done" | "error";
+
+/** The user's workflow label for a task (separate from the agent's status). */
+export const TASK_LABELS = ["in-progress", "in-review", "blocked", "done"] as const;
+export type TaskLabel = (typeof TASK_LABELS)[number];
+
+/** Optional icon and colour shown next to a project or task (names from the app's palette). */
+export interface Appearance {
+  icon: string | null;
+  color: string | null;
+}
 
 /** A git repository registered with the app. */
 export interface Repo {
@@ -43,6 +53,8 @@ export interface Project {
   folderPath: string;
   /** Repos pre-ticked when creating a task in this project. */
   defaultRepoIds: string[];
+  icon: string | null;
+  color: string | null;
   createdAt: string;
 }
 
@@ -51,6 +63,11 @@ export interface TaskRepo {
   repoId: string;
   worktreePath: string;
   baseBranch: string;
+  /**
+   * Whether this worktree is on the task's branch yet. Worktrees start detached
+   * (no branch); the daemon creates the branch once the repo has changes.
+   */
+  branched: boolean;
 }
 
 /** A unit of work (e.g. a Jira ticket) spanning one or more repos. */
@@ -68,6 +85,11 @@ export interface Task {
   port: number;
   sessionId: string | null;
   repos: TaskRepo[];
+  label: TaskLabel | null;
+  /** Flagged as urgent by the user: shown with a red "!" and listed first. */
+  urgent: boolean;
+  icon: string | null;
+  color: string | null;
   createdAt: string;
   updatedAt: string;
 }

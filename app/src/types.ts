@@ -15,6 +15,8 @@ export interface Project {
   title: string;
   folderPath: string;
   defaultRepoIds: string[];
+  icon: string | null;
+  color: string | null;
   createdAt: string;
 }
 
@@ -22,7 +24,12 @@ export interface TaskRepo {
   repoId: string;
   worktreePath: string;
   baseBranch: string;
+  /** On the task's branch yet? Worktrees start without one until they have changes. */
+  branched: boolean;
 }
+
+/** The user's workflow label for a task (separate from the agent's status). */
+export type TaskLabel = "in-progress" | "in-review" | "blocked" | "done";
 
 export interface Task {
   id: string;
@@ -37,6 +44,10 @@ export interface Task {
   port: number;
   sessionId: string | null;
   repos: TaskRepo[];
+  label: TaskLabel | null;
+  urgent: boolean;
+  icon: string | null;
+  color: string | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -65,4 +76,5 @@ export type Selection =
   | null;
 
 /** Which tasks the sidebar shows: all, those without a project, or one project's. */
-export type ProjectFilter = "all" | "none" | string;
+/** Projects shown in the sidebar: null = all, else ticked project ids (and "none" for no project). */
+export type ProjectFilter = string[] | null;

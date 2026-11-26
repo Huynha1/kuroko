@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Project, Repo, RepoInfo, Snapshot, Task } from "@/types";
+import type { Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -20,9 +20,21 @@ export const daemon = {
   setProjectNotes: (projectId: string, content: string) => request<void>("projects.setNotes", { projectId, content }),
   createTask: (title: string, repoIds: string[], projectId: string | null) =>
     request<Task>("tasks.create", { title, repoIds, projectId }),
+  createChat: () => request<Task>("tasks.createChat"),
+  renameTask: (taskId: string, title: string) => request<Task>("tasks.rename", { taskId, title }),
+  setTaskLabel: (taskId: string, label: TaskLabel | null) => request<void>("tasks.setLabel", { taskId, label }),
+  /** Create the task's branch in any repo that now has changes (done every 10 s anyway). */
+  syncBranches: (taskId: string) => request<boolean>("tasks.syncBranches", { taskId }),
+  setTaskUrgent: (taskId: string, urgent: boolean) => request<void>("tasks.setUrgent", { taskId, urgent }),
+  setAppearance: (kind: "task" | "project", id: string, icon: string | null, color: string | null) =>
+    request<void>("appearance.set", { kind, id, icon, color }),
+  setTaskProject: (taskId: string, projectId: string | null) => request<Task>("tasks.setProject", { taskId, projectId }),
   addRepoToTask: (taskId: string, repoId: string) => request<Task>("tasks.addRepo", { taskId, repoId }),
   removeTask: (taskId: string, opts: { force?: boolean; deleteBranches?: boolean } = {}) =>
     request<void>("tasks.remove", { taskId, ...opts }),
+  createTerminal: (taskId: string) => request<string>("terminals.create", { taskId }),
+  attachTerminal: (taskId: string, session: string) => request<string[]>("terminals.attach", { taskId, session }),
+  closeTerminal: (taskId: string, session: string) => request<void>("terminals.close", { taskId, session }),
 };
 
 /** Attach to a task's tmux session from any terminal. */

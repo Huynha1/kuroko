@@ -3,12 +3,12 @@
 // PRAGMA user_version and migrated in place.
 
 import { DatabaseSync } from "node:sqlite";
-import { DB_PATH, type Project, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
+import { DB_PATH, type Project, type Repo, type Task, type TaskLabel, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 3;
+const SCHEMA_VERSION = 7;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -58,6 +58,23 @@ const SCHEMA_V3 = `
   ALTER TABLE tasks ADD COLUMN project_id TEXT REFERENCES projects(id);
 `;
 
+// v4: optional icon and colour for projects and tasks.
+const SCHEMA_V4 = `
+  ALTER TABLE projects ADD COLUMN icon TEXT;
+  ALTER TABLE projects ADD COLUMN color TEXT;
+  ALTER TABLE tasks ADD COLUMN icon TEXT;
+  ALTER TABLE tasks ADD COLUMN color TEXT;
+`;
+
+// v5: the user's workflow label per task.
+const SCHEMA_V5 = `ALTER TABLE tasks ADD COLUMN label TEXT;`;
+
+// v6: urgent flag per task.
+const SCHEMA_V6 = `ALTER TABLE tasks ADD COLUMN urgent INTEGER NOT NULL DEFAULT 0;`;
+
+// v7: worktrees start without a branch; existing ones already have theirs.
+const SCHEMA_V7 = `ALTER TABLE task_repos ADD COLUMN branched INTEGER NOT NULL DEFAULT 1;`;
+
 migrate();
 
 function migrate() {
@@ -68,6 +85,10 @@ function migrate() {
   try {
     if (version < 2) migrateToV2();
     if (version < 3) db.exec(SCHEMA_V3);
+    if (version < 4) db.exec(SCHEMA_V4);
+    if (version < 5) db.exec(SCHEMA_V5);
+    if (version < 6) db.exec(SCHEMA_V6);
+    if (version < 7) db.exec(SCHEMA_V7);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -113,6 +134,7 @@ const toTaskRepo = (r: Row): TaskRepo => ({
   repoId: r.repo_id as string,
   worktreePath: r.worktree_path as string,
   baseBranch: r.base_branch as string,
+  branched: Number(r.branched ?? 1) === 1,
 });
 
 function toTask(r: Row): Task {
@@ -132,6 +154,10 @@ function toTask(r: Row): Task {
       .prepare("SELECT * FROM task_repos WHERE task_id = ? ORDER BY added_at")
       .all(r.id as string)
       .map(toTaskRepo),
+    label: (r.label as TaskLabel | null) ?? null,
+    urgent: Number(r.urgent ?? 0) === 1,
+    icon: (r.icon as string | null) ?? null,
+    color: (r.color as string | null) ?? null,
     createdAt: r.created_at as string,
     updatedAt: r.updated_at as string,
   };
@@ -149,6 +175,8 @@ function toProject(r: Row): Project {
       .prepare("SELECT repo_id FROM project_repos WHERE project_id = ?")
       .all(r.id as string)
       .map((x) => x.repo_id as string),
+    icon: (r.icon as string | null) ?? null,
+    color: (r.color as string | null) ?? null,
     createdAt: r.created_at as string,
   };
 }
@@ -260,13 +288,60 @@ export function insertTask(t: Task) {
 }
 
 export function insertTaskRepo(taskId: string, r: TaskRepo) {
-  db.prepare("INSERT INTO task_repos (task_id, repo_id, worktree_path, base_branch, added_at) VALUES (?, ?, ?, ?, ?)")
-    .run(taskId, r.repoId, r.worktreePath, r.baseBranch, new Date().toISOString());
+  db.prepare(
+    "INSERT INTO task_repos (task_id, repo_id, worktree_path, base_branch, branched, added_at) VALUES (?, ?, ?, ?, ?, ?)",
+  ).run(taskId, r.repoId, r.worktreePath, r.baseBranch, r.branched ? 1 : 0, new Date().toISOString());
   db.prepare("UPDATE tasks SET updated_at = ? WHERE id = ?").run(new Date().toISOString(), taskId);
 }
 
 export function deleteTask(id: string) {
   db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+}
+
+export function setTaskBranch(id: string, branch: string) {
+  db.prepare("UPDATE tasks SET branch = ?, updated_at = ? WHERE id = ?").run(branch, new Date().toISOString(), id);
+}
+
+export function setTaskTitle(id: string, title: string, ticketKey: string | null) {
+  db.prepare("UPDATE tasks SET title = ?, ticket_key = ?, updated_at = ? WHERE id = ?")
+    .run(title, ticketKey, new Date().toISOString(), id);
+}
+
+/** Records a task's new folder and worktree paths after moving it between projects. */
+export function setTaskLocation(
+  id: string,
+  projectId: string | null,
+  folderPath: string,
+  worktrees: { repoId: string; worktreePath: string }[],
+) {
+  db.exec("BEGIN");
+  try {
+    db.prepare("UPDATE tasks SET project_id = ?, folder_path = ?, updated_at = ? WHERE id = ?")
+      .run(projectId, folderPath, new Date().toISOString(), id);
+    const update = db.prepare("UPDATE task_repos SET worktree_path = ? WHERE task_id = ? AND repo_id = ?");
+    for (const w of worktrees) update.run(w.worktreePath, id, w.repoId);
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+}
+
+export function setAppearance(kind: "task" | "project", id: string, icon: string | null, color: string | null) {
+  const table = kind === "task" ? "tasks" : "projects";
+  db.prepare(`UPDATE ${table} SET icon = ?, color = ? WHERE id = ?`).run(icon, color, id);
+}
+
+export function setTaskLabel(id: string, label: TaskLabel | null) {
+  db.prepare("UPDATE tasks SET label = ?, updated_at = ? WHERE id = ?").run(label, new Date().toISOString(), id);
+}
+
+export function setTaskUrgent(id: string, urgent: boolean) {
+  db.prepare("UPDATE tasks SET urgent = ?, updated_at = ? WHERE id = ?").run(urgent ? 1 : 0, new Date().toISOString(), id);
+}
+
+export function setTaskRepoBranched(taskId: string, repoId: string) {
+  db.prepare("UPDATE task_repos SET branched = 1 WHERE task_id = ? AND repo_id = ?").run(taskId, repoId);
 }
 
 export function setTaskStatus(id: string, status: TaskStatus) {

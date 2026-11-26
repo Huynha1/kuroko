@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { RepoChecklist } from "@/components/RepoChecklist";
+import { AppearanceButton } from "@/components/AppearanceDialog";
 import { daemon, errorText } from "@/lib/daemon";
 import type { Project, Repo } from "@/types";
 
@@ -26,6 +27,8 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [icon, setIcon] = useState<string | null>(null);
+  const [color, setColor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -34,6 +37,8 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
     setTitle("");
     setDescription("");
     setSelected(new Set());
+    setIcon(null);
+    setColor(null);
     setError(null);
   }, [open]);
 
@@ -44,6 +49,10 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
     setError(null);
     try {
       const project = await daemon.createProject(title, description, repos.filter((r) => selected.has(r.id)).map((r) => r.id));
+      if (icon || color) {
+        // Applied right after creating; if it fails the project still exists, so just report it.
+        await daemon.setAppearance("project", project.id, icon, color).catch((err) => setError(errorText(err)));
+      }
       onCreated(project);
       onOpenChange(false);
     } catch (err) {
@@ -67,13 +76,23 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
 
           <div className="space-y-2">
             <Label htmlFor="project-title">Name</Label>
-            <Input
-              id="project-title"
-              autoFocus
-              placeholder="e.g. Checkout revamp"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-            />
+            <div className="flex gap-2">
+              <AppearanceButton
+                icon={icon}
+                color={color}
+                onChange={(i, c) => {
+                  setIcon(i);
+                  setColor(c);
+                }}
+              />
+              <Input
+                id="project-title"
+                autoFocus
+                placeholder="e.g. Checkout revamp"
+                value={title}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </div>
           </div>
 
           <div className="space-y-2">

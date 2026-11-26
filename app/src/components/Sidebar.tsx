@@ -1,20 +1,21 @@
+import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FolderGit2, Layers, Plus, Settings2 } from "lucide-react";
+import { ChevronRight, FolderGit2, FolderPlus, MessageSquare, Plus, Search, Settings2, X } from "lucide-react";
+import { ItemIcon } from "@/lib/appearance";
+import { LabelPill, UrgentMark } from "@/lib/labels";
+import { LabelQuickPicker } from "@/components/LabelQuickPicker";
+import { NO_PROJECT, isShown, singleProject } from "@/lib/projectFilter";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectSeparator,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
+import { ProjectPicker } from "@/components/ProjectPicker";
+import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/hooks/useDaemonState";
 import type { Project, ProjectFilter, Repo, Selection, Task } from "@/types";
+
+const COLLAPSED_KEY = "sidebar:collapsedProjects";
 
 interface Props {
   projects: Project[];
@@ -28,10 +29,14 @@ interface Props {
   onSelect: (s: Selection) => void;
   onNewTask: () => void;
   onNewProject: () => void;
+  onNewTaskWithRepo: (repoId: string) => void;
+  onNewTaskInProject: (projectId: string) => void;
+  onRenameTask: (id: string) => void;
+  onRemoveTask: (id: string) => void;
+  onProjectRemoved: (id: string) => void;
+  onEditAppearance: (kind: "task" | "project", id: string) => void;
   onError: (message: string) => void;
 }
-
-const NEW_PROJECT = "__new__";
 
 export function Sidebar({
   projects,
@@ -45,14 +50,64 @@ export function Sidebar({
   onSelect,
   onNewTask,
   onNewProject,
+  onNewTaskWithRepo,
+  onNewTaskInProject,
+  onRenameTask,
+  onRemoveTask,
+  onProjectRemoved,
+  onEditAppearance,
   onError,
 }: Props) {
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
-  const tasks = allTasks.filter((t) =>
-    projectFilter === "all" ? true : projectFilter === "none" ? !t.projectId : t.projectId === projectFilter,
-  );
-  const activeProject = projects.find((p) => p.id === projectFilter);
+  const activeProject = projects.find((p) => p.id === singleProject(projectFilter));
+
+  // Search: matches title, ticket, task name, branch, project and repo names.
+  const [query, setQuery] = useState("");
+  const searchRef = useRef<HTMLInputElement>(null);
+  const q = query.trim().toLowerCase();
+  const matches = (t: Task) =>
+    !q ||
+    [t.title, t.name, t.ticketKey ?? "", t.branch, projectName(t.projectId) ?? "", ...t.repos.map((r) => repoName(r.repoId))]
+      .some((v) => v.toLowerCase().includes(q));
+
+  const tasks = allTasks
+    .filter((t) => isShown(projectFilter, t.projectId))
+    .filter(matches);
+  const visibleRepos = repos.filter((r) => !q || r.name.toLowerCase().includes(q));
+
+  // ⌘F focuses search (unless a terminal has focus; it may want the key).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.metaKey || e.key.toLowerCase() !== "f" || document.activeElement?.closest(".xterm")) return;
+      e.preventDefault();
+      searchRef.current?.focus();
+      searchRef.current?.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // Project groups the user folded away in the All tasks view.
+  const [collapsed, setCollapsed] = useState<Set<string>>(() => {
+    try {
+      return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as string[]);
+    } catch {
+      return new Set();
+    }
+  });
+  const toggleCollapsed = (id: string) =>
+    setCollapsed((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...next]));
+      } catch {
+        // storage unavailable: folding just isn't remembered
+      }
+      return next;
+    });
 
   const addRepo = async () => {
     const dir = await openDialog({ directory: true, title: "Choose a git repository" });
@@ -65,9 +120,71 @@ export function Sidebar({
     }
   };
 
-  const groups = STATUS_ORDER.map((status) => ({ status, tasks: tasks.filter((t) => t.status === status) })).filter(
-    (g) => g.tasks.length > 0,
+  // Urgent tasks first, then by what needs attention.
+  const byStatus = (a: Task, b: Task) =>
+    Number(b.urgent) - Number(a.urgent) || STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
+
+  // Several projects shown: one group per project (then tasks without one), most
+  // urgent first. Just one project, or only "No project": grouped by status.
+  const shownProjects = projects.filter((p) => isShown(projectFilter, p.id));
+  const byProject = shownProjects.length + (isShown(projectFilter, null) ? 1 : 0) > 1;
+  const projectGroups = byProject
+    ? shownProjects
+        .map((p) => ({ project: p, tasks: tasks.filter((t) => t.projectId === p.id).sort(byStatus) }))
+        .filter((g) => !q || g.tasks.length > 0 || g.project.title.toLowerCase().includes(q))
+    : [];
+  const looseTasks = byProject ? tasks.filter((t) => !t.projectId).sort(byStatus) : [];
+  const statusGroups = byProject
+    ? []
+    : STATUS_ORDER.map((status) => ({ status, tasks: tasks.filter((t) => t.status === status).sort(byStatus) })).filter(
+        (g) => g.tasks.length > 0,
+      );
+
+  const taskItem = (task: Task) => (
+    <li key={task.id} className="group/task relative">
+      <TaskMenu
+        task={task}
+        projects={projects}
+        onOpen={() => onSelect({ kind: "task", id: task.id })}
+        onRename={() => onRenameTask(task.id)}
+        onAppearance={() => onEditAppearance("task", task.id)}
+        onRemove={() => onRemoveTask(task.id)}
+        onError={onError}
+      >
+        <button
+          onClick={() => onSelect({ kind: "task", id: task.id })}
+          title={statusLabel(task.status)}
+          className={cn(
+            "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
+            selection?.kind === "task" && selection.id === task.id && "bg-sidebar-accent text-sidebar-accent-foreground",
+          )}
+        >
+          <StatusDot status={task.status} className="mt-1.5" />
+          <span className="min-w-0 flex-1">
+            <span className="flex items-center gap-1.5">
+              {task.urgent && <UrgentMark />}
+              <ItemIcon icon={task.icon} color={task.color} fallback={MessageSquare} hideWhenUnset />
+              <span className="truncate">{task.title}</span>
+            </span>
+            {(task.label || task.repos.length > 0) && (
+              <span className="mt-0.5 flex flex-wrap items-center gap-1">
+                {task.label && <LabelPill label={task.label} />}
+                {task.repos.map((r) => (
+                  <span key={r.repoId} className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">
+                    {repoName(r.repoId)}
+                  </span>
+                ))}
+              </span>
+            )}
+          </span>
+        </button>
+      </TaskMenu>
+      <LabelQuickPicker task={task} onError={onError} className="absolute top-1 right-1" />
+    </li>
   );
+
+  const nothingShown =
+    tasks.length === 0 && projectGroups.length === 0 && connection === "connected";
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-sidebar-foreground">
@@ -75,47 +192,84 @@ export function Sidebar({
         <span className="truncate text-sm font-semibold">Agent Orchestrator</span>
       </div>
 
-      {/* Project picker: filters the task list below */}
+      {/* One bar: project filter | search, then New project. */}
       <div className="flex shrink-0 items-center gap-1 border-b p-2">
-        <Select
-          value={projectFilter}
-          onValueChange={(v) => (v === NEW_PROJECT ? onNewProject() : onProjectFilter(v))}
-        >
-          <SelectTrigger size="sm" className="min-w-0 flex-1 gap-1.5 text-xs">
-            <Layers className="size-3.5 shrink-0 text-muted-foreground" />
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All tasks</SelectItem>
-            <SelectItem value="none">Tasks without a project</SelectItem>
-            {projects.length > 0 && <SelectSeparator />}
-            {projects.map((p) => (
-              <SelectItem key={p.id} value={p.id}>
-                {p.title}
-              </SelectItem>
-            ))}
-            <SelectSeparator />
-            <SelectItem value={NEW_PROJECT}>
-              <Plus className="size-3.5" /> New project…
-            </SelectItem>
-          </SelectContent>
-        </Select>
-        {activeProject && (
-          <Button
-            variant={selection?.kind === "project" && selection.id === activeProject.id ? "secondary" : "ghost"}
-            size="icon"
-            className="size-7 shrink-0"
-            title="Project instructions and settings"
-            onClick={() => onSelect({ kind: "project", id: activeProject.id })}
-          >
-            <Settings2 className="size-3.5" />
-          </Button>
-        )}
+        <div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-input shadow-xs transition-colors focus-within:border-sky-500/70 dark:bg-input/30">
+          <ProjectPicker
+            projects={projects}
+            tasks={allTasks}
+            value={projectFilter}
+            onChange={onProjectFilter}
+            onOpenProject={(id) => onSelect({ kind: "project", id })}
+            onNewTaskInProject={onNewTaskInProject}
+            onNewProject={onNewProject}
+            onProjectRemoved={onProjectRemoved}
+            onError={onError}
+          />
+          <Search className="ml-2 size-3.5 shrink-0 text-muted-foreground" />
+          <input
+            ref={searchRef}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                setQuery("");
+                e.currentTarget.blur();
+              }
+            }}
+            placeholder="Search  ⌘F"
+            className="h-full min-w-0 flex-1 bg-transparent px-1.5 text-xs outline-none placeholder:text-muted-foreground/70"
+          />
+          {query && (
+            <button
+              onClick={() => setQuery("")}
+              title="Clear search (Esc)"
+              className="mr-1 flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-3" />
+            </button>
+          )}
+        </div>
+        <Button variant="ghost" size="icon" className="size-8 shrink-0" title="New project" onClick={onNewProject}>
+          <FolderPlus className="size-4" />
+        </Button>
       </div>
+
+      {/* What the project filter shows when it's narrowed to one (or nothing): the
+          filter button is icon-only. With several, the group headings already say. */}
+      {projectFilter && projectFilter.length <= 1 && (
+        <div className="flex shrink-0 flex-wrap items-center gap-1 border-b px-2 py-1.5 text-xs">
+          <span className="mr-0.5 text-muted-foreground">Showing</span>
+          {projectFilter.length === 0 && <span className="text-muted-foreground/70">nothing</span>}
+          {[...projects.filter((p) => isShown(projectFilter, p.id)), ...(isShown(projectFilter, null) ? [null] : [])].map(
+            (p) => (
+              <span
+                key={p?.id ?? "none"}
+                className="flex max-w-full min-w-0 items-center gap-1 rounded-md bg-sidebar-accent py-0.5 pr-0.5 pl-1.5"
+              >
+                {p && <ItemIcon icon={p.icon} color={p.color} className="size-3" />}
+                <span className={cn("truncate", !p && "text-muted-foreground")}>{p ? p.title : "No project"}</span>
+                <button
+                  title="Hide"
+                  onClick={() => onProjectFilter(projectFilter.filter((k) => k !== (p?.id ?? NO_PROJECT)))}
+                  className="flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+                >
+                  <X className="size-3" />
+                </button>
+              </span>
+            ),
+          )}
+          <button
+            onClick={() => onProjectFilter(null)}
+            className="ml-auto shrink-0 text-muted-foreground transition-colors hover:text-foreground hover:underline"
+          >
+            Show all
+          </button>
+        </div>
+      )}
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-5 p-2">
-          {/* Tasks, grouped by what needs attention */}
           <section>
             <SectionHeader
               title="Tasks"
@@ -125,55 +279,99 @@ export function Sidebar({
                 onClick: onNewTask,
               }}
             />
-            {connection === "connected" && tasks.length === 0 && (
+            {nothingShown && (
               <p className="px-2 py-1 text-xs text-muted-foreground/70">
-                {!repos.length
-                  ? "Add a repo below, then create a task."
-                  : activeProject
-                    ? `No tasks in ${activeProject.title} yet. Press + to start one.`
-                    : "No tasks yet. Press + to start one."}
+                {projectFilter?.length === 0
+                  ? "No projects ticked in the filter."
+                  : q
+                  ? `No tasks match "${query.trim()}".`
+                  : !repos.length
+                    ? "Add a repo below, then create a task."
+                    : activeProject
+                      ? `No tasks in ${activeProject.title} yet. Press + to start one.`
+                      : "No tasks yet. Press + to start one."}
               </p>
             )}
+
+            {/* All tasks: grouped by project */}
             <div className="space-y-2">
-              {groups.map((group) => (
+              {projectGroups.map(({ project, tasks: groupTasks }) => {
+                const isCollapsed = collapsed.has(project.id) && !q; // searching shows every match
+                return (
+                  <div key={project.id}>
+                    <ProjectMenu
+                      project={project}
+                      taskCount={allTasks.filter((t) => t.projectId === project.id).length}
+                      onOpen={() => onSelect({ kind: "project", id: project.id })}
+                      onFilter={() => onProjectFilter([project.id])}
+                      onAppearance={() => onEditAppearance("project", project.id)}
+                      onNewTask={() => onNewTaskInProject(project.id)}
+                      onRemoved={() => onProjectRemoved(project.id)}
+                      onError={onError}
+                    >
+                      <div
+                        className={cn(
+                          "group flex h-7 items-center gap-1 rounded-md pr-1 pl-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
+                          selection?.kind === "project" && selection.id === project.id && "bg-sidebar-accent text-foreground",
+                        )}
+                      >
+                        <button
+                          onClick={() => toggleCollapsed(project.id)}
+                          className="flex min-w-0 flex-1 items-center gap-1 text-left"
+                          title={isCollapsed ? "Expand" : "Collapse"}
+                        >
+                          <ChevronRight
+                            className={cn("size-3.5 shrink-0 transition-transform duration-200", !isCollapsed && "rotate-90")}
+                          />
+                          <ItemIcon icon={project.icon} color={project.color} />
+                          <span className="truncate text-foreground/90">{project.title}</span>
+                          <span className="shrink-0 font-normal text-muted-foreground/70">{groupTasks.length}</span>
+                        </button>
+                        <span className="flex shrink-0 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
+                          <IconButton title="New task in this project" onClick={() => onNewTaskInProject(project.id)}>
+                            <Plus className="size-3.5" />
+                          </IconButton>
+                          <IconButton
+                            title="Project instructions and settings"
+                            onClick={() => onSelect({ kind: "project", id: project.id })}
+                          >
+                            <Settings2 className="size-3.5" />
+                          </IconButton>
+                        </span>
+                      </div>
+                    </ProjectMenu>
+                    {!isCollapsed && (
+                      <ul className="mt-0.5 space-y-0.5 pl-3">
+                        {groupTasks.length === 0 ? (
+                          <li className="px-2 py-1 text-xs text-muted-foreground/60">No tasks yet</li>
+                        ) : (
+                          groupTasks.map(taskItem)
+                        )}
+                      </ul>
+                    )}
+                  </div>
+                );
+              })}
+
+              {looseTasks.length > 0 && (
+                <div>
+                  {projectGroups.length > 0 && (
+                    <div className="flex h-7 items-center gap-1 px-1 text-xs font-medium text-muted-foreground">
+                      <span className="pl-1">No project</span>
+                      <span className="font-normal text-muted-foreground/70">{looseTasks.length}</span>
+                    </div>
+                  )}
+                  <ul className={cn("space-y-0.5", projectGroups.length > 0 && "pl-3")}>{looseTasks.map(taskItem)}</ul>
+                </div>
+              )}
+
+              {/* One project, or tasks without a project: grouped by status */}
+              {statusGroups.map((group) => (
                 <div key={group.status}>
                   <div className="px-2 pt-1 pb-0.5 text-[11px] font-medium tracking-wide text-muted-foreground/80 uppercase">
                     {statusLabel(group.status)} · {group.tasks.length}
                   </div>
-                  <ul className="space-y-0.5">
-                    {group.tasks.map((task) => (
-                      <li key={task.id}>
-                        <button
-                          onClick={() => onSelect({ kind: "task", id: task.id })}
-                          className={cn(
-                            "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-sidebar-accent",
-                            selection?.kind === "task" && selection.id === task.id &&
-                              "bg-sidebar-accent text-sidebar-accent-foreground",
-                          )}
-                        >
-                          <StatusDot status={task.status} className="mt-1.5" />
-                          <span className="min-w-0 flex-1">
-                            <span className="block truncate">{task.title}</span>
-                            <span className="mt-0.5 flex flex-wrap gap-1">
-                              {projectFilter === "all" && task.projectId && (
-                                <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">
-                                  {projectName(task.projectId)}
-                                </span>
-                              )}
-                              {task.repos.map((r) => (
-                                <span
-                                  key={r.repoId}
-                                  className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground"
-                                >
-                                  {repoName(r.repoId)}
-                                </span>
-                              ))}
-                            </span>
-                          </span>
-                        </button>
-                      </li>
-                    ))}
-                  </ul>
+                  <ul className="space-y-0.5">{group.tasks.map(taskItem)}</ul>
                 </div>
               ))}
             </div>
@@ -190,15 +388,23 @@ export function Sidebar({
               </div>
             )}
             <ul className="space-y-0.5">
-              {repos.map((repo) => {
-                const count = tasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length;
+              {visibleRepos.map((repo) => {
+                const count = allTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length;
                 return (
                   <li key={repo.id}>
+                    <RepoMenu
+                      repo={repo}
+                      taskCount={allTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length}
+                      onOpen={() => onSelect({ kind: "repo", id: repo.id })}
+                      onNewTask={() => onNewTaskWithRepo(repo.id)}
+                      onRemoved={() => selection?.kind === "repo" && selection.id === repo.id && onSelect(null)}
+                      onError={onError}
+                    >
                     <button
                       onClick={() => onSelect({ kind: "repo", id: repo.id })}
                       title={repo.repoPath}
                       className={cn(
-                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-sidebar-accent",
+                        "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70 transition-colors",
                         selection?.kind === "repo" && selection.id === repo.id &&
                           "bg-sidebar-accent text-sidebar-accent-foreground",
                       )}
@@ -207,6 +413,7 @@ export function Sidebar({
                       <span className="flex-1 truncate">{repo.name}</span>
                       {count > 0 && <span className="text-xs text-muted-foreground">{count}</span>}
                     </button>
+                    </RepoMenu>
                   </li>
                 );
               })}
@@ -254,5 +461,17 @@ function SectionHeader({
         <Plus className="size-3.5" />
       </Button>
     </div>
+  );
+}
+
+function IconButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
+  return (
+    <button
+      title={title}
+      onClick={onClick}
+      className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-background hover:text-foreground"
+    >
+      {children}
+    </button>
   );
 }

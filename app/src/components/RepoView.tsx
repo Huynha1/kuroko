@@ -99,8 +99,10 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
                       className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-muted/50"
                     >
                       <StatusDot status={t.status} />
-                      <span className="truncate">{t.title}</span>
-                      <span className="ml-auto font-mono text-[11px] text-muted-foreground">{t.branch}</span>
+                      <span className="min-w-0 flex-1 truncate">{t.title}</span>
+                      <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-muted-foreground" title={t.branch || "No changes yet, so no branch yet"}>
+                        {t.branch || "no branch yet"}
+                      </span>
                     </button>
                   </li>
                 ))}

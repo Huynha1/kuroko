@@ -37,3 +37,10 @@ node src/client.ts projects.add '{"repoPath":"~/projects/some-repo"}'
 
 Attach to any task's terminal from your own terminal app:
 `tmux -L agent-orchestrator attach -t '=<project>_<task>'`
+
+## Browser preview (for visual review)
+
+While `npm run tauri dev` (or `npm run dev`) is running, open http://localhost:1420 in a
+normal browser. Outside Tauri the UI runs on sample data instead of the daemon
+(`app/src/dev/browserPreview.ts`), so layouts, menus and dialogs can be checked in
+Chrome. Terminals don't run there. It's never part of the real app or a production build.

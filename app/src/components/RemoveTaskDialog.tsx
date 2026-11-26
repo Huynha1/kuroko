@@ -56,19 +56,36 @@ export function RemoveTaskDialog({ task, onOpenChange }: Props) {
           <AlertDialogTitle>Remove "{task.title}"?</AlertDialogTitle>
           <AlertDialogDescription>
             This closes the task's terminal session and removes its {repoCount === 1 ? "worktree" : `${repoCount} worktrees`}.
-            {!deleteBranches && (
-              <> The branch <code className="font-mono">{task.branch}</code> is kept, so committed work isn't lost.</>
+            {task.branch ? (
+              !deleteBranches && (
+                <>
+                  {" "}The branch <code className="font-mono">{task.branch}</code> is kept if it has commits, so work isn't
+                  lost; if it has none it's removed too.
+                </>
+              )
+            ) : (
+              repoCount > 0 && " There's no branch yet (no changes were made), so nothing else is left behind."
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
-        <div className="flex items-center gap-2">
-          <Checkbox id="delete-branches" checked={deleteBranches} onCheckedChange={(v) => setDeleteBranches(v === true)} />
-          <Label htmlFor="delete-branches" className="font-normal">
-            Also delete branch <code className="font-mono">{task.branch}</code>
-            {repoCount > 1 && ` in all ${repoCount} repos`}
-          </Label>
-        </div>
+        {task.branch && (
+          <div className="flex items-start gap-2">
+            <Checkbox
+              id="delete-branches"
+              className="mt-0.5"
+              checked={deleteBranches}
+              onCheckedChange={(v) => setDeleteBranches(v === true)}
+            />
+            {/* One run of text: Label is a flex row, which would split it into columns. */}
+            <Label htmlFor="delete-branches" className="block leading-snug font-normal">
+              <span>
+                Also delete the branch <code className="font-mono text-[0.9em] break-all">{task.branch}</code>
+                {repoCount > 1 ? ` in all ${repoCount} repos` : ""}, even if it has commits
+              </span>
+            </Label>
+          </div>
+        )}
 
         {dirtyRepos && (
           <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">

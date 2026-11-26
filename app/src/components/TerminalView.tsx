@@ -1,0 +1,125 @@
+import { useEffect, useRef } from "react";
+import { Channel, invoke } from "@tauri-apps/api/core";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { Terminal } from "@xterm/xterm";
+import { FitAddon } from "@xterm/addon-fit";
+import { WebLinksAddon } from "@xterm/addon-web-links";
+import "@xterm/xterm/css/xterm.css";
+import { daemon, errorText } from "@/lib/daemon";
+
+type PtyEvent = { kind: "data"; data: string } | { kind: "exit" };
+
+const THEME = {
+  background: "#09090b",
+  foreground: "#e4e4e7",
+  cursor: "#e4e4e7",
+  selectionBackground: "#3f3f46",
+  black: "#18181b",
+  brightBlack: "#52525b",
+};
+
+/**
+ * A terminal tab: xterm.js attached to one of the task's tmux sessions through
+ * a PTY in the Rust backend. Unmounting only detaches; the shell keeps running.
+ */
+export function TerminalView({ taskId, session }: { taskId: string; session: string }) {
+  const containerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const term = new Terminal({
+      fontFamily: '"SF Mono", Menlo, Monaco, monospace',
+      fontSize: 12,
+      lineHeight: 1.15,
+      cursorBlink: true,
+      theme: THEME,
+      // tmux keeps the scrollback (mouse wheel scrolls it), so xterm doesn't need its own.
+      scrollback: 0,
+      macOptionIsMeta: true,
+    });
+    const fit = new FitAddon();
+    term.loadAddon(fit);
+    term.loadAddon(new WebLinksAddon((_e, url) => void openUrl(url)));
+    term.open(container);
+    safeFit(fit, container);
+
+    let ptyId: number | null = null;
+    let disposed = false;
+    let sent = "";
+
+    /** Refits xterm to its box and tells the PTY (so tmux) whenever the size changed. */
+    const sync = () => {
+      if (!safeFit(fit, container) || ptyId === null) return;
+      const size = `${term.cols}x${term.rows}`;
+      if (size === sent) return;
+      sent = size;
+      void invoke("pty_resize", { id: ptyId, cols: term.cols, rows: term.rows });
+    };
+
+    (async () => {
+      try {
+        const argv = await daemon.attachTerminal(taskId, session);
+        if (disposed) return;
+        const channel = new Channel<PtyEvent>();
+        channel.onmessage = (e) => {
+          if (e.kind === "data") term.write(e.data);
+          else term.write("\r\n\x1b[2m[terminal detached]\x1b[0m\r\n");
+        };
+        const id = await invoke<number>("pty_open", { argv, cols: term.cols, rows: term.rows, onEvent: channel });
+        if (disposed) {
+          void invoke("pty_close", { id });
+          return;
+        }
+        ptyId = id;
+        sent = `${term.cols}x${term.rows}`;
+        // The pane may have changed size while we were attaching; resizes before
+        // this point had no PTY to go to, so send the current size now.
+        sync();
+        // Take focus only if nothing else has it (e.g. not while renaming the task).
+        const active = document.activeElement;
+        if (!active || active === document.body) term.focus();
+      } catch (err) {
+        term.write(`\x1b[31mCouldn't open terminal: ${errorText(err)}\x1b[0m\r\n`);
+      }
+    })();
+
+    const input = term.onData((data) => {
+      if (ptyId !== null) void invoke("pty_write", { id: ptyId, data });
+    });
+
+    // Refit when the tab is resized, shown or split. Wait a frame so the layout
+    // has settled (collapsing or expanding a pane resizes it in steps).
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(sync);
+    });
+    observer.observe(container);
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      input.dispose();
+      if (ptyId !== null) void invoke("pty_close", { id: ptyId });
+      term.dispose();
+    };
+  }, [taskId, session]);
+
+  // Padding lives on the wrapper: xterm's fit addon measures the element it's
+  // mounted in, and padding there would make it fit one row (and column) too many.
+  return (
+    <div className="h-full w-full overflow-hidden bg-[#09090b] p-1.5">
+      <div ref={containerRef} className="h-full w-full overflow-hidden" />
+    </div>
+  );
+}
+
+/** Fit only when visible; a hidden tab has zero size and would collapse to 1 column. */
+function safeFit(fit: FitAddon, el: HTMLElement): boolean {
+  if (el.clientWidth < 20 || el.clientHeight < 20) return false;
+  fit.fit();
+  return true;
+}
