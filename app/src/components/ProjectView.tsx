@@ -1,0 +1,201 @@
+import { useEffect, useState } from "react";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { FolderOpen, Layers, Plus, Trash2 } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { Textarea } from "@/components/ui/textarea";
+import { RepoChecklist } from "@/components/RepoChecklist";
+import { StatusDot } from "@/components/StatusBadge";
+import { daemon, errorText } from "@/lib/daemon";
+import type { Project, Repo, Task } from "@/types";
+
+interface Props {
+  project: Project;
+  repos: Repo[];
+  tasks: Task[];
+  onOpenTask: (id: string) => void;
+  onNewTask: () => void;
+  onRemoved: () => void;
+  onError: (message: string) => void;
+}
+
+export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRemoved, onError }: Props) {
+  const projectTasks = tasks.filter((t) => t.projectId === project.id);
+  const [title, setTitle] = useState(project.title);
+  const [notes, setNotes] = useState<string | null>(null);
+  const [savedNotes, setSavedNotes] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    setTitle(project.title);
+  }, [project.id, project.title]);
+
+  useEffect(() => {
+    setNotes(null);
+    daemon
+      .getProjectNotes(project.id)
+      .then((n) => {
+        setNotes(n);
+        setSavedNotes(n);
+      })
+      .catch((err) => onError(errorText(err)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [project.id]);
+
+  const dirty = notes !== null && notes !== savedNotes;
+
+  const saveNotes = async () => {
+    if (notes === null) return;
+    setSaving(true);
+    try {
+      await daemon.setProjectNotes(project.id, notes);
+      setSavedNotes(notes);
+    } catch (err) {
+      onError(errorText(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const saveTitle = async () => {
+    if (title.trim() && title.trim() !== project.title) {
+      await daemon.updateProject(project.id, { title }).catch((err) => onError(errorText(err)));
+    } else {
+      setTitle(project.title);
+    }
+  };
+
+  const setDefaultRepos = (next: Set<string>) =>
+    daemon.updateProject(project.id, { defaultRepoIds: [...next] }).catch((err) => onError(errorText(err)));
+
+  const remove = async () => {
+    try {
+      await daemon.removeProject(project.id);
+      onRemoved();
+    } catch (err) {
+      onError(errorText(err));
+    }
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
+        <Layers className="size-4 shrink-0 text-muted-foreground" />
+        <Input
+          value={title}
+          onChange={(e) => setTitle(e.target.value)}
+          onBlur={saveTitle}
+          onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+          className="h-7 max-w-xs border-transparent bg-transparent px-1 text-sm font-medium shadow-none hover:border-input dark:bg-transparent"
+        />
+        <div className="flex-1" />
+        <Button size="sm" className="h-7 shrink-0 gap-1.5 text-xs" onClick={onNewTask}>
+          <Plus className="size-3.5" /> New task
+        </Button>
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0"
+          onClick={remove}
+          disabled={projectTasks.length > 0}
+          title={
+            projectTasks.length
+              ? "Remove its tasks first"
+              : "Remove project (its folder with notes and docs stays on disk)"
+          }
+        >
+          <Trash2 className="size-3.5" />
+        </Button>
+      </header>
+
+      <ScrollArea className="min-h-0 flex-1">
+        <div className="mx-auto max-w-3xl space-y-4 p-6">
+          {/* Shared instructions */}
+          <div className="rounded-lg border">
+            <div className="flex items-center justify-between border-b px-4 py-2">
+              <div>
+                <div className="text-sm font-medium">Shared instructions</div>
+                <div className="text-xs text-muted-foreground">
+                  Every agent in this project reads this (CLAUDE.md in the project folder).
+                </div>
+              </div>
+              <Button size="sm" className="h-7 text-xs" disabled={!dirty || saving} onClick={saveNotes}>
+                {saving ? "Saving…" : dirty ? "Save" : "Saved"}
+              </Button>
+            </div>
+            <Textarea
+              value={notes ?? ""}
+              disabled={notes === null}
+              onChange={(e) => setNotes(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.metaKey && e.key === "s") {
+                  e.preventDefault();
+                  saveNotes();
+                }
+              }}
+              placeholder={notes === null ? "Loading…" : ""}
+              className="min-h-64 resize-y rounded-none border-0 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
+            />
+          </div>
+
+          {/* Reference files */}
+          <div className="flex items-center justify-between rounded-lg border px-4 py-3">
+            <div>
+              <div className="text-sm font-medium">Reference files</div>
+              <div className="text-xs text-muted-foreground">
+                Specs, API docs, designs… Agents can read anything in the project's <code>docs/</code> folder.
+              </div>
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 shrink-0 gap-1.5 text-xs"
+              onClick={() => revealItemInDir(`${project.folderPath}/docs`).catch((err) => onError(errorText(err)))}
+            >
+              <FolderOpen className="size-3.5" /> Open docs folder
+            </Button>
+          </div>
+
+          {/* Default repos */}
+          <div className="space-y-2 rounded-lg border px-4 py-3">
+            <div>
+              <div className="text-sm font-medium">Default repos</div>
+              <div className="text-xs text-muted-foreground">Pre-ticked when you create a task in this project.</div>
+            </div>
+            <RepoChecklist repos={repos} selected={new Set(project.defaultRepoIds)} onChange={setDefaultRepos} />
+          </div>
+
+          {/* Tasks */}
+          <div className="rounded-lg border">
+            <div className="border-b px-4 py-2 text-sm font-medium">
+              Tasks <span className="text-muted-foreground">· {projectTasks.length}</span>
+            </div>
+            {projectTasks.length === 0 ? (
+              <p className="px-4 py-3 text-sm text-muted-foreground">None yet.</p>
+            ) : (
+              <ul className="divide-y">
+                {projectTasks.map((t) => (
+                  <li key={t.id}>
+                    <button
+                      onClick={() => onOpenTask(t.id)}
+                      className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-muted/50"
+                    >
+                      <StatusDot status={t.status} />
+                      <span className="truncate">{t.title}</span>
+                      <span className="ml-auto font-mono text-[11px] text-muted-foreground">{t.branch}</span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+
+          <p className="text-center text-xs text-muted-foreground">
+            Folder: <code className="font-mono">{project.folderPath}</code>
+          </p>
+        </div>
+      </ScrollArea>
+    </div>
+  );
+}

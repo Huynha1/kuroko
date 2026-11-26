@@ -77,8 +77,44 @@ async function handle(req: Request): Promise<unknown> {
     case "repos.info":
       return tasks.repoInfo(str(p, "repoId"));
 
+    case "projects.create":
+      return mutate(async () =>
+        tasks.createProject({
+          title: str(p, "title"),
+          description: typeof p.description === "string" ? p.description : undefined,
+          defaultRepoIds: optStrArray(p, "defaultRepoIds"),
+        }),
+      );
+
+    case "projects.update":
+      return mutate(async () =>
+        tasks.updateProject({
+          projectId: str(p, "projectId"),
+          title: typeof p.title === "string" ? p.title : undefined,
+          defaultRepoIds: optStrArray(p, "defaultRepoIds"),
+        }),
+      );
+
+    case "projects.remove":
+      return mutate(async () => tasks.removeProject(str(p, "projectId")));
+
+    case "projects.getNotes":
+      return tasks.getProjectNotes(str(p, "projectId"));
+
+    case "projects.setNotes": {
+      if (typeof p.content !== "string") throw new Error("missing parameter: content");
+      tasks.setProjectNotes(str(p, "projectId"), p.content);
+      return null;
+    }
+
     case "tasks.create":
-      return mutate(() => tasks.createTask({ title: str(p, "title"), repoIds: strArray(p, "repoIds") }));
+      return mutate(() =>
+        tasks.createTask({
+          title: str(p, "title"),
+          repoIds: strArray(p, "repoIds"),
+          projectId: typeof p.projectId === "string" && p.projectId ? p.projectId : null,
+        }),
+      );
 
     case "tasks.addRepo":
       return mutate(() => tasks.addRepoToTask({ taskId: str(p, "taskId"), repoId: str(p, "repoId") }));
@@ -107,13 +143,17 @@ async function mutate<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 function snapshot(): Snapshot {
-  return { repos: db.listRepos(), tasks: db.listTasks() };
+  return { projects: db.listProjects(), repos: db.listRepos(), tasks: db.listTasks() };
 }
 
 function str(params: Record<string, unknown>, key: string): string {
   const v = params[key];
   if (typeof v !== "string" || !v) throw new Error(`missing parameter: ${key}`);
   return v;
+}
+
+function optStrArray(params: Record<string, unknown>, key: string): string[] | undefined {
+  return params[key] === undefined ? undefined : strArray(params, key);
 }
 
 function strArray(params: Record<string, unknown>, key: string): string[] {

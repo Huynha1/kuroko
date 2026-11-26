@@ -6,12 +6,12 @@ import type { DaemonEvent, Snapshot } from "@/types";
 export type Connection = "connecting" | "connected" | "error";
 
 /**
- * Live repos + tasks from the daemon. Loads once, then follows the daemon's
+ * Live projects, repos and tasks from the daemon. Loads once, then follows the daemon's
  * `state` events; reconnects (restarting the daemon if needed) when the
  * connection drops.
  */
 export function useDaemonState() {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ repos: [], tasks: [] });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [] });
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
 

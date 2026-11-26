@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowUp, Check, Copy, FolderGit2, GitBranch, Plus, SquareTerminal, Trash2 } from "lucide-react";
+import { ArrowUp, Check, Copy, FolderGit2, GitBranch, Layers, Plus, SquareTerminal, Trash2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -7,10 +7,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { StatusDot, statusLabel } from "@/components/StatusBadge";
 import { attachCommand, daemon, errorText } from "@/lib/daemon";
-import type { Repo, Task } from "@/types";
+import type { Project, Repo, Task } from "@/types";
 
 interface Props {
   task: Task;
+  project: Project | null;
+  onOpenProject: (id: string) => void;
   repos: Repo[];
   terminalOpen: boolean;
   onToggleTerminal: () => void;
@@ -18,7 +20,7 @@ interface Props {
   onError: (message: string) => void;
 }
 
-export function TaskView({ task, repos, terminalOpen, onToggleTerminal, onRemove, onError }: Props) {
+export function TaskView({ task, project, onOpenProject, repos, terminalOpen, onToggleTerminal, onRemove, onError }: Props) {
   const [draft, setDraft] = useState("");
 
   return (
@@ -31,6 +33,16 @@ export function TaskView({ task, repos, terminalOpen, onToggleTerminal, onRemove
           <span className="truncate">{task.branch}</span>
         </Badge>
         <span className="shrink-0 text-xs text-muted-foreground">{statusLabel(task.status)}</span>
+        {project && (
+          <button
+            onClick={() => onOpenProject(project.id)}
+            className="flex min-w-0 shrink items-center gap-1 text-xs text-primary hover:underline"
+            title="Open project"
+          >
+            <Layers className="size-3 shrink-0" />
+            <span className="truncate">{project.title}</span>
+          </button>
+        )}
         <div className="flex-1" />
         <Button
           variant={terminalOpen ? "secondary" : "ghost"}

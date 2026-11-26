@@ -12,12 +12,12 @@
 // everything done so far is undone.
 
 import { randomUUID } from "node:crypto";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve, sep } from "node:path";
 import * as db from "./db.ts";
 import { errorMessage, git, tmux, tmuxHasSession } from "./exec.ts";
-import { TASKS_DIR, type Repo, type RepoInfo, type Task, type TaskRepo } from "./protocol.ts";
+import { PROJECTS_DIR, TASKS_DIR, type Project, type Repo, type RepoInfo, type Task, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
 const SETUP_SCRIPT = ".agent-orchestrator/setup.sh";
@@ -77,11 +77,92 @@ export async function repoInfo(id: string): Promise<RepoInfo> {
   return { branch, changedFiles: status ? status.split("\n").length : 0, lastCommit };
 }
 
+// ── Projects ────────────────────────────────────────────────────────────────
+
+const PROJECT_NOTES_TEMPLATE = (title: string, description: string) => `# ${title}
+
+Shared instructions for every task in this project. Every agent working on a
+task here reads this file automatically.
+
+## Goal
+${description ? `\n${description}\n` : ""}
+## Conventions
+
+## Links
+
+## Decisions
+`;
+
+export function createProject(params: { title: string; description?: string; defaultRepoIds?: string[] }): Project {
+  const title = params.title.trim();
+  if (!title) throw new Error("Give the project a name.");
+  const base = slug(title) || "project";
+  let name = base;
+  for (let i = 2; db.projectNameTaken(name); i++) name = `${base}-${i}`;
+
+  const repoIds = (params.defaultRepoIds ?? []).filter((id) => db.getRepo(id));
+  const folderPath = join(PROJECTS_DIR, name);
+
+  // A folder left behind by a removed project is adopted, so its notes and docs come back.
+  mkdirSync(join(folderPath, "docs"), { recursive: true });
+  mkdirSync(join(folderPath, "tasks"), { recursive: true });
+  const notes = join(folderPath, TASK_NOTES);
+  if (!existsSync(notes)) writeFileSync(notes, PROJECT_NOTES_TEMPLATE(title, params.description?.trim() ?? ""));
+
+  const project: Project = {
+    id: randomUUID(),
+    name,
+    title,
+    folderPath,
+    defaultRepoIds: repoIds,
+    createdAt: new Date().toISOString(),
+  };
+  db.insertProject(project);
+  return project;
+}
+
+export function updateProject(params: { projectId: string; title?: string; defaultRepoIds?: string[] }): Project {
+  const project = db.getProject(params.projectId);
+  if (!project) throw new Error("Project not found");
+  if (params.title !== undefined) {
+    const title = params.title.trim();
+    if (!title) throw new Error("Give the project a name.");
+    db.updateProjectTitle(project.id, title);
+  }
+  if (params.defaultRepoIds) {
+    db.setProjectRepos(project.id, params.defaultRepoIds.filter((id) => db.getRepo(id)));
+  }
+  return db.getProject(project.id)!;
+}
+
+/** Unregisters the project. Its folder (notes, docs) stays on disk. */
+export function removeProject(id: string) {
+  if (!db.getProject(id)) throw new Error("Project not found");
+  if (db.projectHasTasks(id)) throw new Error("Remove this project's tasks first.");
+  db.deleteProject(id);
+}
+
+export function getProjectNotes(id: string): string {
+  const project = db.getProject(id);
+  if (!project) throw new Error("Project not found");
+  const path = join(project.folderPath, TASK_NOTES);
+  return existsSync(path) ? readFileSync(path, "utf8") : "";
+}
+
+export function setProjectNotes(id: string, content: string) {
+  const project = db.getProject(id);
+  if (!project) throw new Error("Project not found");
+  mkdirSync(project.folderPath, { recursive: true });
+  writeFileSync(join(project.folderPath, TASK_NOTES), content);
+}
+
 // ── Tasks ───────────────────────────────────────────────────────────────────
 
-export async function createTask(params: { title: string; repoIds: string[] }): Promise<Task> {
+export async function createTask(params: { title: string; repoIds: string[]; projectId?: string | null }): Promise<Task> {
   const title = params.title.trim();
   if (!title) throw new Error("Give the task a title.");
+  const project = params.projectId ? db.getProject(params.projectId) : undefined;
+  if (params.projectId && !project) throw new Error("Project not found");
   const repos = [...new Set(params.repoIds)].map((id) => {
     const repo = db.getRepo(id);
     if (!repo) throw new Error("Repo not found");
@@ -94,7 +175,8 @@ export async function createTask(params: { title: string; repoIds: string[] }): 
   if (db.taskNameTaken(name)) throw new Error(`A task named "${name}" already exists.`);
 
   const branch = `agent/${name}`;
-  const folderPath = join(TASKS_DIR, name);
+  // Inside the project folder, so the project's CLAUDE.md applies to this task too.
+  const folderPath = project ? join(project.folderPath, "tasks", name) : join(TASKS_DIR, name);
   if (existsSync(folderPath)) throw new Error(`Folder already exists: ${folderPath}`);
   const tmuxSession = name;
   if (await tmuxHasSession(tmuxSession)) throw new Error(`tmux session ${tmuxSession} already exists.`);
@@ -133,6 +215,7 @@ export async function createTask(params: { title: string; repoIds: string[] }): 
       name,
       title,
       ticketKey,
+      projectId: project?.id ?? null,
       status: "idle",
       branch,
       folderPath,
@@ -168,7 +251,7 @@ export async function addRepoToTask(params: { taskId: string; repoId: string }):
   const repo = db.getRepo(params.repoId);
   if (!repo) throw new Error("Repo not found");
   if (task.repos.some((r) => r.repoId === repo.id)) throw new Error(`${repo.name} is already part of this task.`);
-  if (!isUnder(task.folderPath, TASKS_DIR)) {
+  if (!isManagedFolder(task.folderPath)) {
     throw new Error("This task was created before multi-repo support, so repos can't be added to it.");
   }
   if (await branchExists(repo.repoPath, task.branch)) {
@@ -217,7 +300,7 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
   }
 
   // The task folder now only holds our generated notes; remove it if it's ours.
-  if (isUnder(task.folderPath, TASKS_DIR) && existsSync(task.folderPath)) {
+  if (isManagedFolder(task.folderPath) && existsSync(task.folderPath)) {
     rmSync(join(task.folderPath, TASK_NOTES), { force: true });
     try {
       rmdirSync(task.folderPath); // only succeeds if empty, so nothing unexpected is deleted
@@ -267,11 +350,16 @@ async function runSetupScript(task: Task, repo: Repo) {
 
 /** Notes for the agent (and you) at the top of the task folder. */
 function writeTaskNotes(task: Task) {
-  if (!isUnder(task.folderPath, TASKS_DIR)) return;
+  if (!isManagedFolder(task.folderPath)) return;
+  const project = task.projectId ? db.getProject(task.projectId) : undefined;
   const lines = [
     `# ${task.title}`,
     "",
     task.ticketKey ? `Ticket: ${task.ticketKey}` : null,
+    project
+      ? `Project: ${project.title}. Shared instructions are in \`../../CLAUDE.md\` (loaded automatically); ` +
+        `reference files for the whole project are in \`../../docs/\`.`
+      : null,
     `Branch in every repo: \`${task.branch}\``,
     `Dev server port: \`$PORT\` (${task.port})`,
     "",
@@ -306,6 +394,11 @@ function slug(s: string): string {
 
 function isUnder(path: string, dir: string): boolean {
   return resolve(path).startsWith(resolve(dir) + sep);
+}
+
+/** Task folders the app created (as opposed to pre-multi-repo worktrees). */
+function isManagedFolder(path: string): boolean {
+  return isUnder(path, TASKS_DIR) || isUnder(path, PROJECTS_DIR);
 }
 
 function shellQuote(s: string): string {

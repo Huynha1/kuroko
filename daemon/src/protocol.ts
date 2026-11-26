@@ -11,13 +11,15 @@ export const STATE_DIR = process.env.AGENT_ORCHESTRATOR_HOME ?? join(homedir(), 
 export const SOCKET_PATH = join(STATE_DIR, "daemon.sock");
 export const PID_PATH = join(STATE_DIR, "daemon.pid");
 export const DB_PATH = join(STATE_DIR, "state.db");
-/** One folder per task, holding a worktree per repo: tasks/<task>/<repo>/ */
+/** Tasks without a project: tasks/<task>/<repo>/ */
 export const TASKS_DIR = join(STATE_DIR, "tasks");
+/** Projects: projects/<project>/{CLAUDE.md, docs/, tasks/<task>/<repo>/} */
+export const PROJECTS_DIR = join(STATE_DIR, "projects");
 
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
 
 export type TaskStatus = "running" | "needs_approval" | "idle" | "done" | "error";
 
@@ -26,6 +28,21 @@ export interface Repo {
   id: string;
   name: string;
   repoPath: string;
+  createdAt: string;
+}
+
+/**
+ * A group of related tasks (like an epic) sharing instructions and reference
+ * files. Its CLAUDE.md sits above every task folder in it, so Claude Code
+ * loads it automatically for each task's agent.
+ */
+export interface Project {
+  id: string;
+  name: string;
+  title: string;
+  folderPath: string;
+  /** Repos pre-ticked when creating a task in this project. */
+  defaultRepoIds: string[];
   createdAt: string;
 }
 
@@ -42,6 +59,7 @@ export interface Task {
   name: string;
   title: string;
   ticketKey: string | null;
+  projectId: string | null;
   status: TaskStatus;
   branch: string;
   /** Where the agent and terminal run. Contains one worktree per repo. */
@@ -55,6 +73,7 @@ export interface Task {
 }
 
 export interface Snapshot {
+  projects: Project[];
   repos: Repo[];
   tasks: Task[];
 }

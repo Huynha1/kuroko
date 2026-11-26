@@ -9,6 +9,15 @@ export interface Repo {
   createdAt: string;
 }
 
+export interface Project {
+  id: string;
+  name: string;
+  title: string;
+  folderPath: string;
+  defaultRepoIds: string[];
+  createdAt: string;
+}
+
 export interface TaskRepo {
   repoId: string;
   worktreePath: string;
@@ -20,6 +29,7 @@ export interface Task {
   name: string;
   title: string;
   ticketKey: string | null;
+  projectId: string | null;
   status: TaskStatus;
   branch: string;
   folderPath: string;
@@ -32,6 +42,7 @@ export interface Task {
 }
 
 export interface Snapshot {
+  projects: Project[];
   repos: Repo[];
   tasks: Task[];
 }
@@ -47,4 +58,11 @@ export type DaemonEvent =
   | { event: "state"; snapshot: Snapshot }
   | { event: "disconnected" };
 
-export type Selection = { kind: "task"; id: string } | { kind: "repo"; id: string } | null;
+export type Selection =
+  | { kind: "task"; id: string }
+  | { kind: "repo"; id: string }
+  | { kind: "project"; id: string }
+  | null;
+
+/** Which tasks the sidebar shows: all, those without a project, or one project's. */
+export type ProjectFilter = "all" | "none" | string;

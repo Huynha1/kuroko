@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { Repo, RepoInfo, Snapshot, Task } from "@/types";
+import type { Project, Repo, RepoInfo, Snapshot, Task } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -11,7 +11,15 @@ export const daemon = {
   addRepo: (repoPath: string) => request<Repo>("repos.add", { repoPath }),
   removeRepo: (repoId: string) => request<void>("repos.remove", { repoId }),
   repoInfo: (repoId: string) => request<RepoInfo>("repos.info", { repoId }),
-  createTask: (title: string, repoIds: string[]) => request<Task>("tasks.create", { title, repoIds }),
+  createProject: (title: string, description: string, defaultRepoIds: string[]) =>
+    request<Project>("projects.create", { title, description, defaultRepoIds }),
+  updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[] }) =>
+    request<Project>("projects.update", { projectId, ...changes }),
+  removeProject: (projectId: string) => request<void>("projects.remove", { projectId }),
+  getProjectNotes: (projectId: string) => request<string>("projects.getNotes", { projectId }),
+  setProjectNotes: (projectId: string, content: string) => request<void>("projects.setNotes", { projectId, content }),
+  createTask: (title: string, repoIds: string[], projectId: string | null) =>
+    request<Task>("tasks.create", { title, repoIds, projectId }),
   addRepoToTask: (taskId: string, repoId: string) => request<Task>("tasks.addRepo", { taskId, repoId }),
   removeTask: (taskId: string, opts: { force?: boolean; deleteBranches?: boolean } = {}) =>
     request<void>("tasks.remove", { taskId, ...opts }),

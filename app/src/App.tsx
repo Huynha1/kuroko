@@ -6,35 +6,51 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar } from "@/components/Sidebar";
 import { TaskView } from "@/components/TaskView";
 import { RepoView } from "@/components/RepoView";
+import { ProjectView } from "@/components/ProjectView";
 import { TerminalDrawer } from "@/components/TerminalDrawer";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
+import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { RemoveTaskDialog } from "@/components/RemoveTaskDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
-import type { Selection } from "@/types";
+import type { ProjectFilter, Selection } from "@/types";
 
 export default function App() {
-  const { repos, tasks, connection, error: connectionError } = useDaemonState();
+  const { projects, repos, tasks, connection, error: connectionError } = useDaemonState();
   const [selection, setSelection] = useState<Selection>(null);
   const [terminalOpen, setTerminalOpen] = useState(true);
-  const [newTask, setNewTask] = useState<{ repoIds?: string[] } | null>(null);
+  const [projectFilter, setProjectFilter] = useState<ProjectFilter>("all");
+  const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);
+  const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [removingTaskId, setRemovingTaskId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const terminalRef = usePanelRef();
 
   const task = selection?.kind === "task" ? (tasks.find((t) => t.id === selection.id) ?? null) : null;
   const repo = selection?.kind === "repo" ? (repos.find((r) => r.id === selection.id) ?? null) : null;
+  const project = selection?.kind === "project" ? (projects.find((p) => p.id === selection.id) ?? null) : null;
+
+  // A filter pointing at a removed project falls back to all tasks.
+  useEffect(() => {
+    if (projectFilter !== "all" && projectFilter !== "none" && !projects.some((p) => p.id === projectFilter)) {
+      setProjectFilter("all");
+    }
+  }, [projectFilter, projects]);
 
   // Keep a valid selection as tasks and repos come and go.
   useEffect(() => {
-    if (task || repo || connection !== "connected") return;
+    if (task || repo || project || connection !== "connected") return;
     if (tasks.length) setSelection({ kind: "task", id: tasks[0].id });
     else if (repos.length) setSelection({ kind: "repo", id: repos[0].id });
     else setSelection(null);
-  }, [task, repo, tasks, repos, connection]);
+  }, [task, repo, project, tasks, repos, connection]);
 
   const openNewTask = () => {
     if (!repos.length) return;
-    setNewTask({ repoIds: repo ? [repo.id] : undefined });
+    const filterProject = projects.some((p) => p.id === projectFilter) ? projectFilter : null;
+    setNewTask({
+      projectId: project?.id ?? task?.projectId ?? filterProject,
+      repoIds: repo ? [repo.id] : undefined,
+    });
   };
 
   const toggleTerminal = () => {
@@ -66,8 +82,15 @@ export default function App() {
         <ResizablePanelGroup orientation="horizontal">
           <ResizablePanel defaultSize={260} minSize={200} maxSize={420} groupResizeBehavior="preserve-pixel-size">
             <Sidebar
+              projects={projects}
               repos={repos}
               tasks={tasks}
+              projectFilter={projectFilter}
+              onProjectFilter={(f) => {
+                setProjectFilter(f);
+                if (f !== "all" && f !== "none") setSelection({ kind: "project", id: f });
+              }}
+              onNewProject={() => setNewProjectOpen(true)}
               connection={connection}
               connectionError={connectionError}
               selection={selection}
@@ -83,10 +106,25 @@ export default function App() {
                 {task ? (
                   <TaskView
                     task={task}
+                    project={projects.find((p) => p.id === task.projectId) ?? null}
+                    onOpenProject={(id) => setSelection({ kind: "project", id })}
                     repos={repos}
                     terminalOpen={terminalOpen}
                     onToggleTerminal={toggleTerminal}
                     onRemove={() => setRemovingTaskId(task.id)}
+                    onError={setError}
+                  />
+                ) : project ? (
+                  <ProjectView
+                    project={project}
+                    repos={repos}
+                    tasks={tasks}
+                    onOpenTask={(id) => setSelection({ kind: "task", id })}
+                    onNewTask={openNewTask}
+                    onRemoved={() => {
+                      setProjectFilter("all");
+                      setSelection(null);
+                    }}
                     onError={setError}
                   />
                 ) : repo ? (
@@ -132,9 +170,20 @@ export default function App() {
       <NewTaskDialog
         open={newTask !== null}
         onOpenChange={(o) => !o && setNewTask(null)}
+        projects={projects}
         repos={repos}
+        defaultProjectId={newTask?.projectId}
         defaultRepoIds={newTask?.repoIds}
         onCreated={(t) => setSelection({ kind: "task", id: t.id })}
+      />
+      <NewProjectDialog
+        open={newProjectOpen}
+        onOpenChange={setNewProjectOpen}
+        repos={repos}
+        onCreated={(p) => {
+          setProjectFilter(p.id);
+          setSelection({ kind: "project", id: p.id });
+        }}
       />
       <RemoveTaskDialog
         task={tasks.find((t) => t.id === removingTaskId) ?? null}

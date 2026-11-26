@@ -1,6 +1,5 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
 import {
   Dialog,
   DialogContent,
@@ -11,39 +10,51 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { RepoChecklist } from "@/components/RepoChecklist";
 import { daemon, errorText, previewTaskName } from "@/lib/daemon";
-import type { Repo, Task } from "@/types";
+import type { Project, Repo, Task } from "@/types";
+
+const NO_PROJECT = "none";
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  projects: Project[];
   repos: Repo[];
-  /** Pre-ticked repos, e.g. the repo you're looking at. */
+  defaultProjectId?: string | null;
+  /** Pre-ticked repos, e.g. the repo you're looking at. Otherwise the project's defaults. */
   defaultRepoIds?: string[];
   onCreated: (task: Task) => void;
 }
 
-export function NewTaskDialog({ open, onOpenChange, repos, defaultRepoIds, onCreated }: Props) {
+export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProjectId, defaultRepoIds, onCreated }: Props) {
   const [title, setTitle] = useState("");
+  const [projectId, setProjectId] = useState<string>(NO_PROJECT);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  const projectDefaults = (id: string) => projects.find((p) => p.id === id)?.defaultRepoIds ?? [];
+
   useEffect(() => {
     if (!open) return;
+    const pid = defaultProjectId && projects.some((p) => p.id === defaultProjectId) ? defaultProjectId : NO_PROJECT;
     setTitle("");
     setError(null);
-    setSelected(new Set(defaultRepoIds ?? (repos.length === 1 ? [repos[0].id] : [])));
-  }, [open, defaultRepoIds, repos]);
+    setProjectId(pid);
+    const initial = defaultRepoIds ?? projectDefaults(pid);
+    setSelected(new Set(initial.length ? initial : repos.length === 1 ? [repos[0].id] : []));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+
+  const changeProject = (id: string) => {
+    setProjectId(id);
+    const defaults = projectDefaults(id);
+    if (defaults.length) setSelected(new Set(defaults));
+  };
 
   const name = previewTaskName(title);
-  const toggle = (id: string, on: boolean) =>
-    setSelected((s) => {
-      const next = new Set(s);
-      if (on) next.add(id);
-      else next.delete(id);
-      return next;
-    });
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -51,8 +62,11 @@ export function NewTaskDialog({ open, onOpenChange, repos, defaultRepoIds, onCre
     setBusy(true);
     setError(null);
     try {
-      // Keep the sidebar's repo order rather than click order.
-      const task = await daemon.createTask(title, repos.filter((r) => selected.has(r.id)).map((r) => r.id));
+      const task = await daemon.createTask(
+        title,
+        repos.filter((r) => selected.has(r.id)).map((r) => r.id),
+        projectId === NO_PROJECT ? null : projectId,
+      );
       onCreated(task);
       onOpenChange(false);
     } catch (err) {
@@ -85,20 +99,31 @@ export function NewTaskDialog({ open, onOpenChange, repos, defaultRepoIds, onCre
             {name && <p className="font-mono text-xs text-muted-foreground">branch agent/{name}</p>}
           </div>
 
+          {projects.length > 0 && (
+            <div className="space-y-2">
+              <Label htmlFor="task-project">Project</Label>
+              <Select value={projectId} onValueChange={changeProject}>
+                <SelectTrigger id="task-project" className="w-full">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                  {projects.map((p) => (
+                    <SelectItem key={p.id} value={p.id}>
+                      {p.title}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              {projectId !== NO_PROJECT && (
+                <p className="text-xs text-muted-foreground">The agent gets this project's shared instructions and docs.</p>
+              )}
+            </div>
+          )}
+
           <div className="space-y-2">
             <Label>Repos</Label>
-            <div className="max-h-56 space-y-1 overflow-y-auto rounded-md border p-2">
-              {repos.map((repo) => (
-                <label
-                  key={repo.id}
-                  className="flex cursor-pointer items-center gap-2.5 rounded px-1.5 py-1 hover:bg-muted"
-                >
-                  <Checkbox checked={selected.has(repo.id)} onCheckedChange={(v) => toggle(repo.id, v === true)} />
-                  <span className="text-sm">{repo.name}</span>
-                  <span className="ml-auto truncate font-mono text-[11px] text-muted-foreground">{repo.repoPath}</span>
-                </label>
-              ))}
-            </div>
+            <RepoChecklist repos={repos} selected={selected} onChange={setSelected} />
             <p className="text-xs text-muted-foreground">You can add more repos to the task later.</p>
           </div>
 

@@ -1,26 +1,58 @@
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { FolderGit2, Plus } from "lucide-react";
+import { FolderGit2, Layers, Plus, Settings2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectSeparator,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/hooks/useDaemonState";
-import type { Repo, Selection, Task } from "@/types";
+import type { Project, ProjectFilter, Repo, Selection, Task } from "@/types";
 
 interface Props {
+  projects: Project[];
   repos: Repo[];
   tasks: Task[];
+  projectFilter: ProjectFilter;
+  onProjectFilter: (f: ProjectFilter) => void;
   connection: Connection;
   connectionError: string | null;
   selection: Selection;
   onSelect: (s: Selection) => void;
   onNewTask: () => void;
+  onNewProject: () => void;
   onError: (message: string) => void;
 }
 
-export function Sidebar({ repos, tasks, connection, connectionError, selection, onSelect, onNewTask, onError }: Props) {
+const NEW_PROJECT = "__new__";
+
+export function Sidebar({
+  projects,
+  repos,
+  tasks: allTasks,
+  projectFilter,
+  onProjectFilter,
+  connection,
+  connectionError,
+  selection,
+  onSelect,
+  onNewTask,
+  onNewProject,
+  onError,
+}: Props) {
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
+  const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
+  const tasks = allTasks.filter((t) =>
+    projectFilter === "all" ? true : projectFilter === "none" ? !t.projectId : t.projectId === projectFilter,
+  );
+  const activeProject = projects.find((p) => p.id === projectFilter);
 
   const addRepo = async () => {
     const dir = await openDialog({ directory: true, title: "Choose a git repository" });
@@ -43,6 +75,44 @@ export function Sidebar({ repos, tasks, connection, connectionError, selection, 
         <span className="truncate text-sm font-semibold">Agent Orchestrator</span>
       </div>
 
+      {/* Project picker: filters the task list below */}
+      <div className="flex shrink-0 items-center gap-1 border-b p-2">
+        <Select
+          value={projectFilter}
+          onValueChange={(v) => (v === NEW_PROJECT ? onNewProject() : onProjectFilter(v))}
+        >
+          <SelectTrigger size="sm" className="min-w-0 flex-1 gap-1.5 text-xs">
+            <Layers className="size-3.5 shrink-0 text-muted-foreground" />
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All tasks</SelectItem>
+            <SelectItem value="none">Tasks without a project</SelectItem>
+            {projects.length > 0 && <SelectSeparator />}
+            {projects.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                {p.title}
+              </SelectItem>
+            ))}
+            <SelectSeparator />
+            <SelectItem value={NEW_PROJECT}>
+              <Plus className="size-3.5" /> New project…
+            </SelectItem>
+          </SelectContent>
+        </Select>
+        {activeProject && (
+          <Button
+            variant={selection?.kind === "project" && selection.id === activeProject.id ? "secondary" : "ghost"}
+            size="icon"
+            className="size-7 shrink-0"
+            title="Project instructions and settings"
+            onClick={() => onSelect({ kind: "project", id: activeProject.id })}
+          >
+            <Settings2 className="size-3.5" />
+          </Button>
+        )}
+      </div>
+
       <ScrollArea className="min-h-0 flex-1">
         <div className="space-y-5 p-2">
           {/* Tasks, grouped by what needs attention */}
@@ -57,7 +127,11 @@ export function Sidebar({ repos, tasks, connection, connectionError, selection, 
             />
             {connection === "connected" && tasks.length === 0 && (
               <p className="px-2 py-1 text-xs text-muted-foreground/70">
-                {repos.length ? "No tasks yet. Press + to start one." : "Add a repo below, then create a task."}
+                {!repos.length
+                  ? "Add a repo below, then create a task."
+                  : activeProject
+                    ? `No tasks in ${activeProject.title} yet. Press + to start one.`
+                    : "No tasks yet. Press + to start one."}
               </p>
             )}
             <div className="space-y-2">
@@ -81,6 +155,11 @@ export function Sidebar({ repos, tasks, connection, connectionError, selection, 
                           <span className="min-w-0 flex-1">
                             <span className="block truncate">{task.title}</span>
                             <span className="mt-0.5 flex flex-wrap gap-1">
+                              {projectFilter === "all" && task.projectId && (
+                                <span className="rounded bg-primary/15 px-1 text-[10px] text-primary">
+                                  {projectName(task.projectId)}
+                                </span>
+                              )}
                               {task.repos.map((r) => (
                                 <span
                                   key={r.repoId}
