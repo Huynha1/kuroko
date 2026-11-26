@@ -370,6 +370,11 @@ export function applySettings() {
   }
 }
 
+function projectFolder(task: Task): string[] | undefined {
+  const project = task.projectId ? db.getProject(task.projectId) : undefined;
+  return project && existsSync(project.folderPath) ? [project.folderPath] : undefined;
+}
+
 /** The chat's process, started (without sending anything, so no tokens) if it isn't running. */
 function ensureLive(chatId: string): Live {
   const chat = requireChat(chatId);
@@ -445,6 +450,9 @@ function start(chat: Chat, task: Task): Live {
     prompt: inbox,
     options: {
       cwd: task.folderPath,
+      // The project folder (its shared CLAUDE.md and docs/) counts as part of the
+      // workspace: reading it never asks; changes follow the chat's mode, like the task's files.
+      additionalDirectories: projectFolder(task),
       resume: chat.sessionId ?? undefined,
       model: chat.model ?? undefined,
       // Compact sooner than the model's full window, if set (Settings → Claude).
