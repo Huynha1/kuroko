@@ -19,6 +19,11 @@ export const PROJECTS_DIR = join(STATE_DIR, "projects");
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
+/**
+ * Bump on every change the app relies on (a new request, event or field): the app
+ * restarts a running daemon whose version differs. Without a bump an older daemon
+ * keeps running and answers "unknown method".
+ */
 export const PROTOCOL_VERSION = 22;
 
 /** The title of a task made with ⌘N; its first chat names it. */
