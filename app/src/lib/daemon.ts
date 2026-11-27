@@ -17,6 +17,9 @@ export const daemon = {
   taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
   listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
   readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),
+  /** Opens a file of the task's folder (at a line) or a folder in VS Code. */
+  openInEditor: (taskId: string, path: string, line?: number) => request<null>("editor.open", { taskId, path, line }),
+  openRepoInEditor: (repoId: string) => request<null>("editor.open", { repoId }),
   state: () => request<Snapshot>("state"),
   addRepo: (repoPath: string) => request<Repo>("repos.add", { repoPath }),
   removeRepo: (repoId: string) => request<void>("repos.remove", { repoId }),

@@ -84,7 +84,8 @@ export async function repoInfo(id: string): Promise<RepoInfo> {
 const PROJECT_NOTES_TEMPLATE = (title: string, description: string) => `# ${title}
 
 Shared instructions for every task in this project. Every agent working on a
-task here reads this file automatically.
+task here reads this file automatically, and adds lasting conventions and
+decisions to it as it learns them. Edit it freely.
 
 ## Goal
 ${description ? `\n${description}\n` : ""}
@@ -579,6 +580,12 @@ export async function reconcile() {
       await tmux("new-session", "-d", "-s", task.tmuxSession, "-c", task.folderPath, "-e", `PORT=${task.port}`)
         .catch(() => {});
     }
+    // The app writes this file: refreshed at start, so older tasks get what's new in it.
+    try {
+      writeTaskNotes(task);
+    } catch {
+      // not writable: the old notes stay
+    }
   }
 }
 
@@ -646,6 +653,17 @@ function writeTaskNotes(task: Task) {
         : "No repos attached yet.",
     `Dev server port: \`$PORT\` (${task.port})`,
     "",
+    ...(project
+      ? [
+          "## Keeping the project's notes current",
+          "",
+          "If you learn or decide something that future tasks in this project should know (a",
+          "convention, a decision and why, a gotcha, a useful link), add it briefly to the",
+          "matching section of `../../CLAUDE.md`. Only lasting things, not this task's progress.",
+          "Add to what's there; don't rewrite or remove it.",
+          "",
+        ]
+      : []),
     "## Repos in this task",
     "",
     "Each folder below is a separate git repository (a worktree). Run git commands",

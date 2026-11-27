@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, File, Folder, FolderOpen, FolderTree, Loader2, RefreshCw } from "lucide-react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { daemon, errorText } from "@/lib/daemon";
+import { EditorButton } from "@/components/EditorButton";
 import { TOOLBAR_BUTTON } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
 import type { FileContent, FileEntry } from "@/types";
@@ -98,6 +99,7 @@ export function FilesView({ taskId, active }: { taskId: string; active: boolean 
       <div className="flex w-[38%] max-w-80 min-w-44 shrink-0 flex-col border-r">
         <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">Task folder</span>
+          <EditorButton open={() => daemon.openInEditor(taskId, "")} title="Open the task's folder in VS Code" />
           <button className={TOOLBAR_BUTTON} title="Refresh" onClick={refresh}>
             <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
           </button>
@@ -156,6 +158,7 @@ export function FilesView({ taskId, active }: { taskId: string; active: boolean 
               </span>
               {content && <span className="shrink-0 text-muted-foreground tabular-nums">{formatSize(content.size)}</span>}
               <CopyButton text={selected} label="Copy path" className="shrink-0" />
+              <EditorButton open={() => daemon.openInEditor(taskId, selected)} />
             </div>
             <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[#09090b]">
               {error ? (

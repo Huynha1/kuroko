@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, GitBranch, RefreshCw } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
+import { EditorButton } from "@/components/EditorButton";
 import { TOOLBAR_BUTTON } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
 import type { DiffFile, RepoChanges } from "@/types";
@@ -112,7 +113,16 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
             {repos.length > 1 && !r.error && r.files.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">No changes yet.</p>}
             {r.files.map((f) => {
               const key = `${r.repoId}:${f.path}`;
-              return <FileRow key={key} file={f} open={open.has(key)} onToggle={() => toggle(key)} />;
+              const line = Number(/^@@ -\d+(?:,\d+)? \+(\d+)/m.exec(f.patch)?.[1] ?? 0);
+              return (
+                <FileRow
+                  key={key}
+                  file={f}
+                  open={open.has(key)}
+                  onToggle={() => toggle(key)}
+                  onOpenInEditor={f.status === "deleted" ? undefined : () => daemon.openInEditor(taskId, r.folder ? `${r.folder}/${f.path}` : f.path, line || undefined)}
+                />
+              );
             })}
           </section>
         ))}
@@ -131,14 +141,15 @@ function Empty({ title, text }: { title: string; text: string }) {
   );
 }
 
-function FileRow({ file: f, open, onToggle }: { file: DiffFile; open: boolean; onToggle: () => void }) {
+function FileRow({ file: f, open, onToggle, onOpenInEditor }: { file: DiffFile; open: boolean; onToggle: () => void; onOpenInEditor?: () => Promise<unknown> }) {
   const st = STATUS[f.status];
   const slash = f.path.lastIndexOf("/");
   return (
-    <div className="border-b">
+    <div className="group/file border-b">
+      <div className="flex items-center transition-colors hover:bg-muted/40">
       <button
         onClick={onToggle}
-        className="flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted/40"
+        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3 text-left text-xs"
       >
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
         <span className={cn("w-3 shrink-0 text-center font-mono font-medium", st.color)} title={st.label}>
@@ -161,6 +172,13 @@ function FileRow({ file: f, open, onToggle }: { file: DiffFile; open: boolean; o
           )}
         </span>
       </button>
+      {/* The file in VS Code, at its first change (not for a deleted file). */}
+      {onOpenInEditor ? (
+        <EditorButton open={onOpenInEditor} className="px-1.5 opacity-0 transition-opacity group-hover/file:opacity-100" title="Open in VS Code, at the first change" />
+      ) : (
+        <span className="w-3" />
+      )}
+      </div>
       {open && <Diff file={f} />}
     </div>
   );

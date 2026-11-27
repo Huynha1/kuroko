@@ -309,12 +309,16 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     }
     case "side.close":
       return null;
+    case "editor.open":
+      console.info("[preview] open in VS Code", JSON.stringify(p));
+      return null;
     case "tasks.changes": {
       const t = findTask(p.taskId);
       return t.repos.map((r, i) => ({
         repoId: r.repoId,
         name: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId,
         base: r.baseBranch,
+        folder: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId,
         error: null,
         files: i > 0 ? [] : SAMPLE_DIFF,
       }));

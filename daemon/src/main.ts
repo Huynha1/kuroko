@@ -224,6 +224,13 @@ async function handle(req: Request): Promise<unknown> {
       return workspace.list(str(p, "taskId"), typeof p.path === "string" ? p.path : "");
     case "files.read":
       return workspace.read(str(p, "taskId"), str(p, "path"));
+    case "editor.open":
+      await workspace.openInEditor(
+        typeof p.repoId === "string" && p.repoId
+          ? { repoId: p.repoId }
+          : { taskId: str(p, "taskId"), path: typeof p.path === "string" ? p.path : "", line: typeof p.line === "number" ? p.line : undefined },
+      );
+      return null;
 
     case "chats.open":
       return chats.openChat(str(p, "taskId"), str(p, "tabKey"));

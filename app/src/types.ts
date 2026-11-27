@@ -237,6 +237,8 @@ export interface RepoChanges {
   repoId: string;
   name: string;
   base: string;
+  /** The worktree's folder, relative to the task's folder. */
+  folder: string;
   files: DiffFile[];
   error: string | null;
 }

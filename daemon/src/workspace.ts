@@ -1,9 +1,11 @@
 // What the side panel shows about a task's folder: the changes in each repo
 // (Changes) and the files themselves (Files). Read-only: nothing here writes.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
 import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import * as db from "./db.ts";
 import type { DiffFile, FileContent, FileEntry, RepoChanges, Task } from "./protocol.ts";
@@ -35,12 +37,14 @@ function requireTask(taskId: string): Task {
  */
 export async function changes(taskId: string): Promise<RepoChanges[]> {
   const task = requireTask(taskId);
-  return Promise.all(task.repos.map((r) => repoChanges(r.repoId, db.getRepo(r.repoId)?.name ?? r.repoId, r.worktreePath, r.baseBranch)));
+  return Promise.all(
+    task.repos.map((r) => repoChanges(r.repoId, db.getRepo(r.repoId)?.name ?? r.repoId, r.worktreePath, r.baseBranch, relative(task.folderPath, r.worktreePath))),
+  );
 }
 
-/** One worktree's changes since it branched from `base`. */
-export async function repoChanges(repoId: string, name: string, worktree: string, base: string): Promise<RepoChanges> {
-  const out: RepoChanges = { repoId, name, base, files: [], error: null };
+/** One worktree's changes since it branched from `base`. `folder`: the worktree's place in the task's folder. */
+export async function repoChanges(repoId: string, name: string, worktree: string, base: string, folder = ""): Promise<RepoChanges> {
+  const out: RepoChanges = { repoId, name, base, folder, files: [], error: null };
   try {
     const from = (await git(worktree, "merge-base", "HEAD", base).catch(() => "HEAD")).trim() || "HEAD";
     out.files = parsePatch(await git(worktree, "diff", "--no-color", "--no-ext-diff", "-M", from));
@@ -182,4 +186,48 @@ export async function readIn(folder: string, rel: string): Promise<FileContent> 
   if ((await stat(full)).isDirectory()) throw new Error("That's a folder.");
   const { text, binary, truncated, size } = await readStart(full, MAX_FILE);
   return { path: rel, text, binary, truncated, size };
+}
+
+// ── Open in VS Code ────────────────────────────────────────────────────────
+
+/**
+ * Opens a file (at a line) or folder of the task's folder, or a repo, in VS
+ * Code: its `code` command through a login shell (so it's found on PATH), else
+ * the app itself. Only paths inside the task's folder or a known repo.
+ */
+export async function openInEditor(target: { taskId: string; path: string; line?: number } | { repoId: string }) {
+  let full: string;
+  if ("repoId" in target) {
+    const repo = db.getRepo(target.repoId);
+    if (!repo) throw new Error("Repo not found");
+    full = repo.repoPath;
+  } else {
+    full = await inside(await realpath(requireTask(target.taskId).folderPath), target.path);
+  }
+  const line = "line" in target && target.line && target.line > 0 ? Math.floor(target.line) : null;
+  const viaCode = await new Promise<boolean>((resolve) => {
+    const args = line ? ["-g", `${full}:${line}`] : [full];
+    const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'command -v code >/dev/null && code "$@"', "code", ...args], { stdio: "ignore" });
+    child.on("error", () => resolve(false));
+    child.on("close", (code) => resolve(code === 0));
+  });
+  if (viaCode) return;
+  // The `code` command inside the app (PATH doesn't have it until VS Code's "Install 'code' command").
+  const bundled = ["/Applications", join(homedir(), "Applications")]
+    .map((dir) => join(dir, "Visual Studio Code.app/Contents/Resources/app/bin/code"))
+    .find((p) => existsSync(p));
+  if (bundled) {
+    const ok = await new Promise<boolean>((resolve) => {
+      const child = spawn(bundled, line ? ["-g", `${full}:${line}`] : [full], { stdio: "ignore" });
+      child.on("error", () => resolve(false));
+      child.on("close", (code) => resolve(code === 0));
+    });
+    if (ok) return;
+  }
+  // No `code` on PATH (VS Code's "Install 'code' command" not run): the app opens it, without the line.
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("open", ["-a", "Visual Studio Code", full], { stdio: "ignore" });
+    child.on("error", () => reject(new Error("Couldn't find VS Code.")));
+    child.on("close", (code) => (code === 0 ? resolve() : reject(new Error("Couldn't find VS Code. Install it, or run “Shell Command: Install 'code' command” in it."))));
+  });
 }
