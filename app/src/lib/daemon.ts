@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, McpServer, Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -7,6 +7,16 @@ function request<T>(method: string, params?: Record<string, unknown>): Promise<T
 }
 
 export const daemon = {
+  /** A question for a side chat (started if new); `chatIds`: the task's open chats, for context. Answers arrive as `side` events. */
+  sideAsk: (sideId: string, taskId: string, text: string, chatIds: string[], model: string | null) =>
+    request<null>("side.ask", { sideId, taskId, text, chatIds, model }),
+  sideStop: (sideId: string) => request<null>("side.stop", { sideId }),
+  /** Ends a side chat for good (nothing is saved). */
+  sideClose: (sideId: string) => request<null>("side.close", { sideId }),
+  /** Each repo's changes since the task started (committed or not, plus new files). */
+  taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
+  listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
+  readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),
   state: () => request<Snapshot>("state"),
   addRepo: (repoPath: string) => request<Repo>("repos.add", { repoPath }),
   removeRepo: (repoId: string) => request<void>("repos.remove", { repoId }),

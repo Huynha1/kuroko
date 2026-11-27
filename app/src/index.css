@@ -127,6 +127,16 @@
   html {
     @apply font-sans;
     }
+  /* The page itself never scrolls: only panes inside it do. Without this, a scroll
+     that runs past the end of a chat or terminal carries on to the page, and macOS
+     rubber-bands the whole app up or down inside the window. */
+  html,
+  body,
+  #root {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+  }
 }
 /* macOS "Reduce motion": turn off animations everywhere (see UI principles in the vault). */
 @media (prefers-reduced-motion: reduce) {
@@ -211,4 +221,11 @@
 .tabs-cut-left.tabs-cut-right .ao-tablist {
   -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
   mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}
+
+/* Settings → Models: a star pops as it's switched on. */
+@keyframes star-pop {
+  0% { transform: scale(1); }
+  40% { transform: scale(1.45) rotate(-12deg); }
+  100% { transform: scale(1) rotate(0); }
 }

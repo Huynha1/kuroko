@@ -52,6 +52,8 @@ const PAGE_SCRIPT: &str = r#"
     if (c === "Equal" || c === "Minus") return !a; // ⌘+ / ⌘− zoom (⌘+ is ⌘⇧=)
     if (c === "KeyT") return !a; // ⌘T new tab, ⌘⇧T reopen closed chat
     if (["KeyW", "KeyJ", "KeyN", "KeyL", "KeyR"].includes(c)) return !s && !a;
+    if (c === "Semicolon") return !a; // ⌘; side panel, ⌘⇧; side chat
+    if (c === "KeyG" || c === "KeyF") return s && !a; // ⌘⇧G changes, ⌘⇧F files (⌘F stays the page's find)
     if (c === "KeyD") return !a;
     if (c === "KeyB") return !a; // ⌘B sidebar, ⌘⇧B new browser tab
     if (c === "Enter") return s && !a;

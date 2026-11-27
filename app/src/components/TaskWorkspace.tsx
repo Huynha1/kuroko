@@ -14,6 +14,10 @@ import {
 } from "react-resizable-panels";
 import { ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskHeader } from "@/components/TaskParts";
+import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
+import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { SidePanel } from "@/components/side/SidePanel";
+import { panelOf, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
@@ -204,16 +208,23 @@ interface Props {
   active?: boolean;
   onRemove: () => void;
   onError: (message: string) => void;
+  /** Settings → Claude → Side chat model. */
+  sideModel?: string | null;
 }
 
 /**
  * The task's tabs and splits: chat, terminals (and later browser, diff and file
  * tabs). Each task remembers its own layout.
  */
-export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onError }: Props) {
+export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onError, sideModel = null }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
+  const panel = usePanel(task.id);
+  /** Keyboard focus is in the side panel: then no workspace pane shows focus. */
+  const [sideFocused, setSideFocused] = useState(false);
+  const sideFocusedRef = useRef(false);
+  sideFocusedRef.current = sideFocused;
   const chatsRef = useRef(chats);
   chatsRef.current = chats;
   /** The chat behind a chat tab ("main" for the first one). */
@@ -222,6 +233,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
   // Chat tabs open in the layout (by tab key), so closed chats can be offered again.
   const [openChatKeys, setOpenChatKeys] = useState(() => chatKeys(initialModel as Model));
+  /** The chats with a tab open: what a side chat is told about. */
+  const openChats = useMemo(() => taskChats.filter((c) => openChatKeys.has(c.tabKey)), [taskChats, openChatKeys]);
   useEffect(() => setOpenChatKeys(chatKeys(initialModel as Model)), [initialModel]);
   const closedChats = useMemo(
     () =>
@@ -232,6 +245,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   );
   const knownSessions = useRef<Set<string> | null>(null);
   const [terminalsHidden, setTerminalsHidden] = useState(() => areTerminalsHidden(initialModel as Model));
+  /** The pane given the whole workspace (double-click a tab, ⌘⇧↩), and how many panes it hides. */
+  const [focusMode, setFocusMode] = useState<{ id: string; hidden: number } | null>(() => {
+    const m = initialModel as Model;
+    return m.maximizedTabsetId ? { id: m.maximizedTabsetId, hidden: allTabsets(m.root).length - 1 } : null;
+  });
   const containerRef = useRef<HTMLDivElement>(null);
   // The focused tabset, tracked here rather than by the library: its own tracking
   // uses React events, which never see clicks inside tab content (the content is
@@ -321,6 +339,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   const zoomTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   /** Zooms the focused pane's selected tab in (1), out (-1) or back to 100% (0). */
   const zoomFocused = (dir: 1 | -1 | 0) => {
+    // The side panel has focus: it zooms instead (it shows its own %).
+    if (panelOf(task.id).open && sideFocusedRef.current) {
+      stepSideZoom(dir);
+      return;
+    }
     const ws = workspaceRef.current;
     const tabsetId = activeTabsetId();
     const tabset = ws && allTabsets(ws.getModel().root).find((t) => t.id === tabsetId);
@@ -346,6 +369,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   const focusTabset = useCallback((tabsetId: string) => {
     focusedRef.current = tabsetId;
     setFocusedId(tabsetId);
+    setSideFocused(false);
     requestAnimationFrame(() => {
       const el = containerRef.current?.querySelector(`[data-tabset-id="${CSS.escape(tabsetId)}"]`);
       const targets = el?.querySelectorAll<HTMLElement>("[data-tab-content] .xterm-helper-textarea, [data-tab-content] textarea");
@@ -576,10 +600,29 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       }
       const now = terminalSessions(model);
       for (const s of knownSessions.current ?? []) {
-        if (!now.has(s)) void daemon.closeTerminal(task.id, s).catch(() => {});
+        if (now.has(s)) continue;
+        // A chat continued in this terminal comes back here first (ending Claude Code
+        // there), the same as its "Return to chat"; otherwise it stayed handed off
+        // to a terminal that was gone from view.
+        const handedOff = chatsRef.current.find((c) => c.taskId === task.id && c.terminal === s);
+        const back = handedOff ? daemon.returnChatFromTerminal(handedOff.id).catch(() => {}) : Promise.resolve();
+        void back.then(() => daemon.closeTerminal(task.id, s)).catch(() => {});
       }
       knownSessions.current = now;
       setTerminalsHidden(areTerminalsHidden(model));
+      // A pane is only collapsible while hidden: once open, clicking its selected tab
+      // should just select it (the layout library collapses a collapsible pane on that click).
+      // Checked again a frame later, against the layout then: ⌘J marks a pane collapsible
+      // just before collapsing it, and clearing the mark in between would undo the collapse.
+      if (allTabsets(model.root).some((t) => t.collapsible && !t.collapsed))
+        requestAnimationFrame(() => {
+          const ws = workspaceRef.current;
+          if (!ws) return;
+          for (const t of allTabsets(ws.getModel().root)) {
+            if (t.collapsible && !t.collapsed && !isHidden(t)) ws.updateTabset(t.id, { collapsible: false });
+          }
+        });
+      setFocusMode(model.maximizedTabsetId ? { id: model.maximizedTabsetId, hidden: allTabsets(model.root).length - 1 } : null);
       // Keep each pane's selected tab in view when it changes (keyboard, list menu, new tab).
       requestAnimationFrame(() => {
         for (const t of allTabsets(model.root)) {
@@ -597,6 +640,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     knownSessions.current = null;
     const ws = workspaceRef.current;
     if (ws) knownSessions.current = terminalSessions(ws.getModel());
+    // Saved layouts can have an open pane still marked collapsible (see onModelChanged).
+    if (ws) for (const t of allTabsets(ws.getModel().root)) if (t.collapsible && !t.collapsed) ws.updateTabset(t.id, { collapsible: false });
   }, [task.id, workspaceRef]);
 
   /** Collapses every tabset without the chat to a thin strip, or expands them again. */
@@ -618,6 +663,37 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   //   ⌘1…⌘8 go to tab, ⌘9 last tab   ⌘⇧[ ⌘⇧] previous / next tab
   //   ⌘⌥←↑→↓ focus the pane in that direction
   //   ⌘D split right, ⌘⇧D split down   ⌘⇧↩ maximize / restore pane   ⌘J hide / show terminals
+  /**
+   * ⌘; or the header's button: opens the side panel (a side chat if it has nothing
+   * open), or closes it and puts focus back in the workspace.
+   */
+  const toggleSidePanel = useCallback(() => {
+    const p = panelOf(task.id);
+    if (p.open) {
+      setPanelOpen(task.id, false);
+      setSideFocused(false);
+      const id = activeTabsetId();
+      if (id) requestAnimationFrame(() => focusTabset(id));
+    } else {
+      // With nothing open, it shows what it can open (each with its own shortcut).
+      setSideFocused(true);
+      setPanelOpen(task.id, true);
+    }
+  }, [task.id, activeTabsetId, focusTabset]);
+
+  /** ⌘⇧; ⌘⇧G ⌘⇧F: straight to a side chat, Changes or Files (again: close the panel). */
+  const toggleSideKind = useCallback(
+    (kind: SideKind) => {
+      const shown = toggleKind(task.id, kind);
+      setSideFocused(shown);
+      if (!shown) {
+        const id = activeTabsetId();
+        if (id) requestAnimationFrame(() => focusTabset(id));
+      }
+    },
+    [task.id, activeTabsetId, focusTabset],
+  );
+
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => {
@@ -668,6 +744,18 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       } else if (code === "KeyJ" && !shift && !alt) {
         handled();
         toggleTerminals();
+      } else if (code === "Semicolon" && !shift && !alt) {
+        handled();
+        toggleSidePanel();
+      } else if (code === "Semicolon" && shift && !alt) {
+        handled();
+        toggleSideKind("chat");
+      } else if (code === "KeyG" && shift && !alt) {
+        handled();
+        toggleSideKind("changes");
+      } else if (code === "KeyF" && shift && !alt) {
+        handled();
+        toggleSideKind("files");
       } else if (/^Digit[1-9]$/.test(code) && !shift && !alt && tabset) {
         handled();
         const n = Number(code.slice(5));
@@ -702,7 +790,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [addTerminal, addChat, addBrowser, reopenChat, toggleTerminals, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addTerminal, addChat, addBrowser, reopenChat, toggleTerminals, toggleSidePanel, toggleSideKind, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Which kind of tab has focus: the element with focus first, else the active tabset's selected tab. */
   const focusedTabKind = (): TabData["kind"] => {
@@ -727,8 +815,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         onRemove={onRemove}
         onError={onError}
         wait={waitKind(approvals.filter((a) => taskChats.some((c) => c.id === a.chatId)))}
+        sidePanelOpen={panel.open}
+        onToggleSidePanel={toggleSidePanel}
       />
-      <div ref={containerRef} className="min-h-0 flex-1">
+      {/* The workspace, and beside it the side panel (⌘;), the full height, terminals included. */}
+      <div className="min-h-0 flex-1">
+      <ResizablePanelGroup orientation="horizontal">
+      <ResizablePanel id="workspace" minSize={320}>
+      {/* Focus back in the workspace: the side panel stops showing it. */}
+      <div ref={containerRef} className="h-full min-h-0" onFocus={() => setSideFocused(false)} onPointerDown={() => setSideFocused(false)}>
         <Workspace<TabData>
           key={task.id}
           workspaceRef={workspaceRef}
@@ -741,10 +836,12 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             tabset: (t: TabsetNode<TabData>) =>
               cn(
                 CLASS_NAMES.tabset,
-                t.id === focusedId && "is-focused",
+                t.id === focusedId && !(panel.open && sideFocused) && "is-focused",
                 isHidden(t) && "is-collapsed",
                 tabsCut[t.id]?.left && "tabs-cut-left",
                 tabsCut[t.id]?.right && "tabs-cut-right",
+                // Focused: an accent edge round the pane, so it reads as a mode, not the whole layout.
+                focusMode?.id === t.id && "outline-1 outline-solid -outline-offset-1 outline-sky-500/40",
               ),
           }}
           renderSeparator={() => (
@@ -757,16 +854,18 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               <div
                 {...props}
                 data-tab-key={tab.id}
-                className={cn(
-                  props.className,
-                  "group relative flex h-full max-w-52 shrink-0 cursor-default items-center gap-1.5 border-r px-3 text-xs transition-colors duration-200 select-none",
-                  selected
-                    ? "bg-background text-muted-foreground group-[.is-focused]/tabset:text-foreground group-[.is-collapsed]/tabset:bg-transparent " +
-                        // Accent bar that grows from the centre when the pane gains focus.
-                        "before:absolute before:inset-x-0 before:top-0 before:h-0.5 before:origin-center before:scale-x-0 before:bg-sky-500 " +
-                        "before:transition-transform before:duration-200 before:ease-out group-[.is-focused]/tabset:before:scale-x-100"
-                    : "text-muted-foreground/70 hover:text-foreground",
-                )}
+                // Like cmux: double-click a tab to give its pane the whole workspace, again to restore.
+                onDoubleClick={(e) => {
+                  if ((e.target as Element).closest("button, input")) return;
+                  const ws = workspaceRef.current;
+                  if (!ws) return;
+                  const model = ws.getModel();
+                  const holder = allTabsets(model.root).find((t) => t.tabs.some((x) => x.id === tab.id));
+                  if (model.maximizedTabsetId) ws.restoreTabset();
+                  else if (holder) ws.maximizeTabset(holder.id);
+                  if (holder) focusTabset(holder.id);
+                }}
+                className={tabClass(selected, props.className)}
               >
                 {tab.data.kind === "chat" ? (
                   <ChatTabIcon
@@ -904,14 +1003,26 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   {terminalsHidden ? <PanelBottomOpen className="size-3.5" /> : <PanelBottomClose className="size-3.5" />}
                 </ToolbarButton>
               )}
-              <TabsetMaximizeButton
-                className={TOOLBAR_BUTTON}
-                title={({ isMaximized }) => (isMaximized ? "Restore (⌘⇧↩)" : "Maximize (⌘⇧↩)")}
-              >
-                {({ isMaximized }) =>
-                  isMaximized ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />
-                }
-              </TabsetMaximizeButton>
+              {focusMode?.id === tabset.id && (
+                <button
+                  onClick={() => {
+                    workspaceRef.current?.restoreTabset();
+                    focusTabset(tabset.id);
+                  }}
+                  title="Show the other panes again (double-click a tab, or ⌘⇧↩)"
+                  className="flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] text-sky-300 transition-colors duration-200 animate-in fade-in-0 hover:bg-sky-500/25"
+                >
+                  <Minimize2 className="size-3" />
+                  Focused{focusMode.hidden > 0 ? ` · ${focusMode.hidden} ${focusMode.hidden === 1 ? "pane" : "panes"} hidden` : ""}
+                  <span className="text-sky-300/60">· Restore</span>
+                </button>
+              )}
+              {/* While focused, the pill above is the way back. */}
+              {focusMode?.id !== tabset.id && (
+                <TabsetMaximizeButton className={TOOLBAR_BUTTON} title="Focus this pane (double-click a tab, ⌘⇧↩)">
+                  <Maximize2 className="size-3.5" />
+                </TabsetMaximizeButton>
+              )}
             </div>
             );
           }}
@@ -956,6 +1067,21 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             </LinkOpenerContext.Provider>
           )}
         />
+      </div>
+      </ResizablePanel>
+      {panel.open && (
+        <>
+          <ResizableHandle />
+          <ResizablePanel id="side" defaultSize={savedPanelWidth()} minSize={300} onResize={(size) => savePanelWidth(size.asPercentage)}>
+            <LinkOpenerContext.Provider value={(url, opts) => openLink(url, "", opts)}>
+              <div className="h-full" onFocus={() => setSideFocused(true)} onPointerDown={() => setSideFocused(true)}>
+                <SidePanel task={task} chats={openChats} sideModel={sideModel} focused={sideFocused} />
+              </div>
+            </LinkOpenerContext.Provider>
+          </ResizablePanel>
+        </>
+      )}
+      </ResizablePanelGroup>
       </div>
     </div>
   );
@@ -1015,11 +1141,7 @@ function ChatTabTitle({
     <span
       className={cn("truncate duration-300 animate-in fade-in-0", naming && "shimmer-text")}
       key={title}
-      onDoubleClick={(e) => {
-        e.stopPropagation();
-        if (chat) onEdit(true);
-      }}
-      title={chat?.title ? `${chat.title} (double-click to rename)` : "Double-click to rename"}
+      title={chat?.title ? `${chat.title} (right-click to rename)` : "Right-click to rename"}
     >
       {title}
     </span>
@@ -1148,9 +1270,6 @@ const CLASS_NAMES = {
   dragPreview: "rounded-md border bg-popover px-2 py-1 text-xs shadow-md",
 };
 
-// A fixed square with the icon centred (an inline icon sits on the text baseline and looks low).
-const TOOLBAR_BUTTON =
-  "flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
 
 /**
  * "All tabs" menu for a pane, like a browser's tab search: shown only when some

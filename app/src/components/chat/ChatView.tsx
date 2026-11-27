@@ -118,13 +118,37 @@ export function ChatView({
     });
     observer.observe(el);
     if (el.firstElementChild) observer.observe(el.firstElementChild);
-    return () => observer.disconnect();
+    // Only the user scrolling leaves the bottom. A resize can also move the view
+    // (the browser keeping a line in place, or the pane hidden and shown), and
+    // that scroll event used to unpin the chat, which then stayed scrolled up.
+    const mark = () => (userScrolledAt.current = Date.now());
+    // Only a press on the scroller itself (its scrollbar), not on a link or text inside it.
+    const down = (e: PointerEvent) => (pressing.current = e.target === el);
+    const up = () => (pressing.current = false);
+    el.addEventListener("wheel", mark, { passive: true });
+    el.addEventListener("touchmove", mark, { passive: true });
+    el.addEventListener("keydown", mark);
+    el.addEventListener("pointerdown", down);
+    window.addEventListener("pointerup", up);
+    return () => {
+      observer.disconnect();
+      el.removeEventListener("wheel", mark);
+      el.removeEventListener("touchmove", mark);
+      el.removeEventListener("keydown", mark);
+      el.removeEventListener("pointerdown", down);
+      window.removeEventListener("pointerup", up);
+    };
   }, []);
+  const userScrolledAt = useRef(0);
+  const pressing = useRef(false);
 
   const onScroll = () => {
     const el = scroller.current;
-    if (!el) return;
-    atBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    if (!el || el.clientHeight === 0) return; // hidden tab
+    const bottom = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+    const byUser = pressing.current || Date.now() - userScrolledAt.current < 600;
+    if (bottom || byUser) atBottom.current = bottom;
+    else if (atBottom.current) el.scrollTop = el.scrollHeight; // moved by a resize: back down
     setShowJump(!atBottom.current);
   };
   const jumpDown = () => {
@@ -258,8 +282,9 @@ export function ChatView({
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto">
-          <div className="mx-auto max-w-3xl px-6 py-6" style={zoom !== 1 ? { zoom } : undefined}>
+        <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none]">
+          {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
+          <div className={cn("mx-auto max-w-3xl px-6 py-6 transition-opacity duration-300", current?.terminal && "opacity-45")} style={zoom !== 1 ? { zoom } : undefined}>
             {error && <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">{error}</p>}
             {empty && (
               <div className="space-y-4 duration-300 animate-in fade-in-0">

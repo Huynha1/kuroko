@@ -14,6 +14,7 @@ import {
   RotateCcw,
   Tag,
   Trash2,
+  PanelRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -37,9 +38,13 @@ export function TaskHeader({
   onRemove,
   onError,
   wait,
+  sidePanelOpen,
+  onToggleSidePanel,
 }: {
   /** What the task's agents are waiting on you for, if anything. */
   wait?: WaitKind | null;
+  sidePanelOpen?: boolean;
+  onToggleSidePanel?: () => void;
   task: Task;
   projects: Project[];
   onOpenProject: (id: string) => void;
@@ -59,6 +64,7 @@ export function TaskHeader({
     });
   };
 
+  const project = projects.find((p) => p.id === task.projectId) ?? null;
   const moveToProject = (value: string) => {
     if (value === OPEN_PROJECT) return task.projectId && onOpenProject(task.projectId);
     daemon.setTaskProject(task.id, value === NO_PROJECT ? null : value).catch((err) => onError(errorText(err)));
@@ -83,14 +89,24 @@ export function TaskHeader({
   // Breadcrumb: Project / ● Title ............ branch  🗑
   return (
     <header className="group/header flex h-11 shrink-0 items-center gap-1 border-b px-3">
+      {/* The project's icon edits its icon and colour, like the task's; its name moves the task. */}
+      {project && (
+        <button
+          onClick={() => onEditAppearance("project", project.id)}
+          title="Project icon and colour"
+          className="-mr-1.5 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted"
+        >
+          <ItemIcon icon={project.icon} color={project.color} />
+        </button>
+      )}
       <Select value={task.projectId ?? NO_PROJECT} onValueChange={moveToProject}>
         <SelectTrigger
           size="sm"
           title="Move to another project"
           className="h-7 max-w-48 min-w-0 shrink gap-1.5 border-transparent px-2 text-xs text-muted-foreground shadow-none transition-colors hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted"
         >
-          {/* The chosen item's icon shows through SelectValue. */}
-          <SelectValue />
+          {/* With a project, its icon is the button before this; without, "No project" shows with its icon. */}
+          {project ? <SelectValue>{project.title}</SelectValue> : <SelectValue />}
         </SelectTrigger>
         <SelectContent align="start">
           <SelectItem value={NO_PROJECT}>
@@ -243,6 +259,17 @@ export function TaskHeader({
       >
         <Trash2 className="size-3.5" />
       </Button>
+      {onToggleSidePanel && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className={cn("size-7 shrink-0 text-muted-foreground", sidePanelOpen && "bg-muted text-foreground")}
+          onClick={onToggleSidePanel}
+          title={sidePanelOpen ? "Close the side panel (⌘;)" : "Side panel: side chat, changes, files (⌘;)"}
+        >
+          <PanelRight className="size-3.5" />
+        </Button>
+      )}
     </header>
   );
 }

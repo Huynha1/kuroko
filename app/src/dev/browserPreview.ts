@@ -141,7 +141,7 @@ const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" 
   { name: "claude.ai Google Drive", status: "needs-auth", error: null, scope: "claudeai", target: "https://drivemcp.googleapis.com/mcp/v1", tools: 0 },
 ];
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
-const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null };
+const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet" };
 // Fresh copies each time, like the daemon's JSON: the app compares by identity.
 const snapshot = (): Snapshot => ({
   projects: projects.map((x) => ({ ...x })),
@@ -155,6 +155,33 @@ const snapshot = (): Snapshot => ({
   planLimits: { plan: "pro", fiveHour: { percent: 41, resetsAt: inHours(3.2) }, weekly: { percent: 72, resetsAt: inHours(110) }, at: new Date().toISOString() },
 });
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
+
+// ── Side panel samples ──
+const sideStops = new Set<string>();
+const SAMPLE_DIFF = [
+  {
+    path: "src/cart/total.ts", oldPath: null, status: "modified", additions: 6, deletions: 3, binary: false, truncated: false,
+    patch: "@@ -12,9 +12,12 @@ export function cartTotal(items: Item[]): number {\n   let total = 0;\n   for (const item of items) {\n-    total += Math.round(item.price * item.quantity * 100) / 100;\n+    total += item.price * item.quantity;\n   }\n-  return total;\n+  // Round once, at the end: rounding each line added up to a cent too much.\n+  return Math.round(total * 100) / 100;\n }\n \n-export const VERSION = 1;\n+export const VERSION = 2;\n+\n+export const ROUNDING = \"total\";\n",
+  },
+  {
+    path: "src/cart/total.test.ts", oldPath: null, status: "untracked", additions: 5, deletions: 0, binary: false, truncated: false,
+    patch: "@@ -0,0 +1,5 @@\n+import { cartTotal } from \"./total\";\n+\n+test(\"rounds once\", () => {\n+  expect(cartTotal([{ price: 0.105, quantity: 3 }])).toBe(0.32);\n+});",
+  },
+  { path: "docs/old-rounding.md", oldPath: null, status: "deleted", additions: 0, deletions: 2, binary: false, truncated: false, patch: "@@ -1,2 +0,0 @@\n-# Rounding\n-Each line is rounded.\n\\ No newline at end of file" },
+  { path: "src/cart/format.ts", oldPath: "src/cart/fmt.ts", status: "renamed", additions: 0, deletions: 0, binary: false, truncated: false, patch: "" },
+  { path: "public/receipt.png", oldPath: null, status: "added", additions: 0, deletions: 0, binary: true, truncated: false, patch: "" },
+];
+const SAMPLE_TREE: Record<string, { name: string; dir: boolean }[]> = {
+  "": [{ name: "web-app", dir: true }, { name: "CLAUDE.md", dir: false }],
+  "web-app": [{ name: "public", dir: true }, { name: "src", dir: true }, { name: "package.json", dir: false }, { name: "README.md", dir: false }],
+  "web-app/public": [{ name: "receipt.png", dir: false }],
+  "web-app/src": [{ name: "cart", dir: true }, { name: "main.ts", dir: false }],
+  "web-app/src/cart": [{ name: "format.ts", dir: false }, { name: "total.test.ts", dir: false }, { name: "total.ts", dir: false }],
+};
+const SAMPLE_FILES: Record<string, string> = {
+  "CLAUDE.md": "# PAY-412\n\nFix checkout total rounding. Work in web-app and payments-api.\n",
+  "web-app/src/cart/total.ts": "import type { Item } from \"./types\";\n\nexport function cartTotal(items: Item[]): number {\n  let total = 0;\n  for (const item of items) {\n    total += item.price * item.quantity;\n  }\n  // Round once, at the end.\n  return Math.round(total * 100) / 100;\n}\n",
+};
 const findTask = (taskId: unknown) => {
   const t = tasks.find((x) => x.id === taskId);
   if (!t) throw new Error("Task not found");
@@ -248,6 +275,62 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return null;
     case "mcp.loginInTerminal":
       return null;
+    case "side.ask": {
+      // A short streamed answer, with a file read in between, like a real side chat.
+      const sideId = String(p.sideId);
+      const ev = (e: Record<string, unknown>) => void emit("daemon-event", { event: "side", sideId, ...e });
+      const stopped = () => sideStops.has(sideId);
+      sideStops.delete(sideId);
+      const question = String(p.text);
+      const words = `Here's what I can see. The **main chat** is working on the checkout total: it changed \`src/cart/total.ts\` to round once at the end instead of per line. You asked: _${question.slice(0, 60)}_.`.split(/(?<= )/);
+      const after = "Nothing else is running right now, so it's safe to review the diff in **Changes**.".split(/(?<= )/);
+      let t = 300;
+      const at = (ms: number, f: () => void) => setTimeout(() => !stopped() && f(), ms);
+      at(t, () => ev({ kind: "stream", stream: { type: "message_start" } }));
+      at(t, () => ev({ kind: "stream", stream: { type: "content_block_start", index: 0, content_block: { type: "text" } } }));
+      for (const w of words) at((t += 35), () => ev({ kind: "stream", stream: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: w } } }));
+      // Like the real SDK: the finished message can come before the stream's "block stopped".
+      at((t += 50), () => ev({ kind: "assistant", content: [{ type: "text", text: words.join("") }] }));
+      at(t, () => ev({ kind: "stream", stream: { type: "content_block_stop", index: 0 } }));
+      at((t += 300), () => ev({ kind: "assistant", content: [{ type: "tool_use", name: "Read", input: { file_path: `${findTask(p.taskId).folderPath}/web-app/src/cart/total.ts` } }] }));
+      at((t += 500), () => ev({ kind: "stream", stream: { type: "message_start" } }));
+      at(t, () => ev({ kind: "stream", stream: { type: "content_block_start", index: 0, content_block: { type: "text" } } }));
+      for (const w of after) at((t += 35), () => ev({ kind: "stream", stream: { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: w } } }));
+      at((t += 50), () => ev({ kind: "stream", stream: { type: "content_block_stop", index: 0 } }));
+      at(t, () => ev({ kind: "assistant", content: [{ type: "text", text: after.join("") }] }));
+      at((t += 50), () => ev({ kind: "done", error: null }));
+      return null;
+    }
+    case "side.stop": {
+      const sideId = String(p.sideId);
+      sideStops.add(sideId);
+      setTimeout(() => void emit("daemon-event", { event: "side", sideId, kind: "done", error: null }), 50);
+      return null;
+    }
+    case "side.close":
+      return null;
+    case "tasks.changes": {
+      const t = findTask(p.taskId);
+      return t.repos.map((r, i) => ({
+        repoId: r.repoId,
+        name: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId,
+        base: r.baseBranch,
+        error: null,
+        files: i > 0 ? [] : SAMPLE_DIFF,
+      }));
+    }
+    case "files.list": {
+      const t = findTask(p.taskId);
+      const path = String(p.path ?? "");
+      return (SAMPLE_TREE[path] ?? []).map((e) => ({ ...e, path: path ? `${path}/${e.name}` : e.name, name: e.name }))
+        .concat(path === "" ? t.repos.slice(1).map((r) => ({ name: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId, path: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId, dir: true })) : []);
+    }
+    case "files.read": {
+      const path = String(p.path);
+      if (path.endsWith(".png")) return { path, text: null, binary: true, truncated: false, size: 48213 };
+      const text = SAMPLE_FILES[path] ?? `// ${path}\n` + Array.from({ length: 40 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n") + "\n";
+      return { path, text, binary: false, truncated: false, size: text.length };
+    }
     case "script.run":
       return { text: "\x1b[33mPK: 11d\x1b[0m", ok: true };
     case "terminals.run":

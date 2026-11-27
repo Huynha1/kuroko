@@ -126,7 +126,11 @@ function loginMethod(a: Awaited<ReturnType<Query["accountInfo"]>>): string {
     gateway: "Enterprise gateway",
   };
   if (a.apiProvider && a.apiProvider !== "firstParty") return providers[a.apiProvider] ?? a.apiProvider;
-  if (a.subscriptionType) return `Claude ${a.subscriptionType[0].toUpperCase()}${a.subscriptionType.slice(1)}`;
+  // Claude Code reports either "pro" or "Claude Pro": don't make it "Claude Claude Pro".
+  if (a.subscriptionType) {
+    const t = a.subscriptionType.trim();
+    return /^claude\b/i.test(t) ? t : `Claude ${t[0].toUpperCase()}${t.slice(1)}`;
+  }
   if (a.apiKeySource && a.apiKeySource !== "none") return "API key";
   return a.email ? "Claude account" : "Not signed in";
 }

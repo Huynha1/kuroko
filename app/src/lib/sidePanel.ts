@@ -1,0 +1,303 @@
+// The side panel beside a task's workspace (⌘;): which of it is open per task,
+// and the side chats' conversations. Changes and Files tabs are remembered
+// across restarts; side chats aren't saved anywhere, so they last until closed
+// or the app restarts (the daemon ends an unused one after 30 minutes).
+
+import { useSyncExternalStore } from "react";
+import { listen } from "@tauri-apps/api/event";
+import { daemon, errorText } from "@/lib/daemon";
+import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
+import type { DaemonEvent } from "@/types";
+
+export type SideKind = "chat" | "changes" | "files";
+export interface SideTab {
+  id: string;
+  kind: SideKind;
+}
+export interface PanelState {
+  open: boolean;
+  tabs: SideTab[];
+  active: string | null;
+}
+
+const KEY = (taskId: string) => `kuroko.side:${taskId}`;
+const WIDTH_KEY = "kuroko.side.width";
+
+// ── Panel state per task ────────────────────────────────────────────────────
+
+const panels = new Map<string, PanelState>();
+const listeners = new Set<() => void>();
+const notify = () => listeners.forEach((l) => l());
+
+function load(taskId: string): PanelState {
+  try {
+    const s = JSON.parse(localStorage.getItem(KEY(taskId)) ?? "null") as PanelState | null;
+    if (s && Array.isArray(s.tabs)) {
+      // Side chats don't outlive the app: only Changes and Files come back.
+      const tabs = s.tabs.filter((t) => t.kind === "changes" || t.kind === "files");
+      return { open: !!s.open, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null) };
+    }
+  } catch {
+    // storage unavailable or damaged: start closed
+  }
+  return { open: false, tabs: [], active: null };
+}
+
+export function panelOf(taskId: string): PanelState {
+  let p = panels.get(taskId);
+  if (!p) {
+    p = load(taskId);
+    panels.set(taskId, p);
+  }
+  return p;
+}
+
+function setPanel(taskId: string, next: PanelState) {
+  panels.set(taskId, next);
+  try {
+    localStorage.setItem(KEY(taskId), JSON.stringify({ ...next, tabs: next.tabs.filter((t) => t.kind !== "chat") }));
+  } catch {
+    // not remembered
+  }
+  notify();
+}
+
+export function usePanel(taskId: string): PanelState {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => panelOf(taskId),
+  );
+}
+
+/** Opens a tab of this kind: Changes and Files are one each (shown again if open); side chats can be several. */
+export function openSideTab(taskId: string, kind: SideKind, newChat = false): string {
+  const p = panelOf(taskId);
+  const existing = kind !== "chat" || !newChat ? p.tabs.find((t) => t.kind === kind) : undefined;
+  if (existing) {
+    setPanel(taskId, { ...p, open: true, active: existing.id });
+    return existing.id;
+  }
+  const tab: SideTab = { id: `${kind}-${crypto.randomUUID().slice(0, 8)}`, kind };
+  setPanel(taskId, { open: true, tabs: [...p.tabs, tab], active: tab.id });
+  return tab.id;
+}
+
+export function selectSideTab(taskId: string, id: string) {
+  setPanel(taskId, { ...panelOf(taskId), active: id });
+}
+
+/** Closes a tab; a side chat ends for good. */
+export function closeSideTab(taskId: string, id: string) {
+  const p = panelOf(taskId);
+  const i = p.tabs.findIndex((t) => t.id === id);
+  if (i < 0) return;
+  if (p.tabs[i].kind === "chat") endSideChat(id);
+  const tabs = p.tabs.filter((t) => t.id !== id);
+  const active = p.active === id ? (tabs[Math.min(i, tabs.length - 1)]?.id ?? null) : p.active;
+  // The last one closed: the panel stays, showing what it can open.
+  setPanel(taskId, { open: p.open, tabs, active });
+}
+
+/**
+ * A kind's shortcut (⌘⇧; side chat, ⌘⇧G Changes, ⌘⇧F Files): shows its tab, opening
+ * the panel; pressed again while it's showing, closes the panel.
+ */
+export function toggleSideKind(taskId: string, kind: SideKind): boolean {
+  const p = panelOf(taskId);
+  const showing = p.tabs.find((t) => t.id === p.active);
+  if (p.open && showing?.kind === kind) {
+    setPanelOpen(taskId, false);
+    return false;
+  }
+  openSideTab(taskId, kind);
+  return true;
+}
+
+export function setPanelOpen(taskId: string, open: boolean) {
+  setPanel(taskId, { ...panelOf(taskId), open });
+}
+
+/** The panel's width, as a percentage of the task's area (half by default). */
+export function savedPanelWidth(): string {
+  try {
+    const w = Number(localStorage.getItem(WIDTH_KEY));
+    return w >= 15 && w <= 85 ? `${w}%` : "50%";
+  } catch {
+    return "50%";
+  }
+}
+
+export function savePanelWidth(percent: number) {
+  if (percent < 15 || percent > 85) return;
+  try {
+    localStorage.setItem(WIDTH_KEY, String(Math.round(percent)));
+  } catch {
+    // not remembered
+  }
+}
+
+// ── Zoom (⌘+ / ⌘− while the panel has focus) ─────────────────────────────────
+
+const ZOOM_KEY = "kuroko.side.zoom";
+let zoom = (() => {
+  try {
+    const z = Number(localStorage.getItem(ZOOM_KEY));
+    return z >= 0.5 && z <= 2 ? z : 1;
+  } catch {
+    return 1;
+  }
+})();
+const zoomListeners = new Set<() => void>();
+
+export function useSideZoom(): number {
+  return useSyncExternalStore(
+    (l) => {
+      zoomListeners.add(l);
+      return () => zoomListeners.delete(l);
+    },
+    () => zoom,
+  );
+}
+
+/** One step in or out (`dir` ±1), or back to 100% (0), like a pane's zoom. Returns the new zoom. */
+export function stepSideZoom(dir: 1 | -1 | 0): number {
+  zoom = dir === 0 ? 1 : Math.min(2, Math.max(0.5, Math.round((zoom + dir * 0.1) * 10) / 10));
+  try {
+    localStorage.setItem(ZOOM_KEY, String(zoom));
+  } catch {
+    // not remembered
+  }
+  zoomListeners.forEach((l) => l());
+  return zoom;
+}
+
+// ── Side chats ─────────────────────────────────────────────────────────────
+
+export type SideBlock = { type: "text"; text: string } | { type: "tool"; name: string; target: string };
+export type SideMessage =
+  | { role: "user"; text: string }
+  | { role: "assistant"; blocks: SideBlock[] }
+  | { role: "notice"; text: string; error?: boolean };
+
+export interface SideChatState {
+  messages: SideMessage[];
+  live: LiveBlock[];
+  busy: boolean;
+  /** Stop was pressed: the answer ends with a note. */
+  stopping?: boolean;
+  /** Its model (alias or id); null until first set from Settings. */
+  model: string | null;
+}
+
+const EMPTY: SideChatState = { messages: [], live: [], busy: false, model: null };
+const chats = new Map<string, SideChatState>();
+const chatListeners = new Set<() => void>();
+
+function setChat(id: string, change: (s: SideChatState) => SideChatState) {
+  chats.set(id, change(chats.get(id) ?? EMPTY));
+  chatListeners.forEach((l) => l());
+}
+
+export function useSideChat(id: string): SideChatState {
+  return useSyncExternalStore(
+    (l) => {
+      chatListeners.add(l);
+      return () => chatListeners.delete(l);
+    },
+    () => chats.get(id) ?? EMPTY,
+  );
+}
+
+export function setSideModel(id: string, model: string | null) {
+  setChat(id, (s) => ({ ...s, model }));
+}
+
+/** Sends a question; the answer streams in through the daemon's `side` events. */
+export async function askSide(id: string, taskId: string, text: string, chatIds: string[], model: string | null) {
+  listenOnce();
+  setChat(id, (s) => ({ ...s, busy: true, stopping: false, live: [], messages: [...s.messages, { role: "user", text }] }));
+  try {
+    await daemon.sideAsk(id, taskId, text, chatIds, model);
+  } catch (err) {
+    setChat(id, (s) => ({ ...s, busy: false, messages: [...s.messages, { role: "notice", text: errorText(err), error: true }] }));
+  }
+}
+
+export function stopSide(id: string) {
+  setChat(id, (s) => ({ ...s, stopping: true }));
+  void daemon.sideStop(id).catch(() => {});
+}
+
+function endSideChat(id: string) {
+  chats.delete(id);
+  void daemon.sideClose(id).catch(() => {});
+}
+
+/** One listener for every side chat's events, started with the first question. */
+let listening = false;
+function listenOnce() {
+  if (listening) return;
+  listening = true;
+  void listen<DaemonEvent>("daemon-event", ({ payload }) => {
+    if (payload.event === "disconnected") {
+      for (const id of chats.keys()) setChat(id, (s) => (s.busy ? { ...s, busy: false, live: [], messages: [...s.messages, { role: "notice", text: "Lost the connection to the background process.", error: true }] } : s));
+      return;
+    }
+    if (payload.event !== "side" || !chats.has(payload.sideId)) return;
+    const id = payload.sideId;
+    if (payload.kind === "stream") setChat(id, (s) => ({ ...s, live: applyStream(s.live, payload.stream as StreamEvent) }));
+    else if (payload.kind === "assistant") {
+      const blocks = toBlocks(payload.content);
+      setChat(id, (s) => {
+        const last = s.messages[s.messages.length - 1];
+        // One answer's messages (text, then a tool, then more text…) read as one reply.
+        const messages: SideMessage[] =
+          last?.role === "assistant"
+            ? [...s.messages.slice(0, -1), { role: "assistant", blocks: [...last.blocks, ...blocks] }]
+            : [...s.messages, { role: "assistant", blocks }];
+        // The finished message replaces everything streamed so far (it can arrive before the stream says it's done).
+        return { ...s, messages, live: [] };
+      });
+    } else if (payload.kind === "done") {
+      setChat(id, (s) => {
+        // Stopped mid-answer: the text streamed so far stays, as part of the answer (it never arrives as a finished message).
+        const partial: SideBlock[] = s.stopping ? s.live.filter((b) => b.type === "text" && b.text.trim()).map((b) => ({ type: "text", text: b.text })) : [];
+        let messages = s.messages;
+        if (partial.length) {
+          const last = messages[messages.length - 1];
+          messages =
+            last?.role === "assistant"
+              ? [...messages.slice(0, -1), { role: "assistant", blocks: [...last.blocks, ...partial] }]
+              : [...messages, { role: "assistant", blocks: partial }];
+        }
+        if (payload.error) messages = [...messages, { role: "notice", text: payload.error, error: true }];
+        else if (s.stopping) messages = [...messages, { role: "notice", text: "Stopped." }];
+        return { ...s, busy: false, stopping: false, live: [], messages };
+      });
+    } else if (payload.kind === "ended") {
+      setChat(id, (s) => ({
+        ...s,
+        busy: false,
+        live: [],
+        messages: s.messages.length
+          ? [...s.messages, { role: "notice", text: "This side chat ended (unused for a while), so it won't remember the questions above. Ask again to start fresh." }]
+          : s.messages,
+      }));
+    }
+  });
+}
+
+function toBlocks(content: unknown[]): SideBlock[] {
+  const out: SideBlock[] = [];
+  for (const b of content as { type: string; text?: string; name?: string; input?: Record<string, unknown> }[]) {
+    if (b.type === "text" && b.text?.trim()) out.push({ type: "text", text: b.text });
+    else if (b.type === "tool_use") {
+      const v = b.input?.file_path ?? b.input?.pattern ?? b.input?.path ?? b.input?.url ?? b.input?.query ?? "";
+      out.push({ type: "tool", name: b.name ?? "Tool", target: typeof v === "string" ? v : "" });
+    }
+  }
+  return out;
+}

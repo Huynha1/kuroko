@@ -40,10 +40,13 @@ export function SkillsDialog({
     const shown = (skills ?? []).filter((s) => !q || s.name.toLowerCase().includes(q) || s.description.toLowerCase().includes(q));
     const map = new Map<string, ChatCommand[]>();
     for (const s of shown) {
-      const group = s.name.includes(":") ? s.name.split(":")[0] : "";
+      // MCP servers' prompts ("plugin:vercel:vercel:quick_status (MCP)") go together; plugin skills by plugin.
+      const group = / \(MCP\)$/.test(s.name) ? "MCP prompts" : s.name.includes(":") ? s.name.split(":")[0] : "";
       map.set(group, [...(map.get(group) ?? []), s]);
     }
-    return [...map.entries()].sort(([a], [b]) => (a === "" ? -1 : b === "" ? 1 : a.localeCompare(b)));
+    // Yours first, MCP prompts last, plugins A–Z in between.
+    const rank = (g: string) => (g === "" ? 0 : g === "MCP prompts" ? 2 : 1);
+    return [...map.entries()].sort(([a], [b]) => rank(a) - rank(b) || a.localeCompare(b));
   }, [skills, filter]);
 
   return (
@@ -62,7 +65,7 @@ export function SkillsDialog({
             onKeyDown={(e) => {
               const first = groups[0]?.[1][0];
               if (e.key === "Enter" && first) {
-                onPick(first.name);
+                onPick(first.name.replace(/ \(MCP\)$/, ""));
                 onOpenChange(false);
               }
             }}
@@ -94,13 +97,13 @@ export function SkillsDialog({
                       role="button"
                       tabIndex={0}
                       onClick={() => {
-                        onPick(s.name);
+                        onPick(s.name.replace(/ \(MCP\)$/, ""));
                         onOpenChange(false);
                       }}
                       onKeyDown={(e) => {
                         if (e.key !== "Enter" && e.key !== " ") return;
                         e.preventDefault();
-                        onPick(s.name);
+                        onPick(s.name.replace(/ \(MCP\)$/, ""));
                         onOpenChange(false);
                       }}
                       className="block w-full cursor-pointer rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-muted focus-visible:bg-muted"

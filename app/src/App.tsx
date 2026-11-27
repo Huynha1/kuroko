@@ -213,7 +213,7 @@ export default function App() {
 
   return (
     <TooltipProvider>
-      <div className="relative h-screen w-screen overflow-hidden bg-background text-foreground">
+      <div className="relative h-screen w-screen overflow-clip bg-background text-foreground">
         {/* Settings cover the app (which stays loaded underneath) and animate in and out. */}
         {settings && (
           <SettingsView
@@ -301,6 +301,7 @@ export default function App() {
                     onOpenProject={(id) => setSelection({ kind: "project", id })}
                     onEditAppearance={editAppearance}
                     active={!settings}
+                    sideModel={agentSettings.sideModel}
                     onRemove={() => setRemovingTaskId(task.id)}
                     onError={setError}
                   />

@@ -1,4 +1,6 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
+import { useGlide } from "@/lib/glide";
+import { ListGroupLabel, TinyButton as Tiny, Toggle } from "@/components/SettingsList";
 import { ArrowDown, ArrowUp, Pencil, Plus, Star, X } from "lucide-react";
 import {
   moveModel,
@@ -24,6 +26,10 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
   const state = useModelState(models);
   const [filter, setFilter] = useState("");
   const [editing, setEditing] = useState<string | "new" | null>(null);
+  /** The model just starred: its star pops. */
+  const [starred, setStarred] = useState<string | null>(null);
+  const list = useRef<HTMLDivElement>(null);
+  useGlide(list);
   if (!models || !state) return <p className="mb-6 text-xs text-muted-foreground">Loading models…</p>;
 
   const q = filter.trim().toLowerCase();
@@ -36,7 +42,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
   const anyOn = state.list.some((m) => m.value !== "default" && state.shown.has(m.value) && !state.favorites.has(m.value));
 
   return (
-    <div className="mb-6 rounded-lg border text-sm">
+    <div ref={list} className="mb-6 rounded-lg border text-sm">
       <div className="flex flex-wrap items-center gap-2 border-b px-3 py-2">
         <input
           value={filter}
@@ -66,9 +72,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
       {groups.map(({ section, list }) =>
         list.length === 0 ? null : (
           <div key={section} className="px-1 py-1.5">
-            <div className="px-2 pt-1 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-              {section === "favorites" ? "Favourites" : section === "on" ? "Shown" : "Hidden from picker"}
-            </div>
+            <ListGroupLabel>{section === "favorites" ? "Favourites" : section === "on" ? "Shown" : "Hidden from picker"}</ListGroupLabel>
             {list.map((m, i) =>
               editing === m.value ? (
                 <CustomForm key={m.value} models={models} existing={m} onDone={() => setEditing(null)} />
@@ -82,6 +86,11 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
                   last={i === list.length - 1}
                   reorder={section !== "hidden" && !q}
                   onEdit={() => setEditing(m.value)}
+                  pop={starred === m.value}
+                  onStar={() => {
+                    setStarred(state.favorites.has(m.value) ? null : m.value);
+                    toggleFavorite(models, m.value);
+                  }}
                 />
               ),
             )}
@@ -110,6 +119,8 @@ function ModelRow({
   last,
   reorder,
   onEdit,
+  pop,
+  onStar,
 }: {
   model: ChatModel & { custom?: boolean };
   state: ModelState;
@@ -118,18 +129,26 @@ function ModelRow({
   last: boolean;
   reorder: boolean;
   onEdit: () => void;
+  pop: boolean;
+  onStar: () => void;
 }) {
   const fav = state.favorites.has(m.value);
   const on = state.shown.has(m.value) || fav;
   const isDefault = m.value === "default";
   return (
-    <div className={cn("group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/50", !on && "text-muted-foreground")}>
+    <div data-glide={m.value} className={cn("group flex items-center gap-2 rounded-md px-2 py-1 hover:bg-muted/50", !on && "text-muted-foreground")}>
       <button
-        onClick={() => toggleFavorite(models, m.value)}
+        onClick={onStar}
         title={fav ? "Remove from favourites" : "Add to favourites"}
         className="flex size-6 shrink-0 items-center justify-center rounded-md hover:bg-muted"
       >
-        <Star className={cn("size-3.5", fav ? "fill-amber-400 text-amber-400" : "text-muted-foreground")} />
+        <Star
+          className={cn(
+            "size-3.5 transition-colors duration-200",
+            fav ? "fill-amber-400 text-amber-400" : "text-muted-foreground",
+            fav && pop && "animate-[star-pop_420ms_ease-out]",
+          )}
+        />
       </button>
       {/* The name keeps its room (up to most of the row); a long ID is what gets cut. */}
       <span className="max-w-[60%] shrink-0 truncate">{m.displayName}</span>
@@ -160,31 +179,14 @@ function ModelRow({
             </Tiny>
           </>
         )}
-        <button
-          role="switch"
-          aria-checked={on}
+        <Toggle
+          on={on}
           disabled={isDefault}
-          onClick={() => setModelShown(models, m.value, !on)}
+          onChange={(v) => setModelShown(models, m.value, v)}
           title={isDefault ? "Default always shows" : on ? "Hide from the picker" : "Show in the picker"}
-          className={cn("relative ml-1 h-5 w-9 shrink-0 rounded-full transition-colors disabled:opacity-50", on ? "bg-sky-500" : "bg-muted")}
-        >
-          <span className={cn("absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform", on && "translate-x-4")} />
-        </button>
+        />
       </span>
     </div>
-  );
-}
-
-function Tiny({ title, disabled, onClick, children }: { title: string; disabled?: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      title={title}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-30"
-    >
-      {children}
-    </button>
   );
 }
 
@@ -237,3 +239,4 @@ function CustomForm({ models, existing, onDone }: { models: ChatModel[]; existin
     </div>
   );
 }
+

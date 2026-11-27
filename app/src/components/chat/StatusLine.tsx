@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import {
   formatCost,
   formatCountdown,
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
 import { daemon, errorText } from "@/lib/daemon";
 import { mcpProblems } from "@/lib/mcp";
 import { MCP_STATUS } from "@/components/chat/McpDialog";
+import { useGlide } from "@/lib/glide";
 import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, Task } from "@/types";
 
 /** Opens Settings at the status line section (handled in App.tsx). */
@@ -34,39 +36,161 @@ export function StatusLine({
   task,
   onShowTerminal,
   onOpenMcp,
+  preview,
 }: {
   chat: Chat;
   task: Task;
   onShowTerminal?: (session: string) => void;
   /** Opens the chat's /mcp panel. */
   onOpenMcp?: () => void;
+  /** Settings' preview: sample limits, MCP servers and command output instead of live ones. */
+  preview?: StatusLinePreview;
 }) {
   const settings = useStatusLine();
-  const limits = usePlanLimits();
+  const liveLimits = usePlanLimits();
+  const limits = preview ? preview.limits : liveLimits;
+  const line = useRef<HTMLDivElement>(null);
+  useGlide(line, !!preview);
   const now = useMinuteClock();
-  if (!settings.visible) return null;
+  const [details, setDetails] = useState<{ text: string; x: number; y: number; el: Element; pinned: boolean } | null>(null);
+  const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  if (!settings.visible && !preview) return null;
   const shown = settings.segments
     .map((id) => ({
       id,
-      node: id === "mcp" ? <Mcp chat={chat} onOpen={onOpenMcp} /> : id === "script" ? (settings.script.command.trim() ? <Script chat={chat} task={task} s={settings} onShowTerminal={onShowTerminal} /> : null) : segment(id, chat.usage, limits, task, settings, now),
+      node:
+        id === "mcp" ? (
+          <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
+        ) : id === "script" ? (
+          !settings.script.command.trim() ? null : preview ? (
+            <span data-tip={`${settings.script.command}\n(In a chat, this shows the command's first line of output.)`}><Ansi text={preview.script} /></span>
+          ) : (
+            <Script chat={chat} task={task} s={settings} onShowTerminal={onShowTerminal} />
+          )
+        ) : (
+          segment(id, chat.usage, limits, task, settings, now)
+        ),
     }))
     .filter((s): s is { id: SegmentId; node: ReactNode } => s.node != null);
 
+  // Each figure's details: on hover (after a moment), or kept open by a click for
+  // those that don't already act on click (MCP, a command to run).
+  const tipOf = (e: React.MouseEvent) => {
+    const el = (e.target as Element).closest("[data-tip]");
+    return el && el !== e.currentTarget && e.currentTarget.contains(el) ? el : null;
+  };
+  const open = (el: Element, pinned: boolean) => {
+    const r = el.getBoundingClientRect();
+    setDetails({ text: el.getAttribute("data-tip") ?? "", x: r.left, y: r.top, el, pinned });
+  };
+  const clearHover = () => {
+    if (hoverTimer.current) clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  };
+  const onOver = (e: React.MouseEvent) => {
+    const el = tipOf(e);
+    if (!el || details?.el === el) return;
+    clearHover();
+    if (details?.pinned) return;
+    if (details) return open(el, false); // already showing one: move straight across
+    hoverTimer.current = setTimeout(() => open(el, false), 400);
+  };
+  const onOut = (e: React.MouseEvent) => {
+    const to = e.relatedTarget as Node | null;
+    const el = tipOf(e);
+    if (el && to && el.contains(to)) return;
+    clearHover();
+    if (details && !details.pinned && !(to instanceof Element && to.closest("[data-tip]"))) setDetails(null);
+  };
+  const onClickTip = (e: React.MouseEvent) => {
+    const el = tipOf(e);
+    if (!el) return;
+    clearHover();
+    if ((e.target as Element).closest("button, [role=button]")) return setDetails(null);
+    if (details?.pinned && details.el === el) return setDetails(null);
+    open(el, true);
+  };
+
   return (
     <div
+      ref={line}
+      onClick={onClickTip}
+      onMouseOver={onOver}
+      onMouseOut={onOut}
       onContextMenu={(e) => {
         e.preventDefault();
+        clearHover();
+        setDetails(null);
         openStatusLineSettings();
       }}
       // No gear button: even hidden it took the room that keeps the line beside the pickers.
-      title="Right-click to customise the status line"
-      className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums"
+      // (Right-click is mentioned in each figure's details.)
+      className={cn(
+        "flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums",
+        // Each figure is a little button: a hover fill, a press, and stays lit while its details are open.
+        "[&_[data-tip]]:cursor-pointer [&_[data-tip]]:rounded-md [&_[data-tip]]:px-1.5 [&_[data-tip]]:py-0.5 [&_[data-tip]]:transition-[background-color,color,transform] [&_[data-tip]]:duration-150",
+        "[&_[data-tip]:hover]:bg-muted [&_[data-tip]:hover]:text-foreground [&_[data-tip]:active]:scale-95 [&_[data-open]]:bg-muted [&_[data-open]]:text-foreground",
+      )}
     >
       {!shown.length && <span className="text-muted-foreground/60">No usage yet</span>}
-      {shown.map((s) => (
-        <Fragment key={s.id}>{s.node}</Fragment>
-      ))}
+      {shown.map((seg) =>
+        preview ? (
+          // In the preview, each figure fades in when switched on or changed, and glides when reordered.
+          <span key={`${seg.id}:${formatKey(seg.id, settings)}`} data-glide={seg.id} className="flex duration-200 animate-in fade-in-0 zoom-in-95">
+            {seg.node}
+          </span>
+        ) : (
+          <Fragment key={seg.id}>{seg.node}</Fragment>
+        ),
+      )}
+      {details && <Details {...details} onClose={() => setDetails(null)} />}
     </div>
+  );
+}
+
+/** A segment's details, above it, until a click elsewhere, Escape or scrolling. */
+function Details({ text, x, y, el, pinned, onClose }: { text: string; x: number; y: number; el: Element; pinned: boolean; onClose: () => void }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  // Placed above the figure before it's first drawn, so it doesn't jump into place.
+  useLayoutEffect(() => {
+    const b = box.current;
+    if (b) setPos({ left: Math.max(8, Math.min(x, window.innerWidth - b.offsetWidth - 8)), top: Math.max(8, y - b.offsetHeight - 6) });
+  }, [x, y]);
+  useEffect(() => {
+    const b = box.current;
+    if (pinned) el.setAttribute("data-open", "");
+    const away = (e: Event) => {
+      if (!b?.contains(e.target as Node) && !el.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("scroll", onClose, true);
+    window.addEventListener("resize", onClose);
+    // The chat stays loaded behind Settings or another tab: close once the figure is out of view.
+    const seen = new IntersectionObserver(([e]) => !e.isIntersecting && onClose());
+    seen.observe(el);
+    return () => {
+      seen.disconnect();
+      el.removeAttribute("data-open");
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("scroll", onClose, true);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [x, y, el, pinned, onClose]);
+  return createPortal(
+    <div
+      ref={box}
+      role="tooltip"
+      style={pos ?? { left: x, top: y, visibility: "hidden" }}
+      className="pointer-events-none fixed z-50 max-w-80 rounded-md border bg-popover px-2.5 py-1.5 text-xs whitespace-pre-line text-popover-foreground shadow-md tabular-nums duration-150 animate-in fade-in-0"
+    >
+      {text}
+      {pinned && <div className="mt-1 text-[11px] text-muted-foreground">Right-click the line to customise it</div>}
+    </div>,
+    document.body,
   );
 }
 
@@ -79,10 +203,12 @@ const mcpCache = new Map<string, McpServer[]>();
  * running Claude process only (none is started for this), every 30 s and after
  * each turn. Click: the chat's /mcp panel.
  */
-function Mcp({ chat, onOpen }: { chat: Chat; onOpen?: () => void }) {
-  const [list, setList] = useState<McpServer[] | null>(() => mcpCache.get(chat.id) ?? null);
+function Mcp({ chat, onOpen, sample }: { chat: Chat; onOpen?: () => void; sample?: McpServer[] }) {
+  const [live, setList] = useState<McpServer[] | null>(() => mcpCache.get(chat.id) ?? null);
+  const list = sample ?? live;
   const turnAt = chat.usage?.at ?? null;
   useEffect(() => {
+    if (sample) return;
     let cancelled = false;
     const read = () =>
       daemon
@@ -99,7 +225,7 @@ function Mcp({ chat, onOpen }: { chat: Chat; onOpen?: () => void }) {
       cancelled = true;
       clearInterval(id);
     };
-  }, [chat.id, turnAt]);
+  }, [chat.id, turnAt, sample]);
   if (!list || list.length === 0) return null;
   const { failed, login } = mcpProblems(list);
   const active = list.filter((s) => s.status !== "disabled");
@@ -115,7 +241,7 @@ function Mcp({ chat, onOpen }: { chat: Chat; onOpen?: () => void }) {
     <button
       onClick={onOpen}
       className={cn("flex items-center gap-1.5 hover:underline", color)}
-      title={[
+      data-tip={[
         ...list.map((s) => `${s.name}: ${MCP_STATUS[s.status]?.label ?? s.status}${s.error ? ` (${s.error})` : ""}`),
         "",
         "Click to manage (/mcp)",
@@ -185,7 +311,7 @@ function Script({ chat, task, s, onShowTerminal }: { chat: Chat; task: Task; s: 
           : undefined
       }
       className={cn(!result.ok && "text-red-400/80", clickable && "cursor-pointer hover:underline")}
-      title={`${result.ok ? "" : "The command failed: "}${command}${clickable ? `\nClick to run: ${onClick}` : ""}`}
+      data-tip={`${result.ok ? "" : "The command failed: "}${command}${clickable ? `\nClick to run: ${onClick}` : ""}`}
     >
       {result.ok ? <Ansi text={result.text} /> : "⚠ command failed"}
     </span>
@@ -243,7 +369,7 @@ function segment(
 ): ReactNode {
   switch (id) {
     case "branch":
-      return task.branch ? <span title="The task's branch">{task.branch}</span> : null;
+      return task.branch ? <span data-tip="The task's branch">{task.branch}</span> : null;
     case "fiveHour":
       return limits?.fiveHour ? <Limit label="5h" name="5-hour limit" w={limits.fiveHour} plan={limits.plan} now={now} gauge={s.gauges.fiveHour} /> : null;
     case "weekly":
@@ -258,7 +384,7 @@ function segment(
       return (
         <span
           className={cn(warn && "text-orange-400")}
-          title={`This session: ${formatCost(u.costUsd)}\nLast turn: ${formatCost(u.turnCostUsd)}\nAn estimate at API list prices. On a Claude plan it's what the work would cost, not what you pay.`}
+          data-tip={`This session: ${formatCost(u.costUsd)}\nLast turn: ${formatCost(u.turnCostUsd)}\nAn estimate at API list prices. On a Claude plan it's what the work would cost, not what you pay.`}
         >
           {formatCost(u.costUsd)}
           {s.costFormat === "both" && <span className="text-muted-foreground/70"> (+{formatCost(u.turnCostUsd)})</span>}
@@ -269,7 +395,7 @@ function segment(
       const tokensIn = u.inputTokens + u.cacheReadTokens + u.cacheWriteTokens;
       return (
         <span
-          title={[
+          data-tip={[
             "This session:",
             `  ↑ In: ${tokensIn.toLocaleString()} (new ${u.inputTokens.toLocaleString()}, cache read ${u.cacheReadTokens.toLocaleString()}, cache write ${u.cacheWriteTokens.toLocaleString()})`,
             `  ↓ Out: ${u.outputTokens.toLocaleString()}`,
@@ -284,21 +410,21 @@ function segment(
     }
     case "cache":
       return (
-        <span title="Cache reads (cheap) and writes, this session">
+        <span data-tip="Cache reads (cheap) and writes, this session">
           cache {formatTokens(u.cacheReadTokens)} / {formatTokens(u.cacheWriteTokens)}
         </span>
       );
     case "time":
       return (
         <span
-          title={`Claude worked ${formatDuration(u.workMs)} over ${u.turns} ${u.turns === 1 ? "turn" : "turns"} (API ${formatDuration(u.apiMs)})\nLast turn: ${formatDuration(u.lastTurnMs)}`}
+          data-tip={`Claude worked ${formatDuration(u.workMs)} over ${u.turns} ${u.turns === 1 ? "turn" : "turns"} (API ${formatDuration(u.apiMs)})\nLast turn: ${formatDuration(u.lastTurnMs)}`}
         >
           {formatDuration(u.workMs)}
         </span>
       );
     case "turns":
       return (
-        <span title="Messages Claude has answered in this chat">
+        <span data-tip="Messages Claude has answered in this chat">
           {u.turns} {u.turns === 1 ? "turn" : "turns"}
         </span>
       );
@@ -335,7 +461,7 @@ function Limit({ label, name, w, plan, now, gauge }: { label: string; name: stri
   return (
     <span
       className="flex items-center gap-1.5"
-      title={`${name}${plan ? ` · ${plan[0].toUpperCase()}${plan.slice(1)} plan` : ""}: ${pct}% used${resets ? `\nResets ${resets}` : ""}\nAccount-wide: claude.ai and the CLI count too.`}
+      data-tip={`${name}${plan ? ` · ${plan[0].toUpperCase()}${plan.slice(1)} plan` : ""}: ${pct}% used${resets ? `\nResets ${resets}` : ""}\nAccount-wide: claude.ai and the CLI count too.`}
     >
       <span className="text-muted-foreground/70">{label}</span>
       <Meter percent={w.percent} style={gauge} />
@@ -353,7 +479,7 @@ function Context({ u, s }: { u: ChatUsage; s: StatusLineSettings }) {
   return (
     <span
       className="flex items-center gap-1.5"
-      title={`Context: ${u.contextTokens.toLocaleString()}${u.contextWindow ? ` of ${u.contextWindow.toLocaleString()} tokens` : " tokens"}${percent ? ` (${percent})` : ""}\nClaude Code compacts the conversation when it gets close to full.`}
+      data-tip={`Context: ${u.contextTokens.toLocaleString()}${u.contextWindow ? ` of ${u.contextWindow.toLocaleString()} tokens` : " tokens"}${percent ? ` (${percent})` : ""}\nClaude Code compacts the conversation when it gets close to full.`}
     >
       {pct != null && <Meter percent={pct} style={s.gauges.context} />}
       {percent && s.contextFormat !== "tokens" && <span className={levelColor(pct!).text}>{percent}</span>}
@@ -364,4 +490,37 @@ function Context({ u, s }: { u: ChatUsage; s: StatusLineSettings }) {
       )}
     </span>
   );
+}
+
+/** One figure on its own, with sample data (Settings' status line editor). Null when it has nothing to show. */
+export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; chat: Chat; task: Task; preview: StatusLinePreview }) {
+  const settings = useStatusLine();
+  const now = useMinuteClock();
+  if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
+  if (id === "script") return settings.script.command.trim() ? <Ansi text={preview.script} /> : null;
+  return <>{segment(id, chat.usage, preview.limits, task, settings, now)}</>;
+}
+
+export interface StatusLinePreview {
+  limits: PlanLimits;
+  mcp: McpServer[];
+  /** Stands in for the custom command's output. */
+  script: string;
+}
+
+/** What a figure's look depends on, so the preview can replay its fade when that changes. */
+function formatKey(id: SegmentId, s: StatusLineSettings): string {
+  switch (id) {
+    case "context":
+      return `${s.contextFormat}-${s.gauges.context}`;
+    case "fiveHour":
+    case "weekly":
+      return s.gauges[id];
+    case "cost":
+      return `${s.costFormat}-${s.costWarn}`;
+    case "script":
+      return s.script.command;
+    default:
+      return "";
+  }
 }

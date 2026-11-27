@@ -19,7 +19,7 @@ export const PROJECTS_DIR = join(STATE_DIR, "projects");
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
-export const PROTOCOL_VERSION = 20;
+export const PROTOCOL_VERSION = 21;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -224,6 +224,8 @@ export interface AgentSettings {
   defaultMode: ChatMode;
   /** At most this many agents work at once; more wait their turn. null = no cap. */
   maxRunning: number | null;
+  /** The side panel's chats use this model (null: Claude Code's default). */
+  sideModel: string | null;
 }
 
 /** An MCP server as a chat's Claude Code sees it (/mcp). */
@@ -352,4 +354,52 @@ export type Event =
   /** A new entry in a chat's history. */
   | { event: "chat"; chatId: string; entry: ChatEntry }
   /** Streaming output (not stored): an Anthropic stream event, e.g. a text delta. */
-  | { event: "chatStream"; chatId: string; stream: unknown };
+  | { event: "chatStream"; chatId: string; stream: unknown }
+  /** A side chat (side.ts): its streaming output, each finished message, the end of an answer, or of the chat. */
+  | { event: "side"; sideId: string; kind: "stream"; stream: unknown }
+  | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
+  | { event: "side"; sideId: string; kind: "done"; error: string | null }
+  | { event: "side"; sideId: string; kind: "ended" };
+
+// ── Side panel: changes and files (workspace.ts) ────────────────────────────
+
+export interface DiffFile {
+  /** Relative to the repo's worktree. */
+  path: string;
+  /** Before a rename. */
+  oldPath: string | null;
+  /** "untracked": a new file git doesn't track yet. */
+  status: "added" | "modified" | "deleted" | "renamed" | "untracked";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  /** The patch was cut short (very large file). */
+  truncated: boolean;
+  /** The file's hunks (from its first "@@" line). */
+  patch: string;
+}
+
+export interface RepoChanges {
+  repoId: string;
+  name: string;
+  /** The branch the task's worktree started from. */
+  base: string;
+  files: DiffFile[];
+  error: string | null;
+}
+
+export interface FileEntry {
+  name: string;
+  /** Relative to the task's folder. */
+  path: string;
+  dir: boolean;
+}
+
+export interface FileContent {
+  path: string;
+  /** null for a binary file. */
+  text: string | null;
+  binary: boolean;
+  truncated: boolean;
+  size: number;
+}

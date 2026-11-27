@@ -212,7 +212,49 @@ export type DaemonEvent =
   | { event: "state"; snapshot: Snapshot }
   | { event: "chat"; chatId: string; entry: ChatEntry }
   | { event: "chatStream"; chatId: string; stream: unknown }
+  | { event: "side"; sideId: string; kind: "stream"; stream: unknown }
+  | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
+  | { event: "side"; sideId: string; kind: "done"; error: string | null }
+  | { event: "side"; sideId: string; kind: "ended" }
   | { event: "disconnected" };
+
+// ── Side panel (mirrors daemon/src/protocol.ts) ──
+
+export interface DiffFile {
+  /** Relative to the repo's worktree. */
+  path: string;
+  oldPath: string | null;
+  status: "added" | "modified" | "deleted" | "renamed" | "untracked";
+  additions: number;
+  deletions: number;
+  binary: boolean;
+  truncated: boolean;
+  /** The file's hunks (from its first "@@" line). */
+  patch: string;
+}
+
+export interface RepoChanges {
+  repoId: string;
+  name: string;
+  base: string;
+  files: DiffFile[];
+  error: string | null;
+}
+
+export interface FileEntry {
+  name: string;
+  /** Relative to the task's folder. */
+  path: string;
+  dir: boolean;
+}
+
+export interface FileContent {
+  path: string;
+  text: string | null;
+  binary: boolean;
+  truncated: boolean;
+  size: number;
+}
 
 export type Selection =
   | { kind: "task"; id: string }
@@ -234,6 +276,8 @@ export interface AgentSettings {
   defaultMode: ChatMode;
   /** At most this many agents work at once; more wait their turn. null = no cap. */
   maxRunning: number | null;
+  /** The side panel's chats use this model (null: Claude Code's default). */
+  sideModel: string | null;
 }
 
 /** An MCP server as a chat's Claude Code sees it (/mcp; mirrors daemon/src/protocol.ts). */

@@ -105,14 +105,14 @@ export function useChat(taskId: string, tabKey: string) {
 
 const isType = (data: unknown, type: string) => (data as { type?: string } | null)?.type === type;
 
-type StreamEvent =
+export type StreamEvent =
   | { type: "message_start" }
   | { type: "content_block_start"; index: number; content_block: { type: string } }
   | { type: "content_block_delta"; index: number; delta: { type: string; text?: string; thinking?: string; partial_json?: string } }
   | { type: "content_block_stop"; index: number }
   | { type: "message_delta" | "message_stop" };
 
-function applyStream(blocks: LiveBlock[], ev: StreamEvent): LiveBlock[] {
+export function applyStream(blocks: LiveBlock[], ev: StreamEvent): LiveBlock[] {
   switch (ev.type) {
     case "message_start":
       return [];

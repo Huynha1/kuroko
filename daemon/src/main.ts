@@ -12,6 +12,8 @@ import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { runScript } from "./scripts.ts";
 import * as mcp from "./mcp.ts";
+import * as side from "./side.ts";
+import * as workspace from "./workspace.ts";
 import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
@@ -41,6 +43,8 @@ chats.setChatListener({
     void mutate(async () => tasks.renameTask(taskId, title)).catch(() => {});
   },
 });
+
+side.setSideListener((e) => broadcast(e));
 
 // The plan's 5-hour and weekly limits, for the status line.
 limits.startPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0, openQuery: chats.anyOpenQuery });
@@ -196,9 +200,30 @@ async function handle(req: Request): Promise<unknown> {
       return mutate(() => tasks.addRepoToTask({ taskId: str(p, "taskId"), repoId: str(p, "repoId") }));
 
     case "tasks.remove":
+      side.closeTask(str(p, "taskId"));
       return mutate(() =>
         tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches === true }),
       );
+
+    // ── Side panel ──
+    case "side.ask": {
+      const chatIds = Array.isArray(p.chatIds) ? p.chatIds.filter((x): x is string => typeof x === "string") : [];
+      const model = typeof p.model === "string" && p.model ? p.model : null;
+      await side.ask(str(p, "sideId"), str(p, "taskId"), str(p, "text"), chatIds, model);
+      return null;
+    }
+    case "side.stop":
+      await side.stop(str(p, "sideId"));
+      return null;
+    case "side.close":
+      side.close(str(p, "sideId"));
+      return null;
+    case "tasks.changes":
+      return workspace.changes(str(p, "taskId"));
+    case "files.list":
+      return workspace.list(str(p, "taskId"), typeof p.path === "string" ? p.path : "");
+    case "files.read":
+      return workspace.read(str(p, "taskId"), str(p, "path"));
 
     case "chats.open":
       return chats.openChat(str(p, "taskId"), str(p, "tabKey"));
@@ -298,7 +323,7 @@ async function handle(req: Request): Promise<unknown> {
     case "settings.set": {
       // Only the fields sent change; their values are checked in updateSettings.
       const change: Partial<AgentSettings> = {};
-      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning"] as const) {
+      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning", "sideModel"] as const) {
         if (key in p) (change as Record<string, unknown>)[key] = p[key];
       }
       const before = agentSettings.getSettings().compactAt;
@@ -460,6 +485,7 @@ async function ensureSingleInstance() {
 function shutdown() {
   log("shutting down");
   chats.shutdownAll();
+  side.closeAll();
   for (const c of clients) c.destroy();
   server.close();
   rmSync(SOCKET_PATH, { force: true });

@@ -1,22 +1,11 @@
-import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useEffect, useState } from "react";
+import { ChoiceRow, Toggle } from "@/components/SettingsList";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowDown, ArrowLeft, ArrowUp, Bot, FolderOpen, Gauge, Globe, Plug, Info, Keyboard, Palette, RotateCcw, Search, Settings } from "lucide-react";
-import { Checkbox } from "@/components/ui/checkbox";
+import { ArrowLeft, Bot, FolderOpen, Gauge, Globe, Plug, Info, Keyboard, Palette, Search, Settings } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import {
-  DEFAULT_STATUS_LINE,
-  SEGMENTS,
-  resetStatusLine,
-  setStatusLine,
-  useStatusLine,
-  type ContextFormat,
-  type CostFormat,
-  type SegmentId,
-  GAUGE_SEGMENTS,
-  type GaugeStyle,
-} from "@/lib/statusLine";
+import { setStatusLine, useStatusLine } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
 import { LINK_TARGETS, setLinkTarget, useLinkTarget, type LinkTarget } from "@/lib/links";
 import { usePickerModels } from "@/lib/modelList";
@@ -26,6 +15,7 @@ import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort } from "
 import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls";
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
+import { StatusLineEditor } from "@/components/StatusLineEditor";
 
 type Section = "shortcuts" | "appearance" | "statusline" | "browser" | "mcp" | "claude" | "about";
 
@@ -73,6 +63,10 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘⇧D", "Split down"],
       ["⌘⇧↩", "Maximize or restore the pane"],
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
+      ["⌘;", "Open or close the side panel"],
+      ["⌘⇧;", "Side chat in the side panel (again: close it)"],
+      ["⌘⇧G", "Changes in the side panel (again: close it)"],
+      ["⌘⇧F", "Files in the side panel (again: close it)"],
       ["⌘+  ⌘−", "Zoom the focused tab in or out (chat, terminal or web page)"],
       ["⌘0", "Reset the zoom to 100%"],
     ],
@@ -132,8 +126,21 @@ export function SettingsView({
 }) {
   const [section, setSection] = useState<Section>("shortcuts");
   // Help → Keyboard Shortcuts (or another link) can ask for a section.
+  // "claude#models" opens the section and scrolls to that part of it (id "settings-models"), briefly lit.
   useEffect(() => {
-    if (requested && SECTIONS.some((s) => s.id === requested)) setSection(requested as Section);
+    if (!requested) return;
+    const [id, anchor] = requested.split("#");
+    if (!SECTIONS.some((s) => s.id === id)) return;
+    setSection(id as Section);
+    if (!anchor) return;
+    let tries = 0;
+    const find = () => {
+      const el = document.getElementById(`settings-${anchor}`);
+      if (!el) return void (tries++ < 20 && requestAnimationFrame(find));
+      el.scrollIntoView({ block: "start", behavior: "smooth" });
+      el.animate([{ color: "rgb(56 189 248)" }, { color: getComputedStyle(el).color }], { duration: 1400, easing: "ease-out" });
+    };
+    requestAnimationFrame(find);
   }, [requested]);
 
   // Esc leaves settings, unless it's clearing a field (e.g. the shortcut search).
@@ -199,7 +206,8 @@ export function SettingsView({
       <div className={cn("flex min-w-0 flex-1 flex-col", !closing && "duration-200 ease-out animate-in slide-in-from-bottom-2")}>
         <header className="flex h-11 shrink-0 items-center border-b px-6 text-sm font-medium">{current.label}</header>
         <div className="min-h-0 flex-1 overflow-y-auto">
-          <div className="mx-auto max-w-2xl p-6 pb-16">
+          {/* Status line is wider: its preview is as wide as the line under a chat's message box. */}
+          <div className={cn("mx-auto p-6 pb-16", section === "statusline" ? "max-w-[844px]" : "max-w-2xl")}>
             {section === "shortcuts" && <ShortcutGuide />}
             {section === "appearance" && <AppearanceSection />}
             {section === "statusline" && <StatusLineSection />}
@@ -361,6 +369,9 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
     ? pickerModels.map((m) => [m.value, m.value === "default" ? "Default" : m.displayName])
     : [["default", "Default"]];
   if (!modelOptions.some(([v]) => v === model)) modelOptions.push([model, modelName(model)]);
+  const sideModel = agentSettings.sideModel ?? "default";
+  const sideOptions = [...modelOptions];
+  if (!sideOptions.some(([v]) => v === sideModel)) sideOptions.push([sideModel, modelName(sideModel)]);
   // Haiku has no effort levels: then there's nothing to choose.
   const efforts = current?.efforts ?? [];
   const cap = agentSettings.maxRunning === null ? "none" : String(agentSettings.maxRunning);
@@ -425,7 +436,22 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
         </p>
       </div>
 
-      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Models</h3>
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Side chat</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <SelectRow
+          label="Model"
+          value={sideModel}
+          options={sideOptions}
+          onChange={(v) => save({ sideModel: v === "default" ? null : v })}
+        />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          For quick questions in the side panel (⌘;) while the task's chats keep working. It knows what those chats are
+          doing and can read the task's files, but can't change anything, and nothing is saved. A smaller model answers
+          sooner and uses less of your plan; each side chat can switch model too.
+        </p>
+      </div>
+
+      <h3 id="settings-models" className="mb-2 scroll-mt-4 text-xs font-medium tracking-wide text-muted-foreground uppercase">Models</h3>
       <ModelSettings models={models} />
 
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Saving tokens</h3>
@@ -470,232 +496,23 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
 
 function StatusLineSection() {
   const s = useStatusLine();
-  // Shown segments first (in their order), then the hidden ones.
-  const order: SegmentId[] = [...s.segments, ...SEGMENTS.map((x) => x.id).filter((id) => !s.segments.includes(id))];
-  const toggle = (id: SegmentId, on: boolean) =>
-    setStatusLine({ segments: on ? order.filter((x) => x === id || s.segments.includes(x)) : s.segments.filter((x) => x !== id) });
-  const move = (id: SegmentId, by: -1 | 1) => {
-    const list = [...s.segments];
-    const i = list.indexOf(id);
-    const j = i + by;
-    if (i < 0 || j < 0 || j >= list.length) return;
-    [list[i], list[j]] = [list[j], list[i]];
-    setStatusLine({ segments: list });
-  };
-  const isDefault = JSON.stringify(s) === JSON.stringify(DEFAULT_STATUS_LINE);
-
   return (
     <>
       <SectionTitle
         title="Status line"
         description="The line under each chat's message box. Chat figures update when Claude finishes a turn; the plan limits (account-wide) every few minutes. Costs are the SDK's estimate at API list prices, not what a Claude plan charges. Right-click the line to come back here."
       />
-      <div className="mb-6 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm">
-        <Checkbox id="statusline-visible" checked={s.visible} onCheckedChange={(v) => setStatusLine({ visible: v === true })} />
-        <label htmlFor="statusline-visible" className="min-w-0 flex-1 cursor-pointer">
+      <div className="mb-4 flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm">
+        <div className="min-w-0 flex-1">
           <div>Show the status line</div>
           <p className="text-xs text-muted-foreground">
-            {s.visible ? "Under every chat's message box." : "Hidden in every chat. The settings below are kept for when you turn it back on."}
+            {s.visible ? "Under every chat's message box." : "Hidden in every chat. Your line below is kept for when you turn it back on."}
           </p>
-        </label>
-      </div>
-      {/* Everything below only matters while the line is shown. */}
-      <div className={cn("transition-opacity duration-200", !s.visible && "pointer-events-none opacity-40")} aria-disabled={!s.visible}>
-      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Segments</h3>
-      <div className="mb-6 divide-y rounded-lg border text-sm">
-        {order.map((id) => {
-          const seg = SEGMENTS.find((x) => x.id === id)!;
-          const on = s.segments.includes(id);
-          const i = s.segments.indexOf(id);
-          return (
-            <div key={id} className="flex items-center gap-3 px-3 py-2">
-              <Checkbox id={`seg-${id}`} checked={on} onCheckedChange={(v) => toggle(id, v === true)} />
-              <label htmlFor={`seg-${id}`} className="min-w-0 flex-1 cursor-pointer">
-                <div className={cn(!on && "text-muted-foreground")}>{seg.label}</div>
-                <p className="text-xs text-muted-foreground">{seg.description}</p>
-              </label>
-              {on && (
-                <div className="flex shrink-0 gap-0.5">
-                  <IconButton label={`Move ${seg.label} left`} disabled={i === 0} onClick={() => move(id, -1)}>
-                    <ArrowUp className="size-3.5" />
-                  </IconButton>
-                  <IconButton label={`Move ${seg.label} right`} disabled={i === s.segments.length - 1} onClick={() => move(id, 1)}>
-                    <ArrowDown className="size-3.5" />
-                  </IconButton>
-                </div>
-              )}
-            </div>
-          );
-        })}
-      </div>
-
-      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Format and warnings</h3>
-      <div className="mb-6 divide-y rounded-lg border text-sm">
-        <ChoiceRow<ContextFormat>
-          label="Context shows"
-          value={s.contextFormat}
-          options={[
-            ["both", "% and tokens"],
-            ["percent", "%"],
-            ["tokens", "Tokens"],
-          ]}
-          onChange={(v) => setStatusLine({ contextFormat: v })}
-        />
-        <ChoiceRow<CostFormat>
-          label="Cost shows"
-          value={s.costFormat}
-          options={[
-            ["session", "Session"],
-            ["both", "Session + last turn"],
-          ]}
-          onChange={(v) => setStatusLine({ costFormat: v })}
-        />
-        <div className="flex gap-4 px-3 py-2.5">
-          <span className="w-32 shrink-0 pt-1 text-muted-foreground">Gauges</span>
-          <div className="grid min-w-0 flex-1 grid-cols-[auto_auto] items-center justify-start gap-x-4 gap-y-1.5">
-            {GAUGE_SEGMENTS.map((g) => (
-              <Fragment key={g.id}>
-                <span className="text-xs">{g.label}</span>
-                <Segmented<GaugeStyle>
-                  value={s.gauges[g.id]}
-                  options={[
-                    ["bar", "Bar"],
-                    ["ring", "Ring"],
-                    ["none", "None"],
-                  ]}
-                  onChange={(v) => setStatusLine({ gauges: { ...s.gauges, [g.id]: v } })}
-                />
-              </Fragment>
-            ))}
-          </div>
         </div>
-        <div className="flex gap-4 px-3 py-2.5">
-          <span className="w-32 shrink-0 text-muted-foreground">Gauge colours</span>
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap gap-x-3 gap-y-1 text-xs">
-              <span className="text-emerald-400">● under 35%</span>
-              <span className="text-yellow-400">● 35%</span>
-              <span className="text-orange-400">● 60%</span>
-              <span className="text-red-400">● 85%+</span>
-            </div>
-            <p className="mt-1 text-xs text-muted-foreground">For the context, 5-hour and weekly gauges (bar or ring), like the CLI's status line. With "None", the % keeps the colour.</p>
-          </div>
-        </div>
-        <NumberRow
-          label="Cost warning"
-          prefix="$"
-          note="The session's cost turns orange from here. 0 turns it off."
-          value={s.costWarn}
-          min={0}
-          max={1000}
-          onChange={(v) => setStatusLine({ costWarn: v })}
-        />
+        <Toggle on={s.visible} onChange={(v) => setStatusLine({ visible: v })} label="Show the status line" />
       </div>
-      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Custom command</h3>
-      <div className="mb-6 divide-y rounded-lg border text-sm">
-        <TextRow
-          label="Command"
-          placeholder="e.g. ~/bin/key-days-left"
-          value={s.script.command}
-          onSave={(command) => setStatusLine({ script: { ...s.script, command } })}
-        />
-        <NumberRow
-          label="Run every"
-          suffix="seconds"
-          value={s.script.everySec}
-          min={10}
-          max={86400}
-          onChange={(everySec) => setStatusLine({ script: { ...s.script, everySec } })}
-        />
-        <TextRow
-          label="On click"
-          placeholder="optional, e.g. update-portkey"
-          value={s.script.onClick}
-          onSave={(onClick) => setStatusLine({ script: { ...s.script, onClick } })}
-        />
-        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-          Runs in the task's folder through your login shell, at the interval and after each of Claude's turns, and shows
-          the first line it prints. ANSI colours work. Like Claude Code's own status line command, it gets JSON on stdin
-          (session, model, folder, cost, context), so a script written for that can be reused. On click runs its command in
-          one of the task's terminals, e.g. to renew a key. Turn on the "Custom command" segment above to show it.
-        </p>
-      </div>
-      {!isDefault && (
-        <button
-          onClick={resetStatusLine}
-          className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-muted"
-        >
-          <RotateCcw className="size-3.5" /> Reset to defaults
-        </button>
-      )}
-      </div>
+      <StatusLineEditor />
     </>
-  );
-}
-
-function IconButton({ label, disabled, onClick, children }: { label: string; disabled?: boolean; onClick: () => void; children: ReactNode }) {
-  return (
-    <button
-      title={label}
-      aria-label={label}
-      disabled={disabled}
-      onClick={onClick}
-      className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-30 disabled:hover:bg-transparent"
-    >
-      {children}
-    </button>
-  );
-}
-
-/** A small segmented control: one of a few options. */
-function Segmented<T extends string>({ value, options, onChange }: { value: T; options: [T, string][]; onChange: (v: T) => void }) {
-  return (
-    <div className="flex w-fit rounded-md border p-0.5">
-      {options.map(([v, text]) => (
-        <button
-          key={v}
-          onClick={() => onChange(v)}
-          className={cn(
-            "rounded px-2.5 py-1 text-xs transition-colors",
-            v === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-          )}
-        >
-          {text}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function ChoiceRow<T extends string>({
-  label,
-  value,
-  options,
-  onChange,
-}: {
-  label: string;
-  value: T;
-  options: [T, string][];
-  onChange: (v: T) => void;
-}) {
-  return (
-    <div className="flex items-center gap-4 px-3 py-2.5">
-      <span className="w-32 shrink-0 text-muted-foreground">{label}</span>
-      <div className="flex min-w-0 flex-wrap rounded-md border p-0.5">
-        {options.map(([v, text]) => (
-          <button
-            key={v}
-            onClick={() => onChange(v)}
-            className={cn(
-              "rounded px-2.5 py-1 text-xs transition-colors",
-              v === value ? "bg-muted font-medium text-foreground" : "text-muted-foreground hover:text-foreground",
-            )}
-          >
-            {text}
-          </button>
-        ))}
-      </div>
-    </div>
   );
 }
 
@@ -726,71 +543,6 @@ function SelectRow({
           ))}
         </SelectContent>
       </Select>
-    </div>
-  );
-}
-
-/** A text setting, saved when you leave the field or press Enter (not on every key). */
-function TextRow({ label, value, placeholder, onSave }: { label: string; value: string; placeholder?: string; onSave: (v: string) => void }) {
-  const [draft, setDraft] = useState(value);
-  useEffect(() => setDraft(value), [value]);
-  const save = () => draft.trim() !== value && onSave(draft.trim());
-  return (
-    <div className="flex items-center gap-4 px-3 py-2.5">
-      <span className="w-32 shrink-0 text-muted-foreground">{label}</span>
-      <input
-        value={draft}
-        placeholder={placeholder}
-        spellCheck={false}
-        onChange={(e) => setDraft(e.target.value)}
-        onBlur={save}
-        onKeyDown={(e) => e.key === "Enter" && save()}
-        className="min-w-0 flex-1 rounded-md border bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-sky-500/70"
-      />
-    </div>
-  );
-}
-
-function NumberRow({
-  label,
-  value,
-  min,
-  max,
-  prefix,
-  suffix,
-  note,
-  onChange,
-}: {
-  label: string;
-  value: number;
-  min: number;
-  max: number;
-  prefix?: string;
-  suffix?: string;
-  note?: string;
-  onChange: (v: number) => void;
-}) {
-  return (
-    <div className="flex gap-4 px-3 py-2.5">
-      <span className="w-32 shrink-0 pt-1 text-muted-foreground">{label}</span>
-      <div className="min-w-0 flex-1">
-        <div className="flex items-center gap-1.5 text-sm">
-          {prefix}
-          <input
-            type="number"
-            value={value}
-            min={min}
-            max={max}
-            onChange={(e) => {
-              const v = Number(e.target.value);
-              if (Number.isFinite(v)) onChange(Math.min(max, Math.max(min, v)));
-            }}
-            className="w-20 rounded-md border bg-transparent px-2 py-1 text-sm tabular-nums outline-none focus:border-sky-500/70"
-          />
-          {suffix && <span className="text-muted-foreground">{suffix}</span>}
-        </div>
-        {note && <p className="mt-1 text-xs text-muted-foreground">{note}</p>}
-      </div>
     </div>
   );
 }

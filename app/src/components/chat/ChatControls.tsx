@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Loader2, SquareTerminal, Star } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Loader2, Settings2, SquareTerminal, Star } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
@@ -237,7 +237,8 @@ export function ClaudeMark({ className }: { className?: string }) {
  * (searchable, ⌘1–⌘9), the chosen model's effort levels on the right. Picking a
  * model keeps it open so the effort can follow; picking an effort closes it.
  */
-function ModelPicker({
+export function ModelPicker({
+  noEffort,
   models,
   loading,
   onOpen,
@@ -248,6 +249,8 @@ function ModelPicker({
   onPickModel,
   onPickEffort,
 }: {
+  /** Models only, no reasoning column (e.g. the side chat). */
+  noEffort?: boolean;
   models: (ChatModel & { favorite?: boolean })[] | null;
   loading: boolean;
   onOpen: () => void;
@@ -265,9 +268,15 @@ function ModelPicker({
   const hasFavorites = !!models?.some((m) => m.favorite);
   // Favourites or every model switched on (Settings → Claude → Models); opens on favourites if there are any.
   const [tab, setTab] = useState<"favorites" | "all">("all");
+  // The first open loads the models: once they arrive, go to favourites if there are
+  // any, unless a tab was already clicked.
+  const tabPicked = useRef(false);
+  useEffect(() => {
+    if (open && !tabPicked.current) setTab(hasFavorites ? "favorites" : "all");
+  }, [open, hasFavorites]);
   const q = filter.trim().toLowerCase();
   const shown = (models ?? [])
-    .filter((m) => tab === "all" || !hasFavorites || m.favorite)
+    .filter((m) => tab === "all" || m.favorite)
     .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.value.toLowerCase().includes(q));
   const efforts = (currentEfforts ?? []) as Effort[];
   const row =
@@ -280,6 +289,7 @@ function ModelPicker({
         setFilter("");
         if (o) {
           onOpen();
+          tabPicked.current = false;
           setTab(hasFavorites ? "favorites" : "all");
         }
       }}
@@ -298,7 +308,7 @@ function ModelPicker({
       <PopoverContent
         side="top"
         align="end"
-        className="flex w-[32rem] max-w-[calc(100vw-2rem)] flex-row items-stretch gap-0 p-0"
+        className={cn("flex max-w-[calc(100vw-2rem)] flex-row items-stretch gap-0 p-0", noEffort ? "w-80" : "w-[32rem]")}
         // Focus the search box, not the first model (which showed a focus ring as if picked).
         onOpenAutoFocus={(e) => {
           e.preventDefault();
@@ -323,7 +333,10 @@ function ModelPicker({
             <button
               key={id}
               title={title}
-              onClick={() => setTab(id)}
+              onClick={() => {
+                tabPicked.current = true;
+                setTab(id);
+              }}
               className={cn(
                 "relative flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted",
                 tab === id && "bg-muted",
@@ -333,7 +346,7 @@ function ModelPicker({
             </button>
           ))}
         </div>
-        <div className="flex min-w-0 flex-1 flex-col border-r">
+        <div className={cn("flex min-w-0 flex-1 flex-col", !noEffort && "border-r")}>
           <div className="flex h-10 items-center border-b px-2">
             <input
               ref={search}
@@ -351,7 +364,6 @@ function ModelPicker({
             )}
             {shown.map((m, i) => (
               <button key={m.value} onClick={() => m.value !== model && onPickModel(m.value)} title={m.description} className={row}>
-                <ClaudeMark />
                 <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
                 {m.value === model && <Check className="size-4 shrink-0 text-sky-400" />}
                 {m.favorite && tab === "all" && <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />}
@@ -360,13 +372,40 @@ function ModelPicker({
             ))}
             {models && shown.length === 0 && (
               <p className="px-2 py-1.5 text-xs text-muted-foreground">
-                {q ? "No models match." : "No favourites yet: star models in Settings → Claude."}
+                {q ? (
+                  "No models match."
+                ) : (
+                  <>
+                    No favourites yet.{" "}
+                    <button
+                      onClick={() => {
+                        setOpen(false);
+                        openModelSettings();
+                      }}
+                      className="text-foreground underline-offset-2 hover:underline"
+                    >
+                      Star models in Settings
+                    </button>
+                  </>
+                )}
               </p>
             )}
           </div>
-          <div className="border-t px-3 py-1.5 text-[10px] text-muted-foreground">Choose which models show here in Settings → Claude</div>
+          {/* Not under the empty favourites message, which already points there. */}
+          {!(models && shown.length === 0 && !q) && (
+            <button
+              onClick={() => {
+                setOpen(false);
+                openModelSettings();
+              }}
+              className="mt-auto flex items-center gap-1 border-t px-3 py-1.5 text-left text-[10px] text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+            >
+              <Settings2 className="size-3" /> Choose which models show here
+              <ChevronRight className="ml-auto size-3" />
+            </button>
+          )}
         </div>
-        <div className="flex w-44 shrink-0 flex-col">
+        {!noEffort && <div className="flex w-44 shrink-0 flex-col">
           <div className="flex h-10 items-center gap-1.5 border-b px-3 text-xs text-muted-foreground">
             <span className="shrink-0">Reasoning</span>
             <span className="truncate text-foreground/80">{modelLabel}</span>
@@ -390,8 +429,13 @@ function ModelPicker({
               ))
             )}
           </div>
-        </div>
+        </div>}
       </PopoverContent>
     </Popover>
   );
+}
+
+/** Settings → Claude, scrolled to the model list. */
+function openModelSettings() {
+  window.dispatchEvent(new CustomEvent("ao:settings", { detail: "claude#models" }));
 }

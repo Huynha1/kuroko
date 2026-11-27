@@ -1,0 +1,223 @@
+import { useCallback, useEffect, useState } from "react";
+import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, GitBranch, RefreshCw } from "lucide-react";
+import { daemon, errorText } from "@/lib/daemon";
+import { TOOLBAR_BUTTON } from "@/lib/tabStyle";
+import { cn } from "@/lib/utils";
+import type { DiffFile, RepoChanges } from "@/types";
+
+const STATUS: Record<DiffFile["status"], { letter: string; label: string; color: string }> = {
+  added: { letter: "A", label: "Added", color: "text-emerald-400" },
+  untracked: { letter: "U", label: "New, not tracked by git yet", color: "text-emerald-400" },
+  modified: { letter: "M", label: "Modified", color: "text-amber-400" },
+  deleted: { letter: "D", label: "Deleted", color: "text-red-400" },
+  renamed: { letter: "R", label: "Renamed", color: "text-sky-400" },
+};
+
+/** Lines of one file's diff drawn at most (a huge file shows its start). */
+const MAX_LINES = 3000;
+
+/**
+ * Changes: what the task's agents have changed in each repo since the task
+ * started (commits and uncommitted edits, plus new files). Kept current while
+ * shown; each file opens to its diff.
+ */
+export function ChangesView({ taskId, active }: { taskId: string; active: boolean }) {
+  const [repos, setRepos] = useState<RepoChanges[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [open, setOpen] = useState<Set<string>>(new Set());
+
+  /** `shown`: spin the refresh icon (a click), not for the quiet refresh every few seconds. */
+  const load = useCallback((shown = false) => {
+    if (shown) setLoading(true);
+    daemon
+      .taskChanges(taskId)
+      .then((r) => {
+        setRepos(r);
+        setError(null);
+      })
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setLoading(false));
+  }, [taskId]);
+
+  // While shown: now, then every few seconds (agents keep editing), skipped while the window is hidden.
+  useEffect(() => {
+    if (!active) return;
+    load();
+    const id = setInterval(() => document.visibilityState === "visible" && load(), 5_000);
+    return () => clearInterval(id);
+  }, [active, load]);
+
+  const files = repos?.flatMap((r) => r.files.map((f) => ({ key: `${r.repoId}:${f.path}`, f }))) ?? [];
+  const additions = files.reduce((n, x) => n + x.f.additions, 0);
+  const deletions = files.reduce((n, x) => n + x.f.deletions, 0);
+  const allOpen = files.length > 0 && files.every((x) => open.has(x.key));
+  const toggle = (key: string) =>
+    setOpen((s) => {
+      const next = new Set(s);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
+  return (
+    <div className="flex h-full min-h-0 flex-col">
+      <div className="flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs text-muted-foreground">
+        <span className="min-w-0 truncate">
+          {repos ? (files.length ? `${files.length} ${files.length === 1 ? "file" : "files"} changed` : "No changes") : "Loading…"}
+        </span>
+        {files.length > 0 && (
+          <span className="shrink-0 tabular-nums">
+            <span className="text-emerald-400">+{additions}</span> <span className="text-red-400">−{deletions}</span>
+          </span>
+        )}
+        <span className="ml-auto flex items-center gap-0.5">
+          {files.length > 0 && (
+            <button
+              className={TOOLBAR_BUTTON}
+              title={allOpen ? "Collapse all" : "Expand all"}
+              onClick={() => setOpen(allOpen ? new Set() : new Set(files.map((x) => x.key)))}
+            >
+              {allOpen ? <ChevronsDownUp className="size-3.5" /> : <ChevronsUpDown className="size-3.5" />}
+            </button>
+          )}
+          <button className={TOOLBAR_BUTTON} title="Refresh (it also refreshes every few seconds)" onClick={() => load(true)}>
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+          </button>
+        </span>
+      </div>
+
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        {error && <p className="px-3 py-3 text-sm text-red-400">{error}</p>}
+        {repos?.length === 0 && (
+          <Empty title="No repos in this task" text="Changes show here once the task has a repo and its agents edit files." />
+        )}
+        {repos && repos.length > 0 && files.length === 0 && !repos.some((r) => r.error) && (
+          <Empty title="No changes yet" text="What the task's agents change in its repos shows here, file by file." />
+        )}
+        {repos?.map((r) => (
+          <section key={r.repoId}>
+            {/* Several repos: each gets a heading; one is clear enough from the files. */}
+            {(repos.length > 1 || r.error) && (
+              <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b bg-background/95 px-3 py-1.5 text-xs backdrop-blur">
+                <GitBranch className="size-3.5 text-muted-foreground" />
+                <span className="font-medium">{r.name}</span>
+                <span className="text-muted-foreground">from {r.base}</span>
+                <span className="ml-auto text-muted-foreground tabular-nums">
+                  {r.files.length} {r.files.length === 1 ? "file" : "files"}
+                </span>
+              </div>
+            )}
+            {r.error && <p className="px-3 py-2 text-xs text-red-400">{r.error}</p>}
+            {repos.length > 1 && !r.error && r.files.length === 0 && <p className="px-3 py-2 text-xs text-muted-foreground">No changes yet.</p>}
+            {r.files.map((f) => {
+              const key = `${r.repoId}:${f.path}`;
+              return <FileRow key={key} file={f} open={open.has(key)} onToggle={() => toggle(key)} />;
+            })}
+          </section>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function Empty({ title, text }: { title: string; text: string }) {
+  return (
+    <div className="flex flex-col items-center gap-2 px-8 py-16 text-center duration-200 animate-in fade-in-0">
+      <FileDiff className="size-6 text-muted-foreground/60" />
+      <p className="text-sm font-medium">{title}</p>
+      <p className="max-w-72 text-xs leading-relaxed text-muted-foreground">{text}</p>
+    </div>
+  );
+}
+
+function FileRow({ file: f, open, onToggle }: { file: DiffFile; open: boolean; onToggle: () => void }) {
+  const st = STATUS[f.status];
+  const slash = f.path.lastIndexOf("/");
+  return (
+    <div className="border-b">
+      <button
+        onClick={onToggle}
+        className="flex w-full min-w-0 items-center gap-2 px-3 py-1.5 text-left text-xs transition-colors hover:bg-muted/40"
+      >
+        <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
+        <span className={cn("w-3 shrink-0 text-center font-mono font-medium", st.color)} title={st.label}>
+          {st.letter}
+        </span>
+        <span className="min-w-0 flex-1 truncate font-mono" title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
+          {slash >= 0 && <span className="text-muted-foreground">{f.path.slice(0, slash + 1)}</span>}
+          {f.path.slice(slash + 1)}
+        </span>
+        <span className="shrink-0 font-mono tabular-nums">
+          {f.binary ? (
+            <span className="text-muted-foreground">binary</span>
+          ) : f.additions + f.deletions === 0 ? (
+            <span className="text-muted-foreground">{f.status === "renamed" ? "renamed" : "no changes"}</span>
+          ) : (
+            <>
+              {f.additions > 0 && <span className="text-emerald-400">+{f.additions}</span>}{" "}
+              {f.deletions > 0 && <span className="text-red-400">−{f.deletions}</span>}
+            </>
+          )}
+        </span>
+      </button>
+      {open && <Diff file={f} />}
+    </div>
+  );
+}
+
+/** A file's hunks, with old and new line numbers. */
+function Diff({ file: f }: { file: DiffFile }) {
+  if (f.binary) return <p className="px-3 pb-2 text-xs text-muted-foreground duration-150 animate-in fade-in-0">Binary file: no text to compare.</p>;
+  if (!f.patch.trim()) {
+    return (
+      <p className="px-3 pb-2 text-xs text-muted-foreground duration-150 animate-in fade-in-0">
+        {f.status === "renamed" ? `Renamed from ${f.oldPath}, contents unchanged.` : "No content changes."}
+      </p>
+    );
+  }
+  const rows: { kind: "hunk" | "add" | "del" | "ctx" | "note"; text: string; a: number | null; b: number | null }[] = [];
+  let a = 0;
+  let b = 0;
+  const lines = f.patch.replace(/\n$/, "").split("\n");
+  for (const line of lines.slice(0, MAX_LINES)) {
+    const h = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@(.*)$/.exec(line);
+    if (h) {
+      a = Number(h[1]);
+      b = Number(h[2]);
+      rows.push({ kind: "hunk", text: line, a: null, b: null });
+    } else if (line.startsWith("+")) rows.push({ kind: "add", text: line.slice(1), a: null, b: b++ });
+    else if (line.startsWith("-")) rows.push({ kind: "del", text: line.slice(1), a: a++, b: null });
+    else if (line.startsWith("\\")) rows.push({ kind: "note", text: line.slice(2), a: null, b: null });
+    else rows.push({ kind: "ctx", text: line.slice(1), a: a++, b: b++ });
+  }
+  const cut = lines.length > MAX_LINES || f.truncated;
+  return (
+    <div className="overflow-x-auto border-t bg-[#09090b] font-mono text-[11px] leading-[18px] duration-150 animate-in fade-in-0">
+      <table className="w-full border-collapse">
+        <tbody>
+          {rows.map((r, i) => (
+            <tr
+              key={i}
+              className={cn(
+                r.kind === "add" && "bg-emerald-500/10",
+                r.kind === "del" && "bg-red-500/10",
+                r.kind === "hunk" && "bg-sky-500/5 text-muted-foreground",
+              )}
+            >
+              <td className="w-10 pr-2 text-right align-top text-muted-foreground/50 select-none">{r.a ?? ""}</td>
+              <td className="w-10 pr-2 text-right align-top text-muted-foreground/50 select-none">{r.b ?? ""}</td>
+              <td className={cn("w-4 text-center align-top select-none", r.kind === "add" ? "text-emerald-400" : r.kind === "del" ? "text-red-400" : "text-transparent")}>
+                {r.kind === "add" ? "+" : r.kind === "del" ? "−" : " "}
+              </td>
+              <td className={cn("pr-3 whitespace-pre", r.kind === "note" && "text-muted-foreground italic", r.kind === "hunk" && "py-0.5")}>
+                {r.text || " "}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      {cut && <p className="border-t px-3 py-1.5 font-sans text-xs text-muted-foreground">This diff is long: only its start is shown.</p>}
+    </div>
+  );
+}

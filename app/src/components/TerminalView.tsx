@@ -115,7 +115,9 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       clearTimeout(settle);
       // While the sidebar slides, wait for the end instead of resizing tmux every frame.
       if (document.documentElement.classList.contains("sidebar-animating")) settle = setTimeout(sync, 280);
-      else frame = requestAnimationFrame(sync);
+      // Otherwise once the size has held for a moment: collapsing or expanding a pane
+      // passes through tiny heights, and fitting tmux to one of those loses its screen.
+      else settle = setTimeout(() => (frame = requestAnimationFrame(sync)), 90);
     });
     observer.observe(container);
 
@@ -141,9 +143,15 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
   );
 }
 
-/** Fit only when visible; a hidden tab has zero size and would collapse to 1 column. */
+/**
+ * Fit only to a usable size. A hidden tab has zero size, and a collapsed (or
+ * collapsing) pane a sliver: fitting to either shrinks tmux to a row or two, and
+ * it only redraws that much when the pane opens again.
+ */
 function safeFit(fit: FitAddon, el: HTMLElement): boolean {
   if (el.clientWidth < 20 || el.clientHeight < 20) return false;
+  const dims = fit.proposeDimensions();
+  if (!dims || dims.rows < 5 || dims.cols < 20) return false;
   fit.fit();
   return true;
 }

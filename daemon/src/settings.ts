@@ -13,6 +13,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   defaultEffort: null,
   defaultMode: "default",
   maxRunning: null,
+  sideModel: "sonnet",
 };
 
 let current: AgentSettings = load();
@@ -35,6 +36,7 @@ export function updateSettings(change: Partial<AgentSettings>): AgentSettings {
     throw new Error("Compacting needs at least 100,000 tokens.");
   }
   if (next.defaultModel !== null && (typeof next.defaultModel !== "string" || !next.defaultModel.trim())) throw new Error("invalid model");
+  if (next.sideModel !== null && (typeof next.sideModel !== "string" || !next.sideModel.trim())) throw new Error("invalid model");
   if (next.defaultEffort !== null && !(EFFORTS as readonly string[]).includes(next.defaultEffort)) throw new Error("invalid effort");
   if (!(CHAT_MODES as readonly string[]).includes(next.defaultMode)) throw new Error("invalid mode");
   if (next.maxRunning !== null && !(Number.isInteger(next.maxRunning) && next.maxRunning >= 1 && next.maxRunning <= 50)) {
