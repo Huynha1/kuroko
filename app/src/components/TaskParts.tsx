@@ -15,16 +15,18 @@ import {
   Tag,
   Trash2,
   PanelRight,
+  Rocket,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
 import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
 import { EditorButton } from "@/components/EditorButton";
+import { PrBadge, hasWork } from "@/components/ShipDialog";
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
-import type { Project, Repo, Task, TaskLabel } from "@/types";
+import type { Project, Repo, Task, TaskLabel, ShipStatus } from "@/types";
 
 const NO_PROJECT = "none";
 const OPEN_PROJECT = "__open__";
@@ -41,7 +43,14 @@ export function TaskHeader({
   wait,
   sidePanelOpen,
   onToggleSidePanel,
+  ship,
+  onShip,
+  onOpenLink,
 }: {
+  /** The repos' state for Ship (their PRs show here); null until read. */
+  ship?: ShipStatus | null;
+  onShip?: () => void;
+  onOpenLink?: (url: string) => void;
   /** What the task's agents are waiting on you for, if anything. */
   wait?: WaitKind | null;
   sidePanelOpen?: boolean;
@@ -204,6 +213,29 @@ export function TaskHeader({
 
       <div className="flex-1" />
 
+      {/* Each repo's pull request (named when there are several), then Ship. */}
+      {ship?.repos
+        .filter((r) => r.pr)
+        .map((r) => (
+          <PrBadge key={r.repoId} pr={r.pr!} label={ship.repos.filter((x) => x.pr).length > 1 ? r.name : undefined} onOpen={(url) => onOpenLink?.(url)} />
+        ))}
+      {onShip && task.repos.length > 0 && (
+        <button
+          onClick={onShip}
+          title={
+            ship && !ship.repos.some(hasWork)
+              ? "Everything is committed and pushed"
+              : "Commit, push and open a pull request for each repo with changes"
+          }
+          className={cn(
+            "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors hover:bg-sky-500/10 hover:text-sky-300",
+            ship?.repos.some(hasWork) ? "text-sky-400" : "text-muted-foreground",
+          )}
+        >
+          <Rocket className="size-3.5" />
+          Ship
+        </button>
+      )}
       <EditorButton open={() => daemon.openInEditor(task.id, "")} label="VS Code" title="Open the task's folder (every repo in it) in VS Code" />
       {task.completedAt ? (
         <>

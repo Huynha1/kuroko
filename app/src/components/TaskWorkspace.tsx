@@ -17,6 +17,7 @@ import { TaskHeader } from "@/components/TaskParts";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { SidePanel } from "@/components/side/SidePanel";
+import { ShipDialog } from "@/components/ShipDialog";
 import { closeSideTab, panelOf, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
@@ -28,7 +29,7 @@ import { cn } from "@/lib/utils";
 import { LinkOpenerContext, linkTarget, openExternally, sameUrl, type OpenLinkOptions } from "@/lib/links";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
-import type { ApprovalRequest, Chat, Project, Repo, Task } from "@/types";
+import type { ApprovalRequest, Chat, Project, Repo, Task, ShipStatus } from "@/types";
 
 /** A chat tab; the first one ("main", no chatId) can't be closed. Each is its own agent session. */
 type TabData = (
@@ -221,6 +222,35 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
   const panel = usePanel(task.id);
+  // Ship: the repos' state (for the header's PR badges and Ship button). Read when the
+  // task opens, the window comes back into focus, every 2 minutes, and after shipping.
+  const [shipStatus, setShipStatus] = useState<ShipStatus | null>(null);
+  const [shipOpen, setShipOpen] = useState(false);
+  const refreshShip = useCallback(() => {
+    if (!task.repos.length) return setShipStatus(null);
+    const id = task.id;
+    void daemon
+      .shipStatus(id)
+      .then((s) => setShipStatus((cur) => (id === task.id ? s : cur)))
+      .catch(() => {});
+  }, [task.id, task.repos.length]);
+  useEffect(() => {
+    setShipStatus(null);
+    refreshShip();
+    const onFocus = () => refreshShip();
+    window.addEventListener("focus", onFocus);
+    const timer = setInterval(() => document.visibilityState === "visible" && refreshShip(), 120_000);
+    return () => {
+      window.removeEventListener("focus", onFocus);
+      clearInterval(timer);
+    };
+  }, [refreshShip]);
+  // An agent finishing a turn may have committed or changed files.
+  const anyRunning = taskChats.some((c) => c.status === "running");
+  useEffect(() => {
+    if (!anyRunning) refreshShip();
+  }, [anyRunning, refreshShip]);
+
   /** Keyboard focus is in the side panel: then no workspace pane shows focus. */
   const [sideFocused, setSideFocused] = useState(false);
   const sideFocusedRef = useRef(false);
@@ -826,6 +856,19 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         wait={waitKind(approvals.filter((a) => taskChats.some((c) => c.id === a.chatId)))}
         sidePanelOpen={panel.open}
         onToggleSidePanel={toggleSidePanel}
+        ship={shipStatus}
+        onShip={() => setShipOpen(true)}
+        onOpenLink={(url) => openLink(url, "")}
+      />
+      <ShipDialog
+        task={task}
+        open={shipOpen}
+        onOpenChange={setShipOpen}
+        onOpenLink={(url) => {
+          setShipOpen(false);
+          openLink(url, "");
+        }}
+        onShipped={refreshShip}
       />
       {/* The workspace, and beside it the side panel (⌘;), the full height, terminals included. */}
       <div className="min-h-0 flex-1">

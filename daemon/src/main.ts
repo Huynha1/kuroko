@@ -14,7 +14,8 @@ import { runScript } from "./scripts.ts";
 import * as mcp from "./mcp.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
-import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
+import * as ship from "./ship.ts";
+import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type ShipItem, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -224,6 +225,19 @@ async function handle(req: Request): Promise<unknown> {
       return workspace.list(str(p, "taskId"), typeof p.path === "string" ? p.path : "");
     case "files.read":
       return workspace.read(str(p, "taskId"), str(p, "path"));
+    // ── Ship ──
+    case "ship.status":
+      return ship.status(str(p, "taskId"));
+    case "ship.draft":
+      return ship.draft(str(p, "taskId"), Array.isArray(p.repoIds) ? p.repoIds.filter((x): x is string => typeof x === "string") : []);
+    case "ship.run": {
+      const taskId = str(p, "taskId");
+      const items = (Array.isArray(p.items) ? p.items : []) as ShipItem[];
+      const results = await ship.ship(taskId, items, (repoId, step) => broadcast({ event: "ship", taskId, repoId, step }));
+      // The branch may be new (shown in the header and task notes).
+      broadcast({ event: "state", snapshot: snapshot() });
+      return results;
+    }
     case "editor.open":
       await workspace.openInEditor(
         typeof p.repoId === "string" && p.repoId

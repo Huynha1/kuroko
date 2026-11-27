@@ -158,6 +158,7 @@ const changed = () => void emit("daemon-event", { event: "state", snapshot: snap
 
 // ── Side panel samples ──
 const sideStops = new Set<string>();
+const shippedRepos = new Set<string>();
 const SAMPLE_DIFF = [
   {
     path: "src/cart/total.ts", oldPath: null, status: "modified", additions: 6, deletions: 3, binary: false, truncated: false,
@@ -309,6 +310,50 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     }
     case "side.close":
       return null;
+    case "ship.status": {
+      const t = findTask(p.taskId);
+      return {
+        gh: "ready",
+        repos: t.repos.map((r, i) => {
+          const name = repos.find((x) => x.id === r.repoId)?.name ?? r.repoId;
+          const shipped = shippedRepos.has(`${t.id}:${r.repoId}`);
+          return {
+            repoId: r.repoId, name, folder: name, branch: t.branch || null, base: r.baseBranch,
+            uncommitted: i === 0 && !shipped ? 3 : 0, commits: i === 0 ? 2 : 0, unpushed: i === 0 && !shipped ? 2 : 0,
+            files: i === 0 ? 4 : 0, additions: i === 0 ? 11 : 0, deletions: i === 0 ? 5 : 0,
+            remote: "git@github.com:you/" + name + ".git",
+            pr: shipped ? { number: 128, url: "https://github.com/you/" + name + "/pull/128", state: "draft", title: "Round the checkout total once" } : null,
+            error: null,
+          };
+        }),
+      };
+    }
+    case "ship.draft":
+      return new Promise((r) => setTimeout(r, 1200)).then(() => (p.repoIds as string[]).map((repoId) => ({
+        repoId,
+        commit: "Round the cart total once, at the end",
+        title: "Round the checkout total once",
+        body: "Rounding each line added up to a cent too much on some carts, so the total is now rounded once at the end.\n\n- `cartTotal` sums unrounded prices, then rounds\n- Test for the three-item case from PAY-412",
+      })));
+    case "ship.run": {
+      const t = findTask(p.taskId);
+      const items = p.items as { repoId: string; draft: boolean }[];
+      const ev = (repoId: string, step: string) => void emit("daemon-event", { event: "ship", taskId: t.id, repoId, step });
+      return (async () => {
+      const out = [];
+      for (const it of items) {
+        for (const step of ["commit", "push", "pr"]) {
+          ev(it.repoId, step);
+          await new Promise((r) => setTimeout(r, 700));
+        }
+        ev(it.repoId, "done");
+        shippedRepos.add(`${t.id}:${it.repoId}`);
+        const name = repos.find((x) => x.id === it.repoId)?.name ?? it.repoId;
+        out.push({ repoId: it.repoId, ok: true, committed: true, pushed: true, pr: { number: 128, url: "https://github.com/you/" + name + "/pull/128", state: it.draft ? "draft" : "open", title: "Round the checkout total once" }, note: null, error: null });
+      }
+      return out;
+      })();
+    }
     case "editor.open":
       console.info("[preview] open in VS Code", JSON.stringify(p));
       return null;

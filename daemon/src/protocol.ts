@@ -24,7 +24,7 @@ export const TMUX_SOCKET = "agent-orchestrator";
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 22;
+export const PROTOCOL_VERSION = 23;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -364,7 +364,80 @@ export type Event =
   | { event: "side"; sideId: string; kind: "stream"; stream: unknown }
   | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
   | { event: "side"; sideId: string; kind: "done"; error: string | null }
-  | { event: "side"; sideId: string; kind: "ended" };
+  | { event: "side"; sideId: string; kind: "ended" }
+  /** Ship (ship.ts): a repo's step starting, or it finishing. */
+  | { event: "ship"; taskId: string; repoId: string; step: ShipStep };
+
+// ── Ship: commit, push, pull request (ship.ts) ──────────────────────────────
+
+/** gh: installed and logged in, not installed, or not logged in. */
+export type GhState = "ready" | "missing" | "logged-out";
+
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "open" | "draft" | "merged" | "closed";
+  title: string;
+}
+
+/** A repo of a task, as Ship sees it. */
+export interface ShipRepo {
+  repoId: string;
+  name: string;
+  /** The worktree's folder in the task's folder. */
+  folder: string;
+  /** null: no branch yet (no changes). */
+  branch: string | null;
+  base: string;
+  /** Files with uncommitted changes (or new). */
+  uncommitted: number;
+  /** Commits on the branch since it left the base. */
+  commits: number;
+  /** Commits not pushed yet. */
+  unpushed: number;
+  files: number;
+  additions: number;
+  deletions: number;
+  /** origin's URL; null: nowhere to push. */
+  remote: string | null;
+  pr: PullRequest | null;
+  error: string | null;
+}
+
+export interface ShipStatus {
+  gh: GhState;
+  repos: ShipRepo[];
+}
+
+export interface ShipDraft {
+  repoId: string;
+  commit: string;
+  title: string;
+  body: string;
+}
+
+/** What to ship for one repo, as the user left it in the dialog. */
+export interface ShipItem {
+  repoId: string;
+  /** For uncommitted changes (ignored if there are none). */
+  commitMessage: string | null;
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+}
+
+export type ShipStep = "commit" | "push" | "pr" | "done" | "failed";
+
+export interface ShipResult {
+  repoId: string;
+  ok: boolean;
+  committed: boolean;
+  pushed: boolean;
+  pr: PullRequest | null;
+  note: string | null;
+  error: string | null;
+}
 
 // ── Side panel: changes and files (workspace.ts) ────────────────────────────
 

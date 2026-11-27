@@ -216,7 +216,62 @@ export type DaemonEvent =
   | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
   | { event: "side"; sideId: string; kind: "done"; error: string | null }
   | { event: "side"; sideId: string; kind: "ended" }
+  | { event: "ship"; taskId: string; repoId: string; step: ShipStep }
   | { event: "disconnected" };
+
+// ── Ship (mirrors daemon/src/protocol.ts) ──
+
+export type GhState = "ready" | "missing" | "logged-out";
+export interface PullRequest {
+  number: number;
+  url: string;
+  state: "open" | "draft" | "merged" | "closed";
+  title: string;
+}
+export interface ShipRepo {
+  repoId: string;
+  name: string;
+  folder: string;
+  branch: string | null;
+  base: string;
+  uncommitted: number;
+  commits: number;
+  unpushed: number;
+  files: number;
+  additions: number;
+  deletions: number;
+  remote: string | null;
+  pr: PullRequest | null;
+  error: string | null;
+}
+export interface ShipStatus {
+  gh: GhState;
+  repos: ShipRepo[];
+}
+export interface ShipDraft {
+  repoId: string;
+  commit: string;
+  title: string;
+  body: string;
+}
+export interface ShipItem {
+  repoId: string;
+  commitMessage: string | null;
+  title: string;
+  body: string;
+  base: string;
+  draft: boolean;
+}
+export type ShipStep = "commit" | "push" | "pr" | "done" | "failed";
+export interface ShipResult {
+  repoId: string;
+  ok: boolean;
+  committed: boolean;
+  pushed: boolean;
+  pr: PullRequest | null;
+  note: string | null;
+  error: string | null;
+}
 
 // ── Side panel (mirrors daemon/src/protocol.ts) ──
 

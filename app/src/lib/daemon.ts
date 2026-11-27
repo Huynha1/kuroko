@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipDraft, ShipItem, ShipResult, ShipStatus, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -17,6 +17,12 @@ export const daemon = {
   taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
   listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
   readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),
+  /** Ship: each repo's changes, what's pushed, and its pull request. */
+  shipStatus: (taskId: string) => request<ShipStatus>("ship.status", { taskId }),
+  /** Commit message and PR title/description per repo, drafted by a small model. */
+  shipDraft: (taskId: string, repoIds: string[]) => request<ShipDraft[]>("ship.draft", { taskId, repoIds }),
+  /** Commit, push and open (or update) the pull requests; steps arrive as `ship` events. */
+  shipRun: (taskId: string, items: ShipItem[]) => request<ShipResult[]>("ship.run", { taskId, items }),
   /** Opens a file of the task's folder (at a line) or a folder in VS Code. */
   openInEditor: (taskId: string, path: string, line?: number) => request<null>("editor.open", { taskId, path, line }),
   openRepoInEditor: (repoId: string) => request<null>("editor.open", { repoId }),
