@@ -63,7 +63,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘⇧D", "Split down"],
       ["⌘⇧↩", "Maximize or restore the pane"],
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
-      ["⌘;", "Open or close the side panel"],
+      ["⌘;", "Open or close the side panel (in it, ⌘T adds a tab and ⌘W closes one)"],
       ["⌘⇧;", "Side chat in the side panel (again: close it)"],
       ["⌘⇧G", "Changes in the side panel (again: close it)"],
       ["⌘⇧F", "Files in the side panel (again: close it)"],

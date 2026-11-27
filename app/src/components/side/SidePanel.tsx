@@ -34,6 +34,19 @@ export function SidePanel({
   const panel = usePanel(task.id);
   const add = (kind: SideKind) => openSideTab(task.id, kind, kind === "chat");
   const zoom = useSideZoom();
+  // The list shown with nothing open: its keys work while the panel has focus (and the + menu is closed).
+  const focusedRef = useRef(focused);
+  focusedRef.current = focused;
+  const emptyRef = useRef(panel.tabs.length === 0);
+  emptyRef.current = panel.tabs.length === 0;
+  const listKeys = useListKeys(add, () => focusedRef.current && emptyRef.current && !menuOpen);
+  // Showing the list (opened empty, or its last tab closed): the keyboard comes here,
+  // so Enter picks from it rather than landing in a chat's message box.
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (panel.tabs.length === 0) requestAnimationFrame(() => root.current?.focus());
+  }, [panel.tabs.length]);
+
   // The % shows for a moment when it changes (like a pane's zoom).
   const [zoomShown, setZoomShown] = useState<{ zoom: number; n: number } | null>(null);
   const first = useRef(true);
@@ -48,7 +61,7 @@ export function SidePanel({
   }, [zoom]);
 
   return (
-    <div data-side-panel className={cn("group/tabset flex h-full min-w-0 flex-col bg-background", focused && "is-focused")}>
+    <div ref={root} tabIndex={-1} data-side-panel className={cn("group/tabset flex h-full min-w-0 flex-col bg-background outline-none", focused && "is-focused")}>
       {/* The tab bar, like a pane's. */}
       <div className="flex h-8 shrink-0 items-stretch border-b bg-sidebar">
         <div className="flex min-w-0 flex-initial items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
@@ -78,17 +91,7 @@ export function SidePanel({
           // Nothing open: what it can show, like Claude's side panel.
           <div className="flex h-full items-center justify-center duration-200 animate-in fade-in-0">
             <div className="w-64">
-              {SIDE_ITEMS.map((item) => (
-                <button
-                  key={item.kind}
-                  onClick={() => add(item.kind)}
-                  className="flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-muted"
-                >
-                  <item.icon className="size-4 text-muted-foreground" />
-                  <span className="flex-1">{item.label}</span>
-                  {item.keys && <kbd className="text-xs text-muted-foreground">{item.keys}</kbd>}
-                </button>
-              ))}
+              <ItemList index={listKeys.index} onHover={listKeys.setIndex} onPick={add} />
             </div>
           </div>
         )}
@@ -143,34 +146,127 @@ function Tab({ tab, selected, taskId, index }: { tab: SideTab; selected: boolean
   );
 }
 
+/** The + menu is open (then the panel's own list leaves the keys to it). */
+let menuOpen = false;
+
 function AddMenu({ onAdd }: { onAdd: (kind: SideKind) => void }) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpenState] = useState(false);
+  const keys = useListKeys(
+    (kind) => {
+      setOpen(false);
+      onAdd(kind);
+    },
+    undefined,
+    () => setOpen(false),
+  );
+  const setOpen = (o: boolean) => {
+    menuOpen = o;
+    keys.setActive(o);
+    setOpenState(o);
+  };
+  // ⌘T while the panel has focus opens it. Keys work from that moment, before it has drawn.
+  useEffect(() => {
+    const show = () => setOpen(true);
+    window.addEventListener("ao:side-add", show);
+    return () => window.removeEventListener("ao:side-add", show);
+  }); // eslint-disable-line react-hooks/exhaustive-deps
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button className={TOOLBAR_BUTTON} title="Add to the side panel">
+        <button className={TOOLBAR_BUTTON} title="Add to the side panel (⌘T)">
           <Plus className="size-4" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 gap-0 p-1">
-        {SIDE_ITEMS.map((item) => (
-          <button
-            key={item.kind}
-            onClick={() => {
-              setOpen(false);
-              onAdd(item.kind);
-            }}
-            className="flex w-full items-start gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
-          >
-            <item.icon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm">{item.label}</span>
-              <span className="block text-xs text-muted-foreground">{item.hint}</span>
-            </span>
-            {item.keys && <kbd className="mt-0.5 shrink-0 text-xs text-muted-foreground">{item.keys}</kbd>}
-          </button>
-        ))}
+      <PopoverContent align="start" className="w-64 gap-0 p-1" onOpenAutoFocus={(e) => e.preventDefault()}>
+        <ItemList index={keys.index} onHover={keys.setIndex} onPick={keys.pick} withHints />
       </PopoverContent>
     </Popover>
+  );
+}
+
+/**
+ * Keys for a list of the side panel's choices, listening from the moment it's
+ * made active (not after it draws, so a key pressed right after ⌘T counts):
+ * ↑ ↓ or Tab / ⇧Tab move the highlight (wrapping), Enter picks.
+ */
+function useListKeys(onPick: (kind: SideKind) => void, shouldListen?: () => boolean, onEscape?: () => void) {
+  const [index, setIndexState] = useState(0);
+  const indexRef = useRef(0);
+  const active = useRef(false);
+  const pickRef = useRef(onPick);
+  pickRef.current = onPick;
+  const listenRef = useRef(shouldListen);
+  listenRef.current = shouldListen;
+  const escapeRef = useRef(onEscape);
+  escapeRef.current = onEscape;
+  const setIndex = (i: number) => {
+    indexRef.current = i;
+    setIndexState(i);
+  };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(active.current || listenRef.current?.()) || e.metaKey || e.ctrlKey || e.altKey) return;
+      const n = SIDE_ITEMS.length;
+      const by = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey) ? -1 : 0;
+      if (by) {
+        indexRef.current = (indexRef.current + by + n) % n;
+        setIndexState(indexRef.current);
+      } else if (e.key === "Enter") pickRef.current(SIDE_ITEMS[indexRef.current].kind);
+      else if (e.key === "Escape" && escapeRef.current) escapeRef.current();
+      else return;
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+  return {
+    index,
+    setIndex,
+    pick: (kind: SideKind) => pickRef.current(kind),
+    setActive: (on: boolean) => {
+      active.current = on;
+      if (on) setIndex(0);
+    },
+  };
+}
+
+function ItemList({
+  index,
+  onHover,
+  onPick,
+  withHints,
+}: {
+  index: number;
+  onHover: (i: number) => void;
+  onPick: (kind: SideKind) => void;
+  withHints?: boolean;
+}) {
+  return (
+    <div role="listbox">
+      {SIDE_ITEMS.map((item, i) => (
+        <button
+          key={item.kind}
+          role="option"
+          aria-selected={i === index}
+          data-side-item
+          tabIndex={-1}
+          onClick={() => onPick(item.kind)}
+          onMouseEnter={() => onHover(i)}
+          className={cn(
+            "flex w-full gap-2.5 rounded-md px-2 text-left transition-colors outline-none",
+            i === index && "bg-muted",
+            withHints ? "items-start py-1.5" : "items-center py-2 text-sm",
+          )}
+        >
+          <item.icon className={cn("size-4 shrink-0 text-muted-foreground", withHints && "mt-0.5")} />
+          <span className="min-w-0 flex-1">
+            <span className={cn("block", withHints && "text-sm")}>{item.label}</span>
+            {withHints && <span className="block text-xs text-muted-foreground">{item.hint}</span>}
+          </span>
+          {item.keys && <kbd className={cn("shrink-0 text-xs text-muted-foreground", withHints && "mt-0.5")}>{item.keys}</kbd>}
+        </button>
+      ))}
+    </div>
   );
 }

@@ -17,7 +17,7 @@ import { TaskHeader } from "@/components/TaskParts";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { SidePanel } from "@/components/side/SidePanel";
-import { panelOf, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
+import { closeSideTab, panelOf, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
@@ -717,6 +717,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         handled();
         const last = closedChatsRef.current[0];
         if (last) reopenChat(last);
+      } else if (code === "KeyT" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
+        // In the side panel: its + menu (pick with the arrows or Tab, then Enter).
+        handled();
+        window.dispatchEvent(new CustomEvent("ao:side-add"));
+      } else if (code === "KeyW" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
+        // In the side panel: close its tab (a side chat ends), leaving the list if it was the last.
+        handled();
+        const p = panelOf(task.id);
+        if (p.active) closeSideTab(task.id, p.active);
       } else if (code === "KeyT" && !shift && !alt) {
         handled();
         const kind = focusedTabKind();
