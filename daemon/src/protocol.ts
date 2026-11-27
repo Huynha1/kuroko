@@ -19,7 +19,7 @@ export const PROJECTS_DIR = join(STATE_DIR, "projects");
 /** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
 export const TMUX_SOCKET = "agent-orchestrator";
 
-export const PROTOCOL_VERSION = 14;
+export const PROTOCOL_VERSION = 20;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -27,7 +27,8 @@ export const NEW_CHAT_TITLE = "New chat";
 /** Completed tasks delete themselves this long after being marked completed. */
 export const COMPLETED_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 
-export type TaskStatus = "running" | "needs_approval" | "idle" | "done" | "error";
+/** "queued": an agent is waiting for a free slot (Settings → Claude caps how many run at once). */
+export type TaskStatus = "running" | "needs_approval" | "queued" | "idle" | "done" | "error";
 
 /** The user's workflow label for a task (separate from the agent's status). */
 export const TASK_LABELS = ["in-progress", "in-review", "blocked", "done"] as const;
@@ -103,7 +104,8 @@ export interface Task {
 }
 
 /** What one chat's agent is doing. A task's status is worked out from its chats. */
-export type ChatStatus = "idle" | "running" | "needs_approval" | "error";
+/** "queued": a message is waiting for a free slot, because the cap on running agents is reached. */
+export type ChatStatus = "idle" | "running" | "needs_approval" | "queued" | "error";
 
 /**
  * One chat tab: its own Claude session, run through the Agent SDK in the task
@@ -134,6 +136,8 @@ export interface Chat {
    * the terminal (tmux session) it runs in. The app doesn't send to it meanwhile.
    */
   terminal: string | null;
+  /** The terminal was opened just for this chat: the app closes its tab when the chat comes back. */
+  terminalOwned?: boolean;
   createdAt: string;
   updatedAt: string;
 }
@@ -214,6 +218,35 @@ export interface AgentSettings {
    * close to the model's full window (about 1M for Opus).
    */
   compactAt: number | null;
+  /** New chats start with these (null: Claude Code's own default). */
+  defaultModel: string | null;
+  defaultEffort: Effort | null;
+  defaultMode: ChatMode;
+  /** At most this many agents work at once; more wait their turn. null = no cap. */
+  maxRunning: number | null;
+}
+
+/** An MCP server as a chat's Claude Code sees it (/mcp). */
+export interface McpServer {
+  name: string;
+  status: "connected" | "failed" | "needs-auth" | "pending" | "disabled";
+  error: string | null;
+  /** Where it's configured: user, project, local, plugin, … */
+  scope: string | null;
+  /** Its URL, or the command it runs. */
+  target: string | null;
+  tools: number;
+}
+
+/** The Claude login agents run with, as Claude Code reports it. */
+export interface ClaudeAccount {
+  /** e.g. "Claude Pro", "API key", "Amazon Bedrock". */
+  method: string;
+  email: string | null;
+  organization: string | null;
+  /** "pro", "max", ... when signed in with a Claude plan. */
+  plan: string | null;
+  at: string;
 }
 
 export interface Snapshot {
@@ -227,6 +260,8 @@ export interface Snapshot {
   naming: string[];
   /** The Claude plan's usage limits; null when unknown or not on a plan (e.g. an API key). */
   planLimits: PlanLimits | null;
+  /** Who agents run as; null until Claude Code has been asked (shortly after start). */
+  account: ClaudeAccount | null;
   settings: AgentSettings;
 }
 
@@ -295,6 +330,8 @@ export interface ChatCommand {
   description: string;
   argumentHint: string;
   aliases?: string[];
+  /** Claude Code's own command; others are skills (yours, a project's or a plugin's). */
+  builtin?: boolean;
 }
 
 export interface RepoInfo {

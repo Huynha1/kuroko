@@ -180,6 +180,21 @@ export function BrowserView({
     };
   }, [browserId, hasPage]);
 
+  // The workspace asks for keyboard focus here after a tab switch (see focusTabset).
+  useEffect(() => {
+    const el = slotRef.current;
+    if (!el || !isNative()) return;
+    // Two frames: the view is shown by the next visibility check, and a hidden one can't take focus.
+    const focusPage = () =>
+      requestAnimationFrame(() =>
+        requestAnimationFrame(() => {
+          if (opened.current) void invoke("browser_focus", { id: instance.current }).catch(() => {});
+        }),
+      );
+    el.addEventListener("ao:focus-page", focusPage);
+    return () => el.removeEventListener("ao:focus-page", focusPage);
+  }, []);
+
   // Keep it over the page area, and hidden whenever the area isn't really
   // visible: hidden tab, collapsed pane, a tab drag, an overlapping menu or dialog.
   useEffect(() => {
@@ -336,7 +351,7 @@ export function BrowserView({
       </div>
 
       {/* The page area. In the app the native page sits exactly over this box. */}
-      <div ref={slotRef} className="relative min-h-0 flex-1 bg-background">
+      <div ref={slotRef} data-browser-page="" className="relative min-h-0 flex-1 bg-background">
         {!hasPage ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
             <Globe className="size-8 text-muted-foreground/50" />

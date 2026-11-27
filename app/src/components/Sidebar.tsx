@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, Search, Settings, Settings2, X } from "lucide-react";
+import { ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -123,6 +123,59 @@ export function Sidebar({
   }, []);
 
   // Project groups the user folded away in the All tasks view.
+  // Dragging a task onto a project's group moves it there ("none": out of any project).
+  // Done with pointer events, not HTML drag and drop: Tauri's own file-drop handling
+  // (used to attach files in chats) keeps HTML drag events from reaching the page.
+  const [dragged, setDragged] = useState<Task | null>(null);
+  const [dropOn, setDropOn] = useState<string | null>(null);
+  const [dragAt, setDragAt] = useState<{ x: number; y: number } | null>(null);
+  const startDrag = (e: React.PointerEvent, task: Task) => {
+    if (e.button !== 0 || !byProject) return;
+    const from = { x: e.clientX, y: e.clientY };
+    let moving = false;
+    let target: string | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!moving && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 5) return;
+      if (!moving) {
+        moving = true;
+        setDragged(task);
+        document.documentElement.classList.add("no-select");
+      }
+      setDragAt({ x: ev.clientX, y: ev.clientY });
+      const zone = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>("[data-drop-project]");
+      const key = zone?.dataset.dropProject ?? null;
+      target = key && key !== (task.projectId ?? "none") ? key : null;
+      setDropOn(target);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (!moving) return;
+      document.documentElement.classList.remove("no-select");
+      // The release would also click the task: swallow that one click.
+      // (Released elsewhere, there's no click: the listener goes after this event.)
+      const swallow = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      setDragged(null);
+      setDropOn(null);
+      setDragAt(null);
+      if (target) {
+        const projectId = target === "none" ? null : target;
+        void daemon.setTaskProject(task.id, projectId).catch((err) => onError(errorText(err)));
+      }
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const dropZone = (projectId: string | null) => {
+    const key = projectId ?? "none";
+    return {
+      "data-drop-project": key,
+      className: cn("rounded-md transition-colors duration-150", dropOn === key && "bg-sky-500/10 ring-1 ring-sky-500/60"),
+    };
+  };
+
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
       return new Set(JSON.parse(localStorage.getItem(COLLAPSED_KEY) ?? "[]") as string[]);
@@ -186,9 +239,12 @@ export function Sidebar({
     return (
     <li
       key={task.id}
+      // Only while the sidebar shows projects: drop it on one to move the task there.
+      onPointerDown={(e) => startDrag(e, task)}
       className={cn(
         "group/task relative",
         done && "opacity-60 transition-opacity hover:opacity-100",
+        dragged?.id === task.id && "opacity-40",
       )}
     >
       <TaskMenu
@@ -205,7 +261,7 @@ export function Sidebar({
           title={wait ? WAIT[wait].label : statusLabel(task.status)}
           className={cn(
             // On hover the title makes room for the label button instead of running under it.
-            !done && "group-hover/task:pr-8",
+            done ? "pr-10" : "group-hover/task:pr-8",
             "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-200 hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
             selection?.kind === "task" && selection.id === task.id && "bg-sidebar-accent text-sidebar-accent-foreground",
             // Waiting on you: hard to miss.
@@ -224,6 +280,7 @@ export function Sidebar({
             {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
             {task.status === "running" && <span className="shimmer-text mt-0.5 block text-[11px]">Working…</span>}
+            {task.status === "queued" && <span className="mt-0.5 block text-[11px] text-muted-foreground">Waiting for a free slot</span>}
             {(task.label || task.repos.length > 0) && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
                 {task.label && <LabelPill label={task.label} />}
@@ -237,7 +294,17 @@ export function Sidebar({
           </span>
         </button>
       </TaskMenu>
-      {!done && <LabelQuickPicker task={task} onError={onError} className="absolute top-1 right-1" />}
+      {done ? (
+        <button
+          title="Reopen"
+          onClick={() => void daemon.setTaskCompleted(task.id, false).catch((err) => onError(errorText(err)))}
+          className="absolute top-1/2 right-1.5 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+        >
+          <RotateCcw className="size-4" />
+        </button>
+      ) : (
+        <LabelQuickPicker task={task} onError={onError} className="absolute top-1 right-1" />
+      )}
     </li>
   );
   };
@@ -352,12 +419,22 @@ export function Sidebar({
               </p>
             )}
 
+            {/* The task being dragged, following the pointer. */}
+            {dragged && dragAt && (
+              <div
+                className="pointer-events-none fixed z-50 max-w-56 truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
+                style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
+              >
+                {dragged.title}
+              </div>
+            )}
+
             {/* All tasks: grouped by project */}
             <div className="space-y-2">
               {projectGroups.map(({ project, tasks: groupTasks }) => {
                 const isCollapsed = collapsed.has(project.id) && !q; // searching shows every match
                 return (
-                  <div key={project.id}>
+                  <div key={project.id} {...dropZone(project.id)}>
                     <ProjectMenu
                       project={project}
                       taskCount={allTasks.filter((t) => t.projectId === project.id).length}
@@ -412,8 +489,9 @@ export function Sidebar({
                 );
               })}
 
-              {looseTasks.length > 0 && (
-                <div>
+              {/* While a task in a project is dragged, this is where it goes to leave it. */}
+              {(looseTasks.length > 0 || (dragged?.projectId && projectGroups.length > 0)) && (
+                <div {...dropZone(null)}>
                   {projectGroups.length > 0 && (
                     <div className="flex h-7 items-center gap-1 px-1 text-xs font-medium text-muted-foreground">
                       <span className="pl-1">No project</span>
@@ -627,6 +705,7 @@ function RailButton({ title, onClick, children }: { title: string; onClick: () =
 /** A task's state at a glance: a spinner while an agent works (waiting tasks use WaitIcon). */
 function TaskStatusIcon({ status }: { status: Task["status"] }) {
   if (status === "running") return <Loader2 className="mt-0.5 size-3.5 shrink-0 animate-spin text-sky-400" />;
+  if (status === "queued") return <Clock className="mt-0.5 size-3.5 shrink-0 text-sky-400/70" />;
   return (
     <span className="flex size-3.5 shrink-0 items-center justify-center">
       <StatusDot status={status} className="mt-1.5" />

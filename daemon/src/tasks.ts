@@ -18,7 +18,7 @@ import { basename, dirname, join, resolve, sep } from "node:path";
 import * as chats from "./chats.ts";
 import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
-import { EXTRA_SEPARATOR, errorMessage, git, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxSessionNames } from "./exec.ts";
+import { EXTRA_SEPARATOR, errorMessage, git, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames } from "./exec.ts";
 import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
@@ -531,6 +531,22 @@ export async function createTerminal(taskId: string): Promise<string> {
   const session = `${task.tmuxSession}${EXTRA_SEPARATOR}${n}`;
   await startSession(task, session);
   return session;
+}
+
+/**
+ * A terminal to continue a chat in: the task's first terminal sitting idle at a
+ * prompt, else a new one. `created` says whether it was opened just for this.
+ */
+export async function terminalForHandoff(taskId: string): Promise<{ session: string; created: boolean }> {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  // Not one another chat was handed to: closing that chat's terminal would end this one.
+  const taken = new Set(db.chatsOfTask(taskId).map((c) => c.terminal).filter(Boolean));
+  for (const session of await taskSessions(task)) {
+    if (taken.has(session)) continue;
+    if ((await tmuxHasSession(session)) && (await tmuxIsIdle(session))) return { session, created: false };
+  }
+  return { session: await createTerminal(taskId), created: true };
 }
 
 /**

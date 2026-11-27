@@ -206,6 +206,15 @@ pub async fn browser_focus(browsers: tauri::State<'_, Browsers>, id: String) -> 
     browsers.get(&id)?.set_focus().map_err(|e| e.to_string())
 }
 
+/// Gives keyboard focus back to the app's own page. A hidden browser keeps macOS's
+/// keyboard focus, so after switching away from one, keys would go nowhere.
+#[tauri::command]
+pub async fn browser_unfocus(app: AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    let main = app.get_webview("main").ok_or("main webview not found")?;
+    main.set_focus().map_err(|e| e.to_string())
+}
+
 /// Hides first: a native view must never stay on screen, even if closing it fails.
 fn shut(webview: Webview) {
     let _ = webview.hide();

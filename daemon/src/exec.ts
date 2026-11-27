@@ -74,3 +74,51 @@ export async function taskSessions(task: Task): Promise<string[]> {
   const names = (await tmuxSessionNames()).filter((s) => isTaskSession(task, s));
   return names.includes(task.tmuxSession) ? names : [task.tmuxSession, ...names];
 }
+
+/** Shells, as tmux reports a pane's foreground command: the terminal is idle at a prompt. */
+const SHELL = /^-?(zsh|bash|fish|sh|dash|tmux)$/;
+
+/** True when the terminal is just sitting at a shell prompt (nothing running in it). */
+export async function tmuxIsIdle(session: string): Promise<boolean> {
+  const cmd = await tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_current_command}").catch(() => "");
+  return SHELL.test(cmd.trim());
+}
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Types a command into a terminal once its tab has attached (or after a few
+ * seconds regardless). A new tmux session starts at 80 columns until a tab
+ * attaches; a program started before that prints at 80 columns for good.
+ */
+export async function runWhenAttached(session: string, command: string) {
+  for (let i = 0; i < 50; i++) {
+    const n = await tmux("display-message", "-p", "-t", `=${session}:`, "#{session_attached}").catch(() => "0");
+    if (Number(n.trim()) > 0) {
+      await sleep(250); // let the tab resize the window first
+      break;
+    }
+    await sleep(100);
+  }
+  await tmux("send-keys", "-t", `=${session}:`, "-l", "--", command);
+  await tmux("send-keys", "-t", `=${session}:`, "Enter");
+}
+
+/**
+ * Ends whatever runs in the terminal (e.g. Claude Code), leaving its shell:
+ * SIGTERM to the shell's children, then SIGKILL if they're still there after 3s.
+ */
+export async function tmuxEndForeground(session: string) {
+  if (await tmuxIsIdle(session)) return;
+  const pid = (await tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_pid}").catch(() => "")).trim();
+  if (!/^\d+$/.test(pid)) return;
+  const kill = (signal: string) =>
+    new Promise<void>((resolve) => execFile("pkill", [`-${signal}`, "-P", pid], () => resolve()));
+  await kill("TERM");
+  for (let i = 0; i < 30; i++) {
+    await sleep(100);
+    if (await tmuxIsIdle(session)) return;
+  }
+  await kill("KILL");
+  await sleep(200);
+}

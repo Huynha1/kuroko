@@ -42,7 +42,7 @@ function animateSidebar() {
 }
 
 export default function App() {
-  const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError, settings: agentSettings } = useDaemonState();
+  const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError, settings: agentSettings, account } = useDaemonState();
   const [selection, setSelection] = useState<Selection>(null);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);
@@ -219,6 +219,7 @@ export default function App() {
           <SettingsView
             connection={connection}
             agentSettings={agentSettings}
+            account={account}
             section={settings.section}
             closing={!!settings.closing}
             onBack={closeSettings}

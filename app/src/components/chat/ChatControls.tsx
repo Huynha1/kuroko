@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, Loader2 } from "lucide-react";
+import { Check, ChevronDown, Loader2, SquareTerminal, Star } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
+import { usePickerModels } from "@/lib/modelList";
 import type { Chat, ChatMode, ChatModel, Effort } from "@/types";
 
 /** The modes in Claude's order, with what each means. */
@@ -13,7 +14,7 @@ export const MODES: { value: ChatMode; label: string; description: string }[] = 
   { value: "plan", label: "Plan", description: "Create a plan before making changes" },
 ];
 
-const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
+export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
 /** "claude-opus-5-5" → "Opus 5.5"; "claude-haiku-4-5-20251001" → "Haiku 4.5"; aliases capitalised. */
 export function modelName(id: string): string {
@@ -31,9 +32,12 @@ export function modelName(id: string): string {
 export function ChatControls({
   chat,
   activeModel,
+  onOpenInTerminal,
   onError,
 }: {
   chat: Chat;
+  /** Continue the chat in Claude Code in a terminal tab. */
+  onOpenInTerminal?: () => void;
   /** The model the session reported it's running (from its start message), if known. */
   activeModel: string | null;
   onError: (m: string) => void;
@@ -50,9 +54,12 @@ export function ChatControls({
       .finally(() => (loading.current = false));
   };
   useEffect(() => setModels(null), [chat.id]);
+  // Only the models ticked in Settings, plus this chat's own.
+  const pickerModels = usePickerModels(models, chat.model ?? "default");
 
   const fail = (err: unknown) => onError(errorText(err));
-  const current = models?.find((m) => m.value === (chat.model ?? "default"));
+  // Custom models (Settings → Claude → Models) are only in the picker's list.
+  const current = [...(models ?? []), ...(pickerModels ?? [])].find((m) => m.value === (chat.model ?? "default"));
   const modelLabel = chat.model
     ? (current?.displayName ?? modelName(chat.model))
     : activeModel
@@ -64,29 +71,28 @@ export function ChatControls({
 
   return (
     <div className="flex items-center justify-end gap-0.5 text-xs">
-      <Picker
-        title="Model"
-        trigger={modelLabel}
-        onOpen={loadModels}
-        loading={!models}
-        options={(models ?? []).map((m) => ({ value: m.value, label: m.displayName, description: m.description }))}
-        value={chat.model ?? "default"}
-        onPick={(v) => void daemon.setChatModel(chat.id, v === "default" ? null : v).catch(fail)}
-      />
-      {(!efforts || efforts.length > 0) && (
-        <Picker
-          title="Effort"
-          trigger={chat.effort ? EFFORT_LABELS[chat.effort] : "Default effort"}
-          onOpen={loadModels}
-          loading={!models}
-          options={[
-            { value: "", label: "Default", description: "The model's own default" },
-            ...(efforts ?? []).map((e) => ({ value: e, label: EFFORT_LABELS[e] })),
-          ]}
-          value={chat.effort ?? ""}
-          onPick={(v) => void daemon.setChatEffort(chat.id, (v || null) as Effort | null).catch(fail)}
-        />
+      {onOpenInTerminal && (
+        <button
+          onClick={onOpenInTerminal}
+          disabled={!chat.sessionId || ["running", "needs_approval", "queued"].includes(chat.status)}
+          title={chat.sessionId ? "Open in terminal: continue this chat in Claude Code (/terminal)" : "Open in terminal (after the first message)"}
+          className="mr-auto flex h-6 items-center gap-1 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+        >
+          <SquareTerminal className="size-3.5" />
+          Terminal
+        </button>
       )}
+      <ModelPicker
+        models={pickerModels}
+        loading={!models}
+        onOpen={loadModels}
+        model={chat.model ?? "default"}
+        modelLabel={modelLabel}
+        effort={chat.effort}
+        currentEfforts={efforts}
+        onPickModel={(v) => void daemon.setChatModel(chat.id, v === "default" ? null : v).catch(fail)}
+        onPickEffort={(e) => void daemon.setChatEffort(chat.id, e).catch(fail)}
+      />
       <Picker
         title="Mode"
         trigger={mode.label}
@@ -189,7 +195,9 @@ function Picker({
               key={o.value || "default"}
               disabled={o.disabled}
               onClick={() => pick(o)}
-              className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted disabled:pointer-events-none disabled:opacity-40"
+              // Keyboard focus shows as the same soft highlight as hover: the browser's own outline
+              // was clipped by the scrolling list and drew a lopsided ring.
+              className="flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left transition-colors outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-1 focus-visible:ring-sky-500/40 focus-visible:ring-inset disabled:pointer-events-none disabled:opacity-40"
             >
               <span className="min-w-0 flex-1">
                 <span className="block text-sm">{o.label}</span>
@@ -206,6 +214,183 @@ function Picker({
           )}
         </div>
         {footer && <div className="mt-1 border-t px-2 pt-1.5 pb-0.5 text-[10px] text-muted-foreground">{footer}</div>}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A small Claude mark for the model picker (a generic eight-ray spark in Claude's orange). */
+export function ClaudeMark({ className }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={cn("size-3.5 shrink-0", className)} aria-hidden>
+      <g stroke="#D97757" strokeWidth="2.6" strokeLinecap="round">
+        {[0, 45, 90, 135].map((a) => (
+          <line key={a} x1="12" y1="2.5" x2="12" y2="21.5" transform={`rotate(${a} 12 12)`} />
+        ))}
+      </g>
+    </svg>
+  );
+}
+
+/**
+ * Model and reasoning effort in one picker (like T3 Code): models on the left
+ * (searchable, ⌘1–⌘9), the chosen model's effort levels on the right. Picking a
+ * model keeps it open so the effort can follow; picking an effort closes it.
+ */
+function ModelPicker({
+  models,
+  loading,
+  onOpen,
+  model,
+  modelLabel,
+  effort,
+  currentEfforts,
+  onPickModel,
+  onPickEffort,
+}: {
+  models: (ChatModel & { favorite?: boolean })[] | null;
+  loading: boolean;
+  onOpen: () => void;
+  model: string;
+  modelLabel: string;
+  effort: Effort | null;
+  /** The chosen model's effort levels (empty: it has none, e.g. Haiku). */
+  currentEfforts: string[] | undefined;
+  onPickModel: (value: string) => void;
+  onPickEffort: (effort: Effort | null) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const [filter, setFilter] = useState("");
+  const search = useRef<HTMLInputElement>(null);
+  const hasFavorites = !!models?.some((m) => m.favorite);
+  // Favourites or every model switched on (Settings → Claude → Models); opens on favourites if there are any.
+  const [tab, setTab] = useState<"favorites" | "all">("all");
+  const q = filter.trim().toLowerCase();
+  const shown = (models ?? [])
+    .filter((m) => tab === "all" || !hasFavorites || m.favorite)
+    .filter((m) => !q || m.displayName.toLowerCase().includes(q) || m.value.toLowerCase().includes(q));
+  const efforts = (currentEfforts ?? []) as Effort[];
+  const row =
+    "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors outline-none hover:bg-muted focus-visible:bg-muted focus-visible:ring-1 focus-visible:ring-sky-500/40 focus-visible:ring-inset";
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        setFilter("");
+        if (o) {
+          onOpen();
+          setTab(hasFavorites ? "favorites" : "all");
+        }
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          title="Model and reasoning effort"
+          className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
+        >
+          <ClaudeMark />
+          <span className="truncate">{modelLabel}</span>
+          {effort && <span className="text-muted-foreground/70">{EFFORT_LABELS[effort]}</span>}
+          <ChevronDown className="size-3 shrink-0 opacity-60" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        side="top"
+        align="end"
+        className="flex w-[32rem] max-w-[calc(100vw-2rem)] flex-row items-stretch gap-0 p-0"
+        // Focus the search box, not the first model (which showed a focus ring as if picked).
+        onOpenAutoFocus={(e) => {
+          e.preventDefault();
+          search.current?.focus();
+        }}
+        onKeyDown={(e) => {
+          const n = Number(e.key);
+          if (e.metaKey && n >= 1 && n <= 9 && shown[n - 1]) {
+            e.preventDefault();
+            if (shown[n - 1].value !== model) onPickModel(shown[n - 1].value);
+          }
+        }}
+      >
+        {/* Favourites or all, like T3 Code's rail. */}
+        <div className="flex w-10 shrink-0 flex-col items-center gap-1 border-r py-2">
+          {(
+            [
+              ["favorites", "Favourites", <Star key="s" className={cn("size-4", tab === "favorites" && "fill-amber-400 text-amber-400")} />],
+              ["all", "All models switched on", <ClaudeMark key="c" className="size-4" />],
+            ] as const
+          ).map(([id, title, icon]) => (
+            <button
+              key={id}
+              title={title}
+              onClick={() => setTab(id)}
+              className={cn(
+                "relative flex size-8 items-center justify-center rounded-md transition-colors hover:bg-muted",
+                tab === id && "bg-muted",
+              )}
+            >
+              {icon}
+            </button>
+          ))}
+        </div>
+        <div className="flex min-w-0 flex-1 flex-col border-r">
+          <div className="flex h-10 items-center border-b px-2">
+            <input
+              ref={search}
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Search models…"
+              className="h-7 w-full bg-transparent px-1 text-sm outline-none"
+            />
+          </div>
+          <div className="max-h-72 overflow-y-auto p-1">
+            {loading && !models && (
+              <div className="flex items-center gap-2 px-2 py-1.5 text-xs text-muted-foreground">
+                <Loader2 className="size-3.5 animate-spin" /> Loading…
+              </div>
+            )}
+            {shown.map((m, i) => (
+              <button key={m.value} onClick={() => m.value !== model && onPickModel(m.value)} title={m.description} className={row}>
+                <ClaudeMark />
+                <span className="min-w-0 flex-1 truncate">{m.displayName}</span>
+                {m.value === model && <Check className="size-4 shrink-0 text-sky-400" />}
+                {m.favorite && tab === "all" && <Star className="size-3 shrink-0 fill-amber-400 text-amber-400" />}
+                {i < 9 && <kbd className="shrink-0 rounded bg-muted px-1 text-[10px] text-muted-foreground">⌘{i + 1}</kbd>}
+              </button>
+            ))}
+            {models && shown.length === 0 && (
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">
+                {q ? "No models match." : "No favourites yet: star models in Settings → Claude."}
+              </p>
+            )}
+          </div>
+          <div className="border-t px-3 py-1.5 text-[10px] text-muted-foreground">Choose which models show here in Settings → Claude</div>
+        </div>
+        <div className="flex w-44 shrink-0 flex-col">
+          <div className="flex h-10 items-center gap-1.5 border-b px-3 text-xs text-muted-foreground">
+            <span className="shrink-0">Reasoning</span>
+            <span className="truncate text-foreground/80">{modelLabel}</span>
+          </div>
+          <div className="p-1">
+            {efforts.length === 0 ? (
+              <p className="px-2 py-1.5 text-xs text-muted-foreground">{loading ? "Loading…" : "This model has no effort levels."}</p>
+            ) : (
+              [null, ...efforts].map((e) => (
+                <button
+                  key={e ?? "default"}
+                  onClick={() => {
+                    setOpen(false);
+                    if (e !== effort) onPickEffort(e);
+                  }}
+                  className={row}
+                >
+                  <span className="flex-1">{e ? EFFORT_LABELS[e] : "Default"}</span>
+                  {e === effort && <Check className="size-4 shrink-0 text-sky-400" />}
+                </button>
+              ))
+            )}
+          </div>
+        </div>
       </PopoverContent>
     </Popover>
   );

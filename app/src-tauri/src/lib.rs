@@ -136,6 +136,7 @@ pub fn run() {
             browser::browser_navigate,
             browser::browser_history,
             browser::browser_focus,
+            browser::browser_unfocus,
             browser::browser_set_zoom,
             browser::browser_close,
             browser::browser_close_all,

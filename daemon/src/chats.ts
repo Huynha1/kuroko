@@ -14,15 +14,16 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as db from "./db.ts";
-import { errorMessage } from "./exec.ts";
+import { errorMessage, tmuxHasSession, tmuxIsIdle } from "./exec.ts";
 import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminalTools.ts";
+import { retryLogins } from "./mcp.ts";
 import { generateTitle } from "./titles.ts";
 import { getSettings } from "./settings.ts";
 import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
-import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type Task, type TaskStatus } from "./protocol.ts";
+import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Task, type TaskStatus } from "./protocol.ts";
 
 /** Close a chat's SDK process after this long without activity (resumed on the next message). */
 const IDLE_CLOSE_MS = 15 * 60_000;
@@ -161,9 +162,10 @@ export function openChat(taskId: string, tabKey: string): Chat {
     title: null,
     titleByUser: false,
     sessionId: null,
-    model: null,
-    permissionMode: "default",
-    effort: null,
+    // Settings → Claude: what new chats start with.
+    model: getSettings().defaultModel,
+    permissionMode: getSettings().defaultMode,
+    effort: getSettings().defaultEffort,
     status: "idle",
     error: null,
     usage: null,
@@ -200,10 +202,65 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
   if (!chat.title && !chat.titleByUser && !chat.sessionId) {
     void autoTitle(chat, text.trim() || `(sent ${files.length} file${files.length === 1 ? "" : "s"})`);
   }
+  const content = saved.length ? messageContent(text, saved, bytes) : text;
+  // Over the cap on running agents (Settings → Claude): wait for a free slot.
+  const held = queued.get(chatId);
+  if (held) {
+    held.push(content);
+    return;
+  }
+  if (!isActive(chat.status) && atCap()) {
+    queued.set(chatId, [content]);
+    const cap = getSettings().maxRunning!;
+    record(chatId, "notice", {
+      message: `Waiting for a free slot: ${cap} agent${cap === 1 ? " is" : "s are"} already working (the limit is in Settings → Claude).`,
+    });
+    setStatus(chatId, "queued");
+    return;
+  }
+  deliver(chatId, chat, task, [content]);
+}
+
+/** Hands messages to the chat's Claude process, starting it if needed. */
+function deliver(chatId: string, chat: Chat, task: Task, contents: (string | unknown[])[]) {
   const session = live.get(chatId) ?? start(chat, task);
   clearIdle(session);
-  session.inbox.push(saved.length ? messageContent(text, saved, bytes) : text);
+  for (const c of contents) session.inbox.push(c);
   refreshStatus(chatId);
+}
+
+// ── The cap on running agents ───────────────────────────────────────────────
+
+/** Chats waiting for a free slot, oldest first, with the messages they'll send. */
+const queued = new Map<string, (string | unknown[])[]>();
+
+const isActive = (status: ChatStatus) => status === "running" || status === "needs_approval";
+
+function atCap(): boolean {
+  const cap = getSettings().maxRunning;
+  return cap !== null && db.listChats().filter((c) => isActive(c.status)).length >= cap;
+}
+
+/** Starts waiting chats while there's room (after an agent finishes, or the cap changes). */
+export function startQueued() {
+  for (const [chatId, contents] of [...queued]) {
+    if (atCap()) return;
+    queued.delete(chatId);
+    const chat = db.getChat(chatId);
+    const task = chat && db.getTask(chat.taskId);
+    if (!chat || !task || !existsSync(task.folderPath)) {
+      if (chat) setStatus(chatId, "idle");
+      continue;
+    }
+    deliver(chatId, chat, task, contents);
+  }
+}
+
+/** Takes a chat out of the queue (stopped, closed or deleted); true if it was waiting. */
+function unqueue(chatId: string): boolean {
+  if (!queued.delete(chatId)) return false;
+  if (db.getChat(chatId)) setStatus(chatId, "idle");
+  return true;
 }
 
 // ── Handing over to the terminal ("Open in terminal") ───────────────────────
@@ -219,7 +276,7 @@ export async function prepareHandoff(chatId: string): Promise<{ sessionId: strin
   const task = db.getTask(chat.taskId);
   if (!task) throw new Error("Task not found");
   if (!chat.sessionId) throw new Error("Send a message first: there's no Claude session to open yet.");
-  if (chat.status === "running" || chat.status === "needs_approval") {
+  if (isActive(chat.status) || chat.status === "queued") {
     throw new Error("Claude is working in this chat. Stop it (or let it finish), then open it in the terminal.");
   }
   close(chatId);
@@ -227,8 +284,14 @@ export async function prepareHandoff(chatId: string): Promise<{ sessionId: strin
   return { sessionId: chat.sessionId, cwd: task.folderPath, count };
 }
 
-export function handedOff(chatId: string, terminal: string, count: number) {
+/** Chats whose terminal was opened just for them (closed again on return). Lost on restart: then it's kept. */
+const ownTerminal = new Set<string>();
+
+export function handedOff(chatId: string, terminal: string, count: number, created: boolean) {
   db.setChatTerminal(chatId, terminal, count);
+  if (created) ownTerminal.add(chatId);
+  else ownTerminal.delete(chatId);
+  watchHandoff(chatId, terminal, false);
   record(chatId, "notice", { message: "Continuing in the terminal with Claude Code. Return here when you're done." });
   listener.changed();
 }
@@ -237,6 +300,31 @@ export function handedOff(chatId: string, terminal: string, count: number) {
  * Takes a chat back from the terminal: copies what happened there into the
  * chat's history; the next message resumes the session in the app.
  */
+/**
+ * Brings the chat back by itself once Claude Code exits in its terminal (/exit,
+ * Ctrl-C twice, or the terminal closed). Checks once a second; only after Claude
+ * has been seen running there, so a slow start isn't taken for an exit.
+ */
+function watchHandoff(chatId: string, terminal: string, seenRunning: boolean) {
+  let seen = seenRunning;
+  const tick = async () => {
+    if (db.getChat(chatId)?.terminal !== terminal) return; // returned by hand, or removed
+    const exists = await tmuxHasSession(terminal);
+    const idle = exists && (await tmuxIsIdle(terminal));
+    if (exists && !idle) seen = true;
+    if (!exists || (seen && idle)) {
+      if (db.getChat(chatId)?.terminal === terminal) await takeBack(chatId).catch(() => {});
+      return;
+    }
+    setTimeout(() => void tick(), 1000);
+  };
+  setTimeout(() => void tick(), 1000);
+}
+
+export function ownsTerminal(chatId: string): boolean {
+  return ownTerminal.has(chatId);
+}
+
 export async function takeBack(chatId: string) {
   const chat = requireChat(chatId);
   const task = db.getTask(chat.taskId);
@@ -245,6 +333,7 @@ export async function takeBack(chatId: string) {
   const all = chat.sessionId ? await sessionMessages(chat.sessionId, task.folderPath).catch(() => []) : [];
   const added = all.slice(from);
   db.setChatTerminal(chatId, null, null);
+  ownTerminal.delete(chatId);
   record(chatId, "notice", {
     message: added.length
       ? `Back from the terminal. What happened there (${added.length} message${added.length === 1 ? "" : "s"}):`
@@ -280,6 +369,10 @@ export function attachment(chatId: string, relPath: string) {
 /** Stops the current turn. Waiting approvals are denied; the session stays open for the next message. */
 export async function interrupt(chatId: string) {
   requireChat(chatId);
+  if (unqueue(chatId)) {
+    record(chatId, "notice", { message: "Cancelled: the message won't be sent." });
+    return;
+  }
   const session = live.get(chatId);
   denyPending(chatId, "The user stopped the agent.");
   if (!session) return;
@@ -382,7 +475,39 @@ export async function commands(chatId: string): Promise<ChatCommand[]> {
   const hidden = session.terminalCommands;
   return list
     .filter((c) => !c.name.startsWith("_") && !TERMINAL_ONLY.has(c.name) && !hidden.has(c.name))
-    .map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint, aliases: c.aliases }));
+    .map((c) => ({ name: c.name, description: c.description, argumentHint: c.argumentHint, aliases: c.aliases, builtin: c.builtin }));
+}
+
+// ── MCP servers (/mcp) ──────────────────────────────────────────────────────
+
+/** The chat's MCP servers and their state (the app's own terminal tools left out). */
+export async function mcpServers(chatId: string, ifRunning = false): Promise<McpServer[] | null> {
+  // The status line only asks a chat that's already running: no process is started for it.
+  if (ifRunning && !live.has(chatId)) return null;
+  const q = ensureLive(chatId).query;
+  const list = await q.mcpServerStatus();
+  retryLogins(q, chatId, list);
+  return list
+    .filter((s) => s.name !== TERMINAL_SERVER)
+    .map((s) => {
+      const c = s.config as { url?: string; command?: string; args?: string[] } | undefined;
+      return {
+        name: s.name,
+        status: s.status,
+        error: s.error ?? null,
+        scope: s.scope ?? s.source ?? null,
+        target: c?.url ?? (c?.command ? [c.command, ...(c.args ?? [])].join(" ") : null),
+        tools: s.tools?.length ?? 0,
+      };
+    });
+}
+
+export async function mcpReconnect(chatId: string, name: string) {
+  await ensureLive(chatId).query.reconnectMcpServer(name);
+}
+
+export async function mcpToggle(chatId: string, name: string, enabled: boolean) {
+  await ensureLive(chatId).query.toggleMcpServer(name, enabled);
 }
 
 /** The models this chat can use, as Claude Code lists them (first: its default). */
@@ -468,7 +593,7 @@ export function closeChat(chatId: string) {
   close(chatId);
   db.touchChat(chatId); // "recently closed" is sorted by this
   listener.changed();
-  if (chat.status === "running" || chat.status === "needs_approval") {
+  if (isActive(chat.status) || chat.status === "queued") {
     record(chatId, "notice", { message: "Stopped: the chat was closed." });
     setStatus(chatId, "idle");
   }
@@ -489,8 +614,16 @@ export function closeTask(taskId: string) {
 
 /** After a daemon restart nothing is running any more: say so in the chats that were busy. */
 export function recover() {
+  // Chats still in a terminal: keep watching for Claude to exit there.
   for (const chat of db.listChats()) {
-    if (chat.status === "running" || chat.status === "needs_approval") {
+    if (chat.terminal) {
+      const terminal = chat.terminal;
+      // If Claude isn't running there now, it exited while the daemon was down: return at once.
+      watchHandoff(chat.id, terminal, true);
+    }
+  }
+  for (const chat of db.listChats()) {
+    if (isActive(chat.status) || chat.status === "queued") {
       db.appendChatEntry(chat.id, "notice", { message: "Interrupted: the background process restarted." });
       db.setChatStatus(chat.id, "idle");
     }
@@ -651,6 +784,7 @@ function hasToolResult(msg: SDKMessage): boolean {
 }
 
 function close(chatId: string) {
+  unqueue(chatId);
   denyPending(chatId, "The chat was closed.");
   const session = live.get(chatId);
   if (!session) return;
@@ -698,15 +832,18 @@ function setStatus(chatId: string, status: ChatStatus, error: string | null = nu
   const task = db.getTask(chat.taskId);
   if (task) syncTaskStatus(task);
   listener.changed();
+  // An agent stopped working: a waiting chat may take its slot.
+  if (isActive(chat.status) && !isActive(status) && queued.size) startQueued();
 }
 
-/** A task shows its busiest chat: needs approval, then running, then error. */
+/** A task shows its busiest chat: needs approval, then running, then waiting for a slot, then error. */
 function syncTaskStatus(task: Task) {
   const statuses = new Set(db.chatsOfTask(task.id).map((c) => c.status));
   let status: TaskStatus;
   if (!existsSync(task.folderPath)) status = "error";
   else if (statuses.has("needs_approval")) status = "needs_approval";
   else if (statuses.has("running")) status = "running";
+  else if (statuses.has("queued")) status = "queued";
   else if (statuses.has("error")) status = "error";
   else status = task.status === "done" ? "done" : "idle";
   if (status !== task.status) db.setTaskStatus(task.id, status);

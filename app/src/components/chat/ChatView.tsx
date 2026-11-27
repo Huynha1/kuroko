@@ -23,6 +23,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { TaskDetails, TaskRepos } from "@/components/TaskParts";
 import { Markdown } from "@/components/chat/Markdown";
+import { McpDialog } from "@/components/chat/McpDialog";
+import { SkillsDialog } from "@/components/chat/SkillsDialog";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import {
@@ -92,7 +94,8 @@ export function ChatView({
     }
     return null;
   }, [entries]);
-  const busy = status === "running" || status === "needs_approval";
+  // Waiting for a free slot counts as busy: Stop cancels it, and new messages join it.
+  const busy = status === "running" || status === "needs_approval" || status === "queued";
 
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -103,6 +106,20 @@ export function ChatView({
     const el = scroller.current;
     if (el && atBottom.current) el.scrollTop = el.scrollHeight;
   }, [items, live, waiting.length, status]);
+
+  // Stay at the bottom when the pane resizes (e.g. a link opens a browser pane beside the
+  // chat): narrower text wraps taller, and the scroll position alone would leave the
+  // latest reply below the fold. No scroll event fires for this, so watch the sizes.
+  useEffect(() => {
+    const el = scroller.current;
+    if (!el) return;
+    const observer = new ResizeObserver(() => {
+      if (atBottom.current) el.scrollTop = el.scrollHeight;
+    });
+    observer.observe(el);
+    if (el.firstElementChild) observer.observe(el.firstElementChild);
+    return () => observer.disconnect();
+  }, []);
 
   const onScroll = () => {
     const el = scroller.current;
@@ -118,11 +135,21 @@ export function ChatView({
   const respond = (request: ApprovalRequest, decision: ApprovalDecision, message?: string, answers?: Record<string, string>) =>
     daemon.respondToApproval(request.chatId, request.requestId, decision, message, answers).catch((err) => onError(errorText(err)));
 
+  const [mcpOpen, setMcpOpen] = useState(false);
+  const [skillsOpen, setSkillsOpen] = useState(false);
   const send = async (text: string) => {
     if (!chat) return false;
     atBottom.current = true;
     // Our own command: /rename <name>, or /rename alone to pick a name automatically.
     const rename = /^\/rename(?:\s+([\s\S]*))?$/.exec(text);
+    if (/^\/skills\s*$/.test(text) && !files.length) {
+      setSkillsOpen(true);
+      return true;
+    }
+    if (/^\/mcp\s*$/.test(text) && !files.length) {
+      setMcpOpen(true);
+      return true;
+    }
     if (/^\/terminal\s*$/.test(text) && !files.length) {
       if (current) onOpenInTerminal(current);
       return true;
@@ -221,6 +248,10 @@ export function ChatView({
 
   return (
     <div ref={root} className="relative flex h-full flex-col bg-background">
+      {chat && (
+        <McpDialog chatId={chat.id} taskId={task.id} open={mcpOpen} onOpenChange={setMcpOpen} onShowTerminal={onShowTerminal} />
+      )}
+      {chat && <SkillsDialog chatId={chat.id} open={skillsOpen} onOpenChange={setSkillsOpen} onPick={(name) => setDraft(`/${name} `)} />}
       {dragOver && (
         <div className="pointer-events-none absolute inset-2 z-40 flex items-center justify-center rounded-xl border-2 border-dashed border-sky-500/70 bg-sky-500/10 text-sm text-sky-200 duration-150 animate-in fade-in-0">
           Drop to attach to your message
@@ -268,6 +299,7 @@ export function ChatView({
                 <LivePart key={b.index} block={b} />
               ))}
               {status === "running" && !streamingText && <Working />}
+              {status === "queued" && <Working label="Waiting for a free slot…" />}
               {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
                 <Notice tone="error">{current.error}</Notice>
               )}
@@ -286,12 +318,17 @@ export function ChatView({
       </div>
 
       {current?.terminal ? (
-        <TerminalHandoff chat={current} onShow={() => onShowTerminal(current.terminal!)} onError={onError} />
+        <TerminalHandoff
+          chat={current}
+          zoom={zoom}
+          onShow={() => onShowTerminal(current.terminal!)}
+          onError={onError}
+        />
       ) : (
       <Composer
         zoom={zoom}
-        controls={current && <ChatControls chat={current} activeModel={activeModel} onError={onError} />}
-        status={current && <StatusLine chat={current} task={task} />}
+        controls={current && <ChatControls chat={current} activeModel={activeModel} onOpenInTerminal={() => onOpenInTerminal(current)} onError={onError} />}
+        status={current && <StatusLine chat={current} task={task} onShowTerminal={onShowTerminal} onOpenMcp={() => setMcpOpen(true)} />}
         onCycleMode={() => {
           if (!current) return;
           const i = MODES.findIndex((m) => m.value === current.permissionMode);
@@ -339,7 +376,7 @@ function TimelineItem({
           {item.text.trim() && (
             <div className="group/msg flex w-full items-center justify-end gap-1">
               <CopyButton text={item.text} label="Copy message" className="opacity-0 transition-opacity group-hover/msg:opacity-100" />
-              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap break-words">
+              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
                 <TextWithRefs chatId={chatId} text={item.text} files={item.attachments} />
               </div>
             </div>
@@ -368,7 +405,7 @@ function TimelineItem({
     case "declined":
       return (
         <div className="flex justify-end">
-          <div className="max-w-[85%] rounded-2xl rounded-br-md border border-dashed px-3.5 py-2 text-sm whitespace-pre-wrap break-words">
+          <div className="max-w-[85%] rounded-2xl rounded-br-md border border-dashed px-3.5 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
             <span className="mb-0.5 block text-[11px] text-muted-foreground">Declined, instead:</span>
             {item.text}
           </div>
@@ -394,11 +431,11 @@ function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNod
   );
 }
 
-function Working() {
+function Working({ label = "Working…" }: { label?: string }) {
   return (
     <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground duration-300 animate-in fade-in-0">
       <Loader2 className="size-3.5 animate-spin" />
-      Working…
+      {label}
     </div>
   );
 }
@@ -662,6 +699,8 @@ function ApprovalBar({ request, onRespond }: { request: ApprovalRequest; onRespo
 /** Commands the app handles itself, offered alongside Claude Code's. */
 const APP_COMMANDS: ChatCommand[] = [
   { name: "rename", description: "Rename this chat (on its own: pick a name from the conversation)", argumentHint: "[name]" },
+  { name: "skills", description: "Browse the skills Claude can use, and pick one", argumentHint: "" },
+  { name: "mcp", description: "MCP servers: their state, reconnect, turn on or off, log in", argumentHint: "" },
   { name: "terminal", description: "Continue this chat in Claude Code in a terminal tab (claude --resume)", argumentHint: "" },
 ];
 
@@ -670,46 +709,48 @@ const APP_COMMANDS: ChatCommand[] = [
  * it is, and taking it back. Taking it back while Claude still runs there would
  * put two processes on one session, so that asks first.
  */
-function TerminalHandoff({ chat, onShow, onError }: { chat: Chat; onShow: () => void; onError: (m: string) => void }) {
-  const [stillRunning, setStillRunning] = useState(false);
+function TerminalHandoff({
+  chat,
+  zoom,
+  onShow,
+  onError,
+}: {
+  chat: Chat;
+  zoom: number;
+  onShow: () => void;
+  onError: (m: string) => void;
+}) {
   const [busy, setBusy] = useState(false);
-  const takeBack = async (force: boolean) => {
+  const takeBack = async () => {
     setBusy(true);
     try {
-      await daemon.returnChatFromTerminal(chat.id, force);
-      setStillRunning(false);
+      // A terminal opened just for this chat closes itself (TaskWorkspace sees the chat come back).
+      await daemon.returnChatFromTerminal(chat.id);
     } catch (err) {
-      if (errorText(err).includes("CLAUDE_RUNNING")) setStillRunning(true);
-      else onError(errorText(err));
+      onError(errorText(err));
     } finally {
       setBusy(false);
     }
   };
   const n = chat.terminal?.split("__")[1];
+  // Same place and shape as the message box it stands in for.
   return (
-    <div className="shrink-0 border-t px-3 pt-3 pb-3">
-      <div className="mx-auto flex max-w-3xl flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-sky-500/40 bg-sky-500/5 px-4 py-3 text-sm duration-200 animate-in fade-in-0">
+    <div className="shrink-0 border-t px-3 pt-3 pb-3" style={zoom !== 1 ? { zoom } : undefined}>
+      <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-xl border border-input py-2 pr-2 pl-3 text-sm duration-200 animate-in fade-in-0 dark:bg-input/30">
         <SquareTerminal className="size-4 shrink-0 text-sky-400" />
         <div className="min-w-0 flex-1">
-          <div>Continuing in Claude Code, in Terminal{n ? ` ${n}` : ""}</div>
-          <p className="text-xs text-muted-foreground">
-            {stillRunning
-              ? "Claude is still running there. Exit it first (type /exit), or take the chat back anyway."
-              : "If Claude asks whether you trust the folder, choose Yes (once per task). When you're done, exit Claude (/exit) and take the chat back; what you did there shows up here."}
-          </p>
+          <div className="truncate">Continuing in Claude Code · Terminal{n ? ` ${n}` : ""}</div>
+          <div className="truncate text-xs text-muted-foreground" title="If Claude asks whether you trust the folder, choose Yes (once per task).">
+            Exit Claude there (/exit) or return here: what you did comes back to this chat.
+          </div>
         </div>
-        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={onShow}>
+        <Button size="sm" variant="ghost" className="h-7 shrink-0 text-xs" onClick={onShow}>
           Show terminal
         </Button>
-        {stillRunning ? (
-          <Button size="sm" variant="outline" className="h-7 text-xs" disabled={busy} onClick={() => void takeBack(true)}>
-            Take back anyway
-          </Button>
-        ) : (
-          <Button size="sm" className="h-7 text-xs" disabled={busy} onClick={() => void takeBack(false)}>
-            Return to chat
-          </Button>
-        )}
+        <Button size="sm" className="h-7 shrink-0 text-xs" disabled={busy} onClick={() => void takeBack()}>
+          {busy ? <Loader2 className="size-3.5 animate-spin" /> : null}
+          Return to chat
+        </Button>
       </div>
     </div>
   );
@@ -844,12 +885,12 @@ function Composer({
         {/* Grows with the text without measuring it: an invisible copy of the text sets
             the height (measuring breaks under ⌘+ / ⌘− zoom). Scrolls past 15 lines. */}
         <div
-          className="grid min-w-0 flex-1 overflow-hidden *:col-start-1 *:row-start-1"
+          className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden *:col-start-1 *:row-start-1"
           // WebKit lays out a textarea wrongly under CSS zoom (offset text, scrollbars), so
           // this part cancels the box's zoom and scales its text and spacing directly.
           style={{ zoom: 1 / zoom, maxHeight: 240 * zoom }}
         >
-          <div aria-hidden className="invisible break-words whitespace-pre-wrap" style={typing}>
+          <div aria-hidden className="invisible whitespace-pre-wrap [overflow-wrap:anywhere]" style={typing}>
             {(draft || placeholder) + " "}
           </div>
         <textarea
@@ -900,7 +941,7 @@ function Composer({
           }}
           placeholder={placeholder}
           style={typing}
-          className="block h-full w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto bg-transparent break-words outline-none placeholder:text-muted-foreground"
+          className="block h-full w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto bg-transparent [overflow-wrap:anywhere] outline-none placeholder:text-muted-foreground"
         />
         </div>
         </div>
@@ -916,13 +957,21 @@ function Composer({
           </button>
           <div className="ml-auto min-w-0">{controls}</div>
           {showStop ? (
-            <Button size="icon" variant="secondary" className="size-8 shrink-0 rounded-lg" onClick={onStop} title="Stop (Esc)">
+            // Round, like the send button; red so it reads as "stop" at a glance. Swapping
+            // between the two pops in rather than jumping.
+            <Button
+              size="icon"
+              className="size-8 shrink-0 rounded-full bg-red-500 text-white duration-150 animate-in fade-in-0 zoom-in-75 hover:bg-red-400"
+              onClick={onStop}
+              title="Stop (Esc)"
+            >
               <Square className="size-3 fill-current" />
             </Button>
           ) : (
             <Button
               size="icon"
-              className="size-8 shrink-0 rounded-lg"
+              // Fades between its "nothing to send" and ready looks as you type or clear the box.
+              className="size-8 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
               onClick={() => void submit()}
               disabled={(!draft.trim() && !files.length) || disabled}
               title="Send (↩)"

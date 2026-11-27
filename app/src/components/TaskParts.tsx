@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import {
   Check,
   CircleAlert,
+  Clock,
   Loader2,
   CircleCheck,
   Copy,
@@ -10,6 +11,7 @@ import {
   Layers,
   MessageSquare,
   Plus,
+  RotateCcw,
   Tag,
   Trash2,
 } from "lucide-react";
@@ -118,6 +120,10 @@ export function TaskHeader({
         <span title="Working" className="flex shrink-0 items-center pl-1">
           <Loader2 className="size-3.5 animate-spin text-sky-400" />
         </span>
+      ) : task.status === "queued" ? (
+        <span title="Waiting for a free slot" className="flex shrink-0 items-center pl-1">
+          <Clock className="size-3.5 text-sky-400/70" />
+        </span>
       ) : task.status === "error" ? (
         <span title="An agent hit an error" className="flex shrink-0 items-center pl-1">
           <CircleAlert className="size-3.5 text-red-400" />
@@ -181,17 +187,34 @@ export function TaskHeader({
 
       <div className="flex-1" />
 
-      {task.completedAt && (
+      {task.completedAt ? (
+        <>
+          <span
+            className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-emerald-500/10 px-2 text-[11px] text-emerald-300"
+            title="Completed tasks are deleted a week after completing (never with uncommitted changes)"
+          >
+            <CircleCheck className="size-3.5" />
+            Completed · {deletesIn(task.completedAt).toLowerCase()}
+          </span>
+          <button
+            onClick={() => void daemon.setTaskCompleted(task.id, false).catch((err) => onError(errorText(err)))}
+            title="Reopen (stop it being deleted)"
+            className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <RotateCcw className="size-3.5" />
+            Reopen
+          </button>
+        </>
+      ) : (
         <button
-          onClick={() => void daemon.setTaskCompleted(task.id, false).catch((err) => onError(errorText(err)))}
-          title="Reopen (stop it being deleted)"
-          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-emerald-500/10 px-2 text-[11px] text-emerald-300 transition-colors hover:bg-emerald-500/20"
+          onClick={() => void daemon.setTaskCompleted(task.id, true).catch((err) => onError(errorText(err)))}
+          title="Mark as completed (moves it to Completed; deleted after a week)"
+          className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
         >
           <CircleCheck className="size-3.5" />
-          Completed · {deletesIn(task.completedAt).toLowerCase()} · Reopen
+          Complete
         </button>
       )}
-      {!task.urgent && urgentButton}
       {task.branch ? (
         <span
           className="flex min-w-0 items-center gap-1 px-1 font-mono text-[11px] text-muted-foreground"

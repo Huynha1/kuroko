@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlanLimits } from "@/types";
 
-export type SegmentId = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch";
+export type SegmentId = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "script" | "mcp";
 
 export const SEGMENTS: { id: SegmentId; label: string; description: string }[] = [
   { id: "context", label: "Context", description: "How full the context window is, with a small bar" },
@@ -17,6 +17,8 @@ export const SEGMENTS: { id: SegmentId; label: string; description: string }[] =
   { id: "time", label: "Time", description: "Time Claude spent working in this chat" },
   { id: "turns", label: "Turns", description: "Messages Claude has answered in this chat" },
   { id: "branch", label: "Branch", description: "The task's git branch" },
+  { id: "mcp", label: "MCP servers", description: "Whether this chat's MCP servers are working: names the one that's down or needs a login; click for /mcp" },
+  { id: "script", label: "Custom command", description: "The first line your own command prints (set it up below), e.g. how long an API key has left" },
 ];
 
 export type ContextFormat = "percent" | "tokens" | "both";
@@ -43,15 +45,27 @@ export interface StatusLineSettings {
   costWarn: number;
   /** Bar, ring or nothing, per gauge segment. */
   gauges: Record<GaugeSegment, GaugeStyle>;
+  /** The custom command segment. */
+  script: ScriptSettings;
+}
+
+export interface ScriptSettings {
+  /** Shell command; its first line of output is shown (ANSI colours work). Empty: the segment shows nothing. */
+  command: string;
+  /** Run again every this many seconds (and after each turn). */
+  everySec: number;
+  /** Optional: clicking the segment runs this in one of the task's terminals (e.g. renewing a key). */
+  onClick: string;
 }
 
 export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   visible: true,
-  segments: ["context", "fiveHour", "weekly", "cost", "tokens", "time"],
+  segments: ["context", "fiveHour", "weekly", "cost", "tokens", "time", "mcp"],
   contextFormat: "both",
   costFormat: "session",
   costWarn: 5,
   gauges: { context: "bar", fiveHour: "bar", weekly: "bar" },
+  script: { command: "", everySec: 300, onClick: "" },
 };
 
 /** Every segment the saved settings knew about, so segments added later show up by default. */
@@ -75,6 +89,7 @@ function load(): StatusLineSettings {
       ...DEFAULT_STATUS_LINE,
       ...saved,
       gauges: { ...DEFAULT_STATUS_LINE.gauges, ...saved.gauges },
+      script: { ...DEFAULT_STATUS_LINE.script, ...saved.script },
       segments: [...segments.slice(0, at), ...added, ...segments.slice(at)],
     };
   } catch {

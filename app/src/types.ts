@@ -1,6 +1,6 @@
 // Mirrors daemon/src/protocol.ts.
 
-export type TaskStatus = "running" | "needs_approval" | "idle" | "done" | "error";
+export type TaskStatus = "running" | "needs_approval" | "queued" | "idle" | "done" | "error";
 
 export interface Repo {
   id: string;
@@ -55,7 +55,8 @@ export interface Task {
 }
 
 /** What one chat's agent is doing (mirrors daemon/src/protocol.ts). */
-export type ChatStatus = "idle" | "running" | "needs_approval" | "error";
+/** "queued": waiting for a free slot (the cap on running agents in Settings → Claude). */
+export type ChatStatus = "idle" | "running" | "needs_approval" | "queued" | "error";
 
 /** One chat tab: its own Claude session in the task folder. `tabKey` is "main" for a task's first chat. */
 export interface Chat {
@@ -78,6 +79,8 @@ export interface Chat {
   updatedAt: string;
   /** Set while handed over to the Claude Code CLI in a terminal: that terminal's tmux session. */
   terminal: string | null;
+  /** The terminal was opened just for this chat: its tab closes when the chat comes back. */
+  terminalOwned?: boolean;
 }
 
 /** A chat's tokens, cost and time (mirrors daemon/src/protocol.ts, which documents each field). */
@@ -133,6 +136,8 @@ export interface Snapshot {
   naming: string[];
   /** The Claude plan's 5-hour and weekly limits; null when unknown. */
   planLimits: PlanLimits | null;
+  /** Who agents run as; null until Claude Code has been asked. */
+  account: ClaudeAccount | null;
   /** App-wide agent settings (Settings → Claude). */
   settings: AgentSettings;
 }
@@ -192,6 +197,8 @@ export interface ChatCommand {
   description: string;
   argumentHint: string;
   aliases?: string[];
+  /** Claude Code's own command; others are skills. */
+  builtin?: boolean;
 }
 
 export interface RepoInfo {
@@ -221,4 +228,31 @@ export type ProjectFilter = string[] | null;
 export interface AgentSettings {
   /** Compact a conversation at this many tokens (≥ 100k); null = Claude Code's default, near the model's full window. */
   compactAt: number | null;
+  /** New chats start with these (null: Claude Code's own default). */
+  defaultModel: string | null;
+  defaultEffort: Effort | null;
+  defaultMode: ChatMode;
+  /** At most this many agents work at once; more wait their turn. null = no cap. */
+  maxRunning: number | null;
+}
+
+/** An MCP server as a chat's Claude Code sees it (/mcp; mirrors daemon/src/protocol.ts). */
+export interface McpServer {
+  name: string;
+  status: "connected" | "failed" | "needs-auth" | "pending" | "disabled";
+  error: string | null;
+  /** Where it's configured: user, project, local, plugin, … */
+  scope: string | null;
+  /** Its URL, or the command it runs. */
+  target: string | null;
+  tools: number;
+}
+
+/** The Claude login agents run with (mirrors daemon/src/protocol.ts). */
+export interface ClaudeAccount {
+  method: string;
+  email: string | null;
+  organization: string | null;
+  plan: string | null;
+  at: string;
 }

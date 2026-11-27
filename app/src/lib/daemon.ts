@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, McpServer, Project, Repo, RepoInfo, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -54,6 +54,27 @@ export const daemon = {
   /** Claude Code's slash commands for this chat (starts its process if needed; no tokens). */
   chatCommands: (chatId: string) => request<ChatCommand[]>("chats.commands", { chatId }),
   /** Models this chat can use (starts its process if needed; no tokens). */
+  /** The status line's custom command, in the task's folder; `input` goes to its stdin as JSON. */
+  runScript: (taskId: string, command: string, input: unknown) => request<{ text: string; ok: boolean }>("script.run", { taskId, command, input }),
+  /** Runs a command in one of the task's terminals; returns that terminal's session. */
+  runInTerminal: (taskId: string, command: string) => request<string>("terminals.run", { taskId, command }),
+  /** Settings → MCP servers: Claude Code's servers outside any chat. */
+  mcpList: () => request<{ servers: McpServer[]; settling: boolean }>("mcp.list"),
+  mcpSettingsReconnect: (name: string) => request<void>("mcp.reconnect", { name }),
+  /** Adds a server for every project (`claude mcp add --scope user`). */
+  mcpAdd: (server: { name: string; transport: "http" | "sse" | "stdio"; target: string; headers: string[]; env: string[] }) =>
+    request<void>("mcp.add", server),
+  mcpRemove: (name: string, scope: string | null) => request<void>("mcp.remove", { name, scope }),
+  /** The chat's MCP servers and their state (/mcp). */
+  chatMcp: (chatId: string) => request<McpServer[]>("chats.mcp", { chatId }),
+  /** The same, but only if the chat's Claude process is already running (else null): for the status line. */
+  chatMcpIfRunning: (chatId: string) => request<McpServer[] | null>("chats.mcp", { chatId, ifRunning: true }),
+  /** Opens Claude Code's /mcp in Terminal, to log in to a server. */
+  mcpLoginInTerminal: () => request<void>("mcp.loginInTerminal"),
+  mcpReconnect: (chatId: string, name: string) => request<void>("chats.mcpReconnect", { chatId, name }),
+  mcpToggle: (chatId: string, name: string, enabled: boolean) => request<void>("chats.mcpToggle", { chatId, name, enabled }),
+  /** The models Claude Code offers, for the default in Settings. */
+  claudeModels: () => request<ChatModel[]>("claude.models"),
   chatModels: (chatId: string) => request<ChatModel[]>("chats.models", { chatId }),
   /** null: Claude Code's default. */
   setChatModel: (chatId: string, model: string | null) => request<void>("chats.setModel", { chatId, model }),
@@ -63,8 +84,8 @@ export const daemon = {
   setAgentSettings: (change: Partial<AgentSettings>) => request<AgentSettings>("settings.set", change),
   /** Continues the chat in the Claude Code CLI (claude --resume) in a new terminal; returns its tmux session. */
   openChatInTerminal: (chatId: string) => request<string>("chats.openInTerminal", { chatId }),
-  /** Takes the chat back from the terminal. Fails with "CLAUDE_RUNNING" while Claude still runs there, unless forced. */
-  returnChatFromTerminal: (chatId: string, force = false) => request<void>("chats.returnFromTerminal", { chatId, force }),
+  /** Takes the chat back from the terminal, ending Claude Code there. `closeTerminal`: a terminal opened just for it, to close. */
+  returnChatFromTerminal: (chatId: string) => request<{ closeTerminal: string | null }>("chats.returnFromTerminal", { chatId }),
   regenerateChatTitle: (chatId: string) => request<string | null>("chats.regenerateTitle", { chatId }),
   regenerateTaskTitle: (taskId: string) => request<Task>("tasks.regenerateTitle", { taskId }),
   /** Its tab closed: stop the agent, keep the history. */

@@ -2,8 +2,9 @@ import { Fragment, useEffect, useState, type ReactNode } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowDown, ArrowLeft, ArrowUp, Bot, FolderOpen, Gauge, Info, Keyboard, Palette, RotateCcw, Search, Settings } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowUp, Bot, FolderOpen, Gauge, Globe, Plug, Info, Keyboard, Palette, RotateCcw, Search, Settings } from "lucide-react";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   DEFAULT_STATUS_LINE,
   SEGMENTS,
@@ -17,16 +18,23 @@ import {
   type GaugeStyle,
 } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
+import { LINK_TARGETS, setLinkTarget, useLinkTarget, type LinkTarget } from "@/lib/links";
+import { usePickerModels } from "@/lib/modelList";
+import { ModelSettings } from "@/components/ModelSettings";
 import { daemon, errorText } from "@/lib/daemon";
-import type { AgentSettings } from "@/types";
+import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort } from "@/types";
+import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls";
 import type { Connection } from "@/hooks/useDaemonState";
+import { McpSection } from "@/components/McpSettings";
 
-type Section = "shortcuts" | "appearance" | "statusline" | "claude" | "about";
+type Section = "shortcuts" | "appearance" | "statusline" | "browser" | "mcp" | "claude" | "about";
 
 const SECTIONS: { id: Section; label: string; icon: typeof Keyboard }[] = [
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard },
   { id: "appearance", label: "Appearance", icon: Palette },
   { id: "statusline", label: "Status line", icon: Gauge },
+  { id: "browser", label: "Browser", icon: Globe },
+  { id: "mcp", label: "MCP servers", icon: Plug },
   { id: "claude", label: "Claude & providers", icon: Bot },
   { id: "about", label: "About", icon: Info },
 ];
@@ -108,12 +116,14 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
 export function SettingsView({
   connection,
   agentSettings,
+  account,
   section: requested,
   closing,
   onBack,
 }: {
   connection: Connection;
   agentSettings: AgentSettings;
+  account: ClaudeAccount | null;
   section?: string;
   /** Playing the closing animation. */
   closing?: boolean;
@@ -193,7 +203,9 @@ export function SettingsView({
             {section === "shortcuts" && <ShortcutGuide />}
             {section === "appearance" && <AppearanceSection />}
             {section === "statusline" && <StatusLineSection />}
-            {section === "claude" && <ClaudeSection agentSettings={agentSettings} />}
+            {section === "browser" && <BrowserSection />}
+            {section === "mcp" && <McpSection />}
+            {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
             {section === "about" && <AboutSection connection={connection} />}
           </div>
         </div>
@@ -290,24 +302,150 @@ const COMPACT_OPTIONS: [string, string][] = [
   ["120000", "120k"],
 ];
 
-function ClaudeSection({ agentSettings }: { agentSettings: AgentSettings }) {
+function BrowserSection() {
+  const target = useLinkTarget();
+  return (
+    <>
+      <SectionTitle title="Browser" description="The browser tabs inside a task." />
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Links</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <ChoiceRow<LinkTarget> label="A click opens" value={target} options={LINK_TARGETS} onChange={setLinkTarget} />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          {target === "beside"
+            ? "In the task's browser pane, or a new pane to the right, so the chat stays in view."
+            : target === "samePane"
+              ? "As a new tab in the same pane as the chat or terminal, covering it."
+              : "In your default browser, outside Kuroko."}{" "}
+          A page that's already open in the task is switched to rather than opened twice. ⌘-click opens it in the background.
+          In a terminal, links need ⌘-click (hold ⌘ to see them), so a plain click can still select text. Right-click a link
+          in a chat to open it in your default browser or copy it.
+        </p>
+      </div>
+    </>
+  );
+}
+
+/** How many agents may work at once; the rest wait for a free slot. */
+const CAP_OPTIONS: [string, string][] = [
+  ["none", "No limit"],
+  ["1", "1"],
+  ["2", "2"],
+  ["3", "3"],
+  ["4", "4"],
+  ["6", "6"],
+];
+
+function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSettings; account: ClaudeAccount | null }) {
   const [error, setError] = useState<string | null>(null);
+  const [models, setModels] = useState<ChatModel[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    daemon
+      .claudeModels()
+      .then((list) => !cancelled && setModels(list))
+      .catch((err) => !cancelled && setError(errorText(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  const save = (change: Partial<AgentSettings>) => {
+    setError(null);
+    void daemon.setAgentSettings(change).catch((err) => setError(errorText(err)));
+  };
+
   const compact = agentSettings.compactAt === null ? "default" : String(agentSettings.compactAt);
+  const model = agentSettings.defaultModel ?? "default";
+  const current = models?.find((m) => m.value === model) ?? models?.[0];
+  const pickerModels = usePickerModels(models, model);
+  const modelOptions: [string, string][] = pickerModels?.length
+    ? pickerModels.map((m) => [m.value, m.value === "default" ? "Default" : m.displayName])
+    : [["default", "Default"]];
+  if (!modelOptions.some(([v]) => v === model)) modelOptions.push([model, modelName(model)]);
+  // Haiku has no effort levels: then there's nothing to choose.
+  const efforts = current?.efforts ?? [];
+  const cap = agentSettings.maxRunning === null ? "none" : String(agentSettings.maxRunning);
+  const capOptions = CAP_OPTIONS.some(([v]) => v === cap) ? CAP_OPTIONS : [...CAP_OPTIONS, [cap, cap] as [string, string]];
+
   return (
     <>
       <SectionTitle title="Claude & providers" description="How agents run in every chat." />
+
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Login</h3>
+      <div className="mb-6 rounded-lg border px-3 py-2.5 text-sm">
+        {account ? (
+          <div className="flex items-center gap-4">
+            <span className="w-32 shrink-0 text-muted-foreground">Signed in with</span>
+            <div className="min-w-0">
+              <div className={cn(account.method === "Not signed in" && "text-amber-400")}>{account.method}</div>
+              {(account.email || account.organization) && (
+                <p className="truncate text-xs text-muted-foreground">
+                  {[account.email, account.organization].filter(Boolean).join(" · ")}
+                </p>
+              )}
+            </div>
+          </div>
+        ) : (
+          <p className="text-muted-foreground">Checking with Claude Code…</p>
+        )}
+        <p className="mt-2 text-xs leading-relaxed text-muted-foreground">
+          Agents use Claude Code's own login. To sign in or switch accounts, run <code>claude</code> in a terminal and use{" "}
+          <code>/login</code>.
+        </p>
+      </div>
+
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">New chats start with</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <SelectRow
+          label="Model"
+          value={model}
+          options={modelOptions}
+          onChange={(v) => {
+            const next = models?.find((m) => m.value === v);
+            const keepEffort = agentSettings.defaultEffort && next?.efforts.includes(agentSettings.defaultEffort);
+            save({ defaultModel: v === "default" ? null : v, ...(keepEffort ? {} : { defaultEffort: null }) });
+          }}
+        />
+        {efforts.length > 0 && (
+          <ChoiceRow<string>
+            label="Effort"
+            value={agentSettings.defaultEffort ?? ""}
+            options={[["", "Default"], ...efforts.map((e) => [e, EFFORT_LABELS[e]] as [string, string])]}
+            onChange={(v) => save({ defaultEffort: (v || null) as Effort | null })}
+          />
+        )}
+        <ChoiceRow<ChatMode>
+          label="Mode"
+          value={agentSettings.defaultMode}
+          options={MODES.map((m) => [m.value, m.label])}
+          onChange={(v) => save({ defaultMode: v })}
+        />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          {MODES.find((m) => m.value === agentSettings.defaultMode)?.description}. Each chat can still change these with the
+          pickers in its message box; chats you already have keep theirs.
+        </p>
+      </div>
+
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Models</h3>
+      <ModelSettings models={models} />
+
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Saving tokens</h3>
       <div className="mb-6 divide-y rounded-lg border text-sm">
+        <ChoiceRow<string>
+          label="Agents at once"
+          value={cap}
+          options={capOptions}
+          onChange={(v) => save({ maxRunning: v === "none" ? null : Number(v) })}
+        />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          Every working agent draws on the same 5-hour limit. Over the cap, a chat's message waits (the tab shows a clock)
+          and goes as soon as another agent finishes or stops. Stop cancels a waiting message. Agents waiting on your
+          approval still count.
+        </p>
         <ChoiceRow<string>
           label="Compact chats at"
           value={COMPACT_OPTIONS.some(([v]) => v === compact) ? compact : "default"}
           options={COMPACT_OPTIONS}
-          onChange={(v) => {
-            setError(null);
-            void daemon
-              .setAgentSettings({ compactAt: v === "default" ? null : Number(v) })
-              .catch((err) => setError(errorText(err)));
-          }}
+          onChange={(v) => save({ compactAt: v === "default" ? null : Number(v) })}
         />
         <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
           Every reply re-reads the whole conversation, so a long chat uses more of your plan with each message. Opus has a
@@ -315,15 +453,16 @@ function ClaudeSection({ agentSettings }: { agentSettings: AgentSettings }) {
           carries on from the summary) keeps each message cheaper, at the cost of detail from earlier in the chat. Measured
           2026-11-27: Claude Code's own setup is only about 15k tokens, so the conversation itself is what fills the context.
           Chats pick up a change once they're idle.
-          {error && <span className="mt-1 block text-red-400">{error}</span>}
         </p>
       </div>
+      {error && <p className="mb-6 text-sm text-red-400">{error}</p>}
+
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Coming later</h3>
       <ul className="list-disc space-y-1.5 pl-5 text-sm text-muted-foreground">
-        <li>Claude login status, default model and permission mode</li>
         <li>Which skills, plugins and MCP servers agents load</li>
+        <li>A global instructions file for every agent</li>
         <li>Portkey gateway, with the key kept in the macOS Keychain; a provider per project</li>
-        <li>Usage per day, task and project; how many agents may run at once</li>
+        <li>Usage per day, task and project</li>
       </ul>
     </>
   );
@@ -391,7 +530,7 @@ function StatusLineSection() {
       </div>
 
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Format and warnings</h3>
-      <div className="divide-y rounded-lg border text-sm">
+      <div className="mb-6 divide-y rounded-lg border text-sm">
         <ChoiceRow<ContextFormat>
           label="Context shows"
           value={s.contextFormat}
@@ -452,10 +591,39 @@ function StatusLineSection() {
           onChange={(v) => setStatusLine({ costWarn: v })}
         />
       </div>
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Custom command</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <TextRow
+          label="Command"
+          placeholder="e.g. ~/bin/key-days-left"
+          value={s.script.command}
+          onSave={(command) => setStatusLine({ script: { ...s.script, command } })}
+        />
+        <NumberRow
+          label="Run every"
+          suffix="seconds"
+          value={s.script.everySec}
+          min={10}
+          max={86400}
+          onChange={(everySec) => setStatusLine({ script: { ...s.script, everySec } })}
+        />
+        <TextRow
+          label="On click"
+          placeholder="optional, e.g. update-portkey"
+          value={s.script.onClick}
+          onSave={(onClick) => setStatusLine({ script: { ...s.script, onClick } })}
+        />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          Runs in the task's folder through your login shell, at the interval and after each of Claude's turns, and shows
+          the first line it prints. ANSI colours work. Like Claude Code's own status line command, it gets JSON on stdin
+          (session, model, folder, cost, context), so a script written for that can be reused. On click runs its command in
+          one of the task's terminals, e.g. to renew a key. Turn on the "Custom command" segment above to show it.
+        </p>
+      </div>
       {!isDefault && (
         <button
           onClick={resetStatusLine}
-          className="mt-4 flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-muted"
+          className="flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-muted"
         >
           <RotateCcw className="size-3.5" /> Reset to defaults
         </button>
@@ -513,7 +681,7 @@ function ChoiceRow<T extends string>({
   return (
     <div className="flex items-center gap-4 px-3 py-2.5">
       <span className="w-32 shrink-0 text-muted-foreground">{label}</span>
-      <div className="flex rounded-md border p-0.5">
+      <div className="flex min-w-0 flex-wrap rounded-md border p-0.5">
         {options.map(([v, text]) => (
           <button
             key={v}
@@ -527,6 +695,58 @@ function ChoiceRow<T extends string>({
           </button>
         ))}
       </div>
+    </div>
+  );
+}
+
+/** A dropdown row, for choices too many to fit side by side (the model list grows with each release). */
+function SelectRow({
+  label,
+  value,
+  options,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: [string, string][];
+  onChange: (v: string) => void;
+}) {
+  return (
+    <div className="flex items-center gap-4 px-3 py-2.5">
+      <span className="w-32 shrink-0 text-muted-foreground">{label}</span>
+      <Select value={value} onValueChange={onChange}>
+        <SelectTrigger size="sm" className="w-48 text-xs">
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {options.map(([v, text]) => (
+            <SelectItem key={v} value={v} className="text-xs">
+              {text}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
+  );
+}
+
+/** A text setting, saved when you leave the field or press Enter (not on every key). */
+function TextRow({ label, value, placeholder, onSave }: { label: string; value: string; placeholder?: string; onSave: (v: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  useEffect(() => setDraft(value), [value]);
+  const save = () => draft.trim() !== value && onSave(draft.trim());
+  return (
+    <div className="flex items-center gap-4 px-3 py-2.5">
+      <span className="w-32 shrink-0 text-muted-foreground">{label}</span>
+      <input
+        value={draft}
+        placeholder={placeholder}
+        spellCheck={false}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={save}
+        onKeyDown={(e) => e.key === "Enter" && save()}
+        className="min-w-0 flex-1 rounded-md border bg-transparent px-2 py-1 font-mono text-xs outline-none focus:border-sky-500/70"
+      />
     </div>
   );
 }

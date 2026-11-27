@@ -198,3 +198,17 @@
   0%, 35% { opacity: 1; }
   100% { opacity: 0; }
 }
+
+/* Tabs scrolled out of view: the tab list fades out at that end, so it's clear there's more to scroll to. */
+.tabs-cut-left .ao-tablist {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px);
+  mask-image: linear-gradient(to right, transparent, #000 40px);
+}
+.tabs-cut-right .ao-tablist {
+  -webkit-mask-image: linear-gradient(to left, transparent, #000 40px);
+  mask-image: linear-gradient(to left, transparent, #000 40px);
+}
+.tabs-cut-left.tabs-cut-right .ao-tablist {
+  -webkit-mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+  mask-image: linear-gradient(to right, transparent, #000 40px, #000 calc(100% - 40px), transparent);
+}

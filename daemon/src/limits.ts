@@ -1,6 +1,7 @@
 // The Claude plan's usage limits (Pro / Max): the 5-hour window and the weekly
 // one, as claude.ai and Claude Code's /usage show them. They're account-wide,
-// so other Claude apps and the CLI move them too.
+// so other Claude apps and the CLI move them too. The login itself (for
+// Settings → Claude) and the model list are read the same way.
 //
 // Read with the SDK's usage call, which is marked experimental: any failure or
 // change in shape just leaves the limits unknown (the status line hides them).
@@ -11,17 +12,38 @@
 
 import { homedir } from "node:os";
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
-import type { LimitWindow, PlanLimits } from "./protocol.ts";
+import type { ChatModel, ClaudeAccount, LimitWindow, PlanLimits } from "./protocol.ts";
 
 const POLL_MS = 5 * 60_000;
 
 let current: PlanLimits | null = null;
+let currentAccount: ClaudeAccount | null = null;
+let cachedModels: ChatModel[] | null = null;
 let lastRead = 0;
 let reading: Promise<void> | null = null;
 let onChange: () => void = () => {};
 
 export function planLimits(): PlanLimits | null {
   return current;
+}
+
+export function account(): ClaudeAccount | null {
+  return currentAccount;
+}
+
+/** The models Claude Code offers (for the default model in Settings), through an open process or a short-lived one. */
+export async function models(openQuery: () => Query | null): Promise<ChatModel[]> {
+  if (cachedModels) return cachedModels;
+  const q = openQuery();
+  const list = q ? await q.supportedModels() : await withOwnProcess((own) => own.supportedModels());
+  cachedModels = list.map((m) => ({
+    value: m.value,
+    displayName: m.displayName,
+    description: m.description,
+    efforts: m.supportsEffort ? (m.supportedEffortLevels ?? []) : [],
+    supportsAutoMode: m.supportsAutoMode ?? false,
+  }));
+  return cachedModels;
 }
 
 /** Reads the limits through an open chat process (after a turn). */
@@ -39,13 +61,13 @@ export function startPolling(opts: { changed: () => void; hasClients: () => bool
   const tick = () => {
     if (!opts.hasClients() || reading || Date.now() - lastRead < POLL_MS - 10_000) return;
     const q = opts.openQuery();
-    reading = (q ? read(q) : readWithOwnProcess()).finally(() => (reading = null));
+    reading = (q ? read(q) : withOwnProcess(read)).finally(() => (reading = null));
   };
   setTimeout(tick, 3_000);
   setInterval(tick, 30_000);
 }
 
-async function readWithOwnProcess() {
+async function withOwnProcess<T>(fn: (q: Query) => Promise<T>): Promise<T> {
   // A prompt that never sends anything: the process starts, answers, and is closed.
   let stop: () => void = () => {};
   const never = new Promise<void>((r) => (stop = r));
@@ -54,7 +76,7 @@ async function readWithOwnProcess() {
   }
   const q = query({ prompt: nothing(), options: { cwd: homedir() } });
   try {
-    await read(q);
+    return await fn(q);
   } finally {
     stop();
     q.close();
@@ -62,6 +84,7 @@ async function readWithOwnProcess() {
 }
 
 async function read(q: Query) {
+  await readAccount(q);
   try {
     const u = await q.usage_EXPERIMENTAL_MAY_CHANGE_DO_NOT_RELY_ON_THIS_API_YET({ skipBehaviors: true });
     lastRead = Date.now();
@@ -76,7 +99,39 @@ async function read(q: Query) {
   }
 }
 
-function withoutTime(p: PlanLimits | null) {
+async function readAccount(q: Query) {
+  try {
+    const a = await q.accountInfo();
+    const next: ClaudeAccount = {
+      method: loginMethod(a),
+      email: a.email ?? null,
+      organization: a.organization ?? null,
+      plan: a.subscriptionType ?? null,
+      at: new Date().toISOString(),
+    };
+    if (JSON.stringify(withoutTime(next)) !== JSON.stringify(withoutTime(currentAccount))) {
+      currentAccount = next;
+      onChange();
+    }
+  } catch (err) {
+    console.error("[account]", err instanceof Error ? err.message : err);
+  }
+}
+
+function loginMethod(a: Awaited<ReturnType<Query["accountInfo"]>>): string {
+  const providers: Record<string, string> = {
+    bedrock: "Amazon Bedrock",
+    vertex: "Google Vertex AI",
+    foundry: "Microsoft Foundry",
+    gateway: "Enterprise gateway",
+  };
+  if (a.apiProvider && a.apiProvider !== "firstParty") return providers[a.apiProvider] ?? a.apiProvider;
+  if (a.subscriptionType) return `Claude ${a.subscriptionType[0].toUpperCase()}${a.subscriptionType.slice(1)}`;
+  if (a.apiKeySource && a.apiKeySource !== "none") return "API key";
+  return a.email ? "Claude account" : "Not signed in";
+}
+
+function withoutTime<T extends { at: string }>(p: T | null) {
   return p && { ...p, at: "" };
 }
 

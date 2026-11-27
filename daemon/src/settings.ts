@@ -3,11 +3,17 @@
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { STATE_DIR, type AgentSettings } from "./protocol.ts";
+import { CHAT_MODES, EFFORTS, STATE_DIR, type AgentSettings } from "./protocol.ts";
 
 const FILE = join(STATE_DIR, "settings.json");
 
-export const DEFAULT_SETTINGS: AgentSettings = { compactAt: null };
+export const DEFAULT_SETTINGS: AgentSettings = {
+  compactAt: null,
+  defaultModel: null,
+  defaultEffort: null,
+  defaultMode: "default",
+  maxRunning: null,
+};
 
 let current: AgentSettings = load();
 
@@ -27,6 +33,12 @@ export function updateSettings(change: Partial<AgentSettings>): AgentSettings {
   const next = { ...current, ...change };
   if (next.compactAt !== null && !(Number.isInteger(next.compactAt) && next.compactAt >= 100_000)) {
     throw new Error("Compacting needs at least 100,000 tokens.");
+  }
+  if (next.defaultModel !== null && (typeof next.defaultModel !== "string" || !next.defaultModel.trim())) throw new Error("invalid model");
+  if (next.defaultEffort !== null && !(EFFORTS as readonly string[]).includes(next.defaultEffort)) throw new Error("invalid effort");
+  if (!(CHAT_MODES as readonly string[]).includes(next.defaultMode)) throw new Error("invalid mode");
+  if (next.maxRunning !== null && !(Number.isInteger(next.maxRunning) && next.maxRunning >= 1 && next.maxRunning <= 50)) {
+    throw new Error("The cap must be between 1 and 50 agents.");
   }
   current = next;
   writeFileSync(FILE, JSON.stringify(current, null, 2));

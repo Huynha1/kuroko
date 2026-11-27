@@ -2,8 +2,46 @@ import { memo, useRef, type ReactNode } from "react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { openUrl } from "@tauri-apps/plugin-opener";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
+import { isWebUrl, openExternally, useOpenLink } from "@/lib/links";
 import { cn } from "@/lib/utils";
+
+/**
+ * A link in Claude's text. Click: opens in the app's browser (where is a
+ * setting: beside the chat by default). ⌘-click: a background tab. Right-click:
+ * Open in Kuroko / Open in default browser / Copy link. Never navigates the app itself.
+ */
+function Link({ href, children }: { href?: string; children?: ReactNode }) {
+  const openLink = useOpenLink();
+  const web = !!href && isWebUrl(href);
+  const anchor = (
+    <a
+      href={href}
+      title={href}
+      onClick={(e) => {
+        e.preventDefault();
+        if (!href) return;
+        if (web) openLink(href, { background: e.metaKey });
+        else if (/^mailto:/i.test(href)) openExternally(href);
+      }}
+      className="cursor-pointer text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:decoration-sky-400"
+    >
+      {children}
+    </a>
+  );
+  if (!web) return anchor;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{anchor}</ContextMenuTrigger>
+      <ContextMenuContent>
+        <ContextMenuItem onSelect={() => openLink(href!)}>Open in Kuroko</ContextMenuItem>
+        <ContextMenuItem onSelect={() => openLink(href!, { external: true })}>Open in default browser</ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(href!)}>Copy link</ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
+  );
+}
 
 // Styled by hand (no typography plugin): compact, readable in a narrow pane.
 const COMPONENTS: Components = {
@@ -16,19 +54,7 @@ const COMPONENTS: Components = {
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   blockquote: ({ children }) => <blockquote className="my-2 border-l-2 pl-3 text-muted-foreground">{children}</blockquote>,
   hr: () => <hr className="my-4 border-border" />,
-  a: ({ href, children }) => (
-    // Links open in the default browser: following one inside the app would replace the app.
-    <a
-      href={href}
-      onClick={(e) => {
-        e.preventDefault();
-        if (href && /^https?:|^mailto:/.test(href)) void openUrl(href).catch(() => {});
-      }}
-      className="text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:decoration-sky-400"
-    >
-      {children}
-    </a>
-  ),
+  a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
   code: ({ className, children }) =>
     // Fenced blocks get a language class and sit inside <pre>; inline code doesn't.
@@ -65,7 +91,7 @@ function CodeBlock({ children }: { children?: ReactNode }) {
 
 export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
   return (
-    <div className={cn("text-sm break-words", className)}>
+    <div className={cn("text-sm [overflow-wrap:anywhere]", className)}>
       <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
         {text}
       </ReactMarkdown>

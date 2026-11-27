@@ -12,14 +12,16 @@ import {
   type WorkspaceModelInput,
   type WorkspaceNode,
 } from "react-resizable-panels";
-import { ChevronDown, CircleAlert, Columns2, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskHeader } from "@/components/TaskParts";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView, browserTitle } from "@/components/BrowserView";
 import { daemon, errorText } from "@/lib/daemon";
+import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
+import { LinkOpenerContext, linkTarget, openExternally, sameUrl, type OpenLinkOptions } from "@/lib/links";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import type { ApprovalRequest, Chat, Project, Repo, Task } from "@/types";
@@ -111,7 +113,74 @@ function terminalTabsets(node: WorkspaceNode<TabData>): TabsetNode<TabData>[] {
 
 function areTerminalsHidden(model: Model): boolean {
   const sets = terminalTabsets(model.root);
-  return sets.length > 0 && sets.every((t) => t.collapsed);
+  return sets.length > 0 && sets.every(isHidden);
+}
+
+/**
+ * Terminals side by side (a row under the chat) can't be collapsed one by one:
+ * a tabset collapses along its own split, so each would shrink sideways, and
+ * the last one can't collapse at all. ⌘J shrinks the whole row to its tab bars
+ * instead, and keeps here what to restore.
+ */
+interface RowHidden {
+  hiddenRow?: { splitId: string; rowId: string; size: number | string | undefined; minHeight: string | undefined } | null;
+}
+type WS = NonNullable<ReturnType<typeof useWorkspaceRef<TabData>>["current"]>;
+
+/** The height of a hidden row: one tab bar, as tall as a collapsed pane's. */
+const HIDDEN_ROW = "38px";
+
+const rowHidden = (t: TabsetNode<TabData>) => (t.data as RowHidden | undefined)?.hiddenRow ?? null;
+const isHidden = (t: TabsetNode<TabData>) => !!t.collapsed || !!rowHidden(t);
+
+/** Rows of terminals only, stacked in a vertical split: hidden as a whole. */
+function terminalRows(node: WorkspaceNode<TabData>): { parentId: string; row: Extract<WorkspaceNode<TabData>, { type: "split" }> }[] {
+  if (node.type === "tabset") return [];
+  return node.children.flatMap((child) => {
+    const sets = allTabsets(child);
+    const isRow =
+      node.orientation === "vertical" &&
+      child.type === "split" &&
+      sets.length > 0 &&
+      sets.every((t) => t.tabs.length > 0 && t.tabs.every((tab) => tab.data.kind === "terminal"));
+    return isRow ? [{ parentId: node.id, row: child }] : terminalRows(child);
+  });
+}
+
+function hideTerminals(ws: WS) {
+  const root = ws.getModel().root;
+  const rows = terminalRows(root);
+  const inRows = new Set(rows.flatMap((r) => allTabsets(r.row).map((t) => t.id)));
+  for (const { parentId, row } of rows) {
+    for (const t of allTabsets(row)) {
+      // One collapsed the old way (sideways) opens first, so the row comes back whole.
+      if (t.collapsed) ws.expandTabset(t.id);
+      ws.updateTabset(t.id, {
+        minHeight: "0px",
+        data: { hiddenRow: { splitId: parentId, rowId: row.id, size: row.size, minHeight: t.minHeight } } as never,
+      });
+    }
+    ws.resizeSplit(parentId, { [row.id]: HIDDEN_ROW });
+  }
+  for (const t of terminalTabsets(root)) {
+    if (inRows.has(t.id) || t.collapsed) continue;
+    ws.updateTabset(t.id, { collapsible: true });
+    ws.collapseTabset(t.id);
+  }
+}
+
+function showTerminals(ws: WS) {
+  const restored = new Set<string>();
+  for (const t of terminalTabsets(ws.getModel().root)) {
+    const hidden = rowHidden(t);
+    if (hidden) {
+      ws.updateTabset(t.id, { minHeight: hidden.minHeight, data: { hiddenRow: null } as never });
+      if (!restored.has(hidden.rowId)) {
+        restored.add(hidden.rowId);
+        ws.resizeSplit(hidden.splitId, { [hidden.rowId]: hidden.size ?? "38%" });
+      }
+    } else if (t.collapsed) ws.expandTabset(t.id);
+  }
 }
 
 function terminalSessions(model: Model): Set<string> {
@@ -281,6 +350,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       const el = containerRef.current?.querySelector(`[data-tabset-id="${CSS.escape(tabsetId)}"]`);
       const targets = el?.querySelectorAll<HTMLElement>("[data-tab-content] .xterm-helper-textarea, [data-tab-content] textarea");
       const visible = [...(targets ?? [])].find((t) => t.closest("[data-tab-content]")?.getClientRects().length);
+      const page = [...(el?.querySelectorAll<HTMLElement>("[data-tab-content] [data-browser-page]") ?? [])].find((p) => p.getClientRects().length);
+      // A web page is a native view: give it macOS's keyboard focus. Otherwise take focus
+      // back from any page that had it (hidden now, it would swallow the next key).
+      if (page && !visible) page.dispatchEvent(new Event("ao:focus-page"));
+      else void invoke("browser_unfocus").catch(() => {});
       visible?.focus();
     });
   }, []);
@@ -295,6 +369,72 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       }),
     [workspaceRef, focusTabset],
   );
+
+  /**
+   * Opens a link from a chat or terminal tab in the app's browser (Settings → Browser):
+   * - "beside" (default): in the task's browser pane if it has one, else a pane split
+   *   off to the right, so the chat stays in view;
+   * - "samePane": a new tab next to the one the link was in;
+   * - "external": the default browser.
+   * A page already open in the task is switched to instead of opened twice.
+   * `background` (⌘-click) adds the tab without switching to it.
+   */
+  const openLink = useCallback(
+    (url: string, fromTabId: string, opts: OpenLinkOptions = {}) => {
+      const ws = workspaceRef.current;
+      const where = linkTarget();
+      if (!ws || opts.external || where === "external") return openExternally(url);
+      const sets = allTabsets(ws.getModel().root);
+      const reveal = (tabsetId: string) => {
+        const t = allTabsets(ws.getModel().root).find((x) => x.id === tabsetId);
+        if (t && (rowHidden(t) || t.collapsed)) {
+          if (rowHidden(t)) showTerminals(ws);
+          else ws.expandTabset(t.id);
+        }
+      };
+      const open = sets.flatMap((t) => t.tabs.filter((x) => x.data.kind === "browser" && sameUrl(x.data.url, url)).map((x) => ({ t, x })))[0];
+      if (open) {
+        if (!opts.background) {
+          reveal(open.t.id);
+          ws.selectTab(open.x.id);
+        }
+        return;
+      }
+      const from = sets.find((t) => t.tabs.some((x) => x.id === fromTabId));
+      const tab = newBrowserTab(url);
+      const select = !opts.background;
+      if (where === "samePane" && from) {
+        ws.addTab(tab, { tabsetId: from.id, select });
+        return;
+      }
+      // Beside: the pane already showing browser tabs (not the link's own), else a new one to the right.
+      const browsers = sets.filter((t) => t.id !== from?.id && t.tabs.some((x) => x.data.kind === "browser"));
+      const pane = browsers.find((t) => t.tabs.find((x) => x.id === t.selectedId)?.data.kind === "browser") ?? browsers[0];
+      if (pane) {
+        if (!opts.background) reveal(pane.id);
+        ws.addTab(tab, { tabsetId: pane.id, select });
+      } else if (from && opts.background) {
+        // No browser pane yet, and a new one would show the page at once: a background
+        // tab goes next to the link's own tab instead, so what you see doesn't change.
+        ws.addTab(tab, { tabsetId: from.id, select: false });
+      } else if (from) {
+        ws.addTab(tab, { target: { region: "right", tabsetId: from.id }, select: true });
+      } else {
+        ws.addTab(tab, { target: { edge: "right" }, select: true });
+      }
+    },
+    [workspaceRef],
+  );
+
+  /** Tabsets whose tab list has tabs scrolled out of view, at which end (the edges fade). */
+  const [tabsCut, setTabsCut] = useState<Record<string, { left: boolean; right: boolean }>>({});
+  const onTabsCut = useCallback((tabsetId: string, left: boolean, right: boolean) => {
+    setTabsCut((prev) => {
+      const was = prev[tabsetId];
+      if ((was?.left ?? false) === left && (was?.right ?? false) === right) return prev;
+      return { ...prev, [tabsetId]: { left, right } };
+    });
+  }, []);
 
   /** Opens a terminal: the task's first one if its tab was closed, otherwise a new one. */
   const addTerminal = useCallback(
@@ -330,12 +470,14 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       const sets = allTabsets(ws.getModel().root);
       const holder = sets.find((t) => t.tabs.some((x) => x.id === tabId));
       if (holder) {
-        if (holder.collapsed) ws.expandTabset(holder.id);
+        if (rowHidden(holder)) showTerminals(ws);
+        else if (holder.collapsed) ws.expandTabset(holder.id);
         ws.selectTab(tabId);
       } else {
         const terms = terminalTabsets(ws.getModel().root)[0];
         if (terms) {
-          if (terms.collapsed) ws.expandTabset(terms.id);
+          if (rowHidden(terms)) showTerminals(ws);
+          else if (terms.collapsed) ws.expandTabset(terms.id);
           ws.addTab(terminalTab(task, session), { tabsetId: terms.id, select: true });
         } else {
           const here = activeTabsetId();
@@ -347,6 +489,28 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     },
     [task, workspaceRef, activeTabsetId, focusNewTab],
   );
+  /** Closes a terminal's tab, which closes the terminal (or just closes the terminal if it has no tab). */
+  const closeTerminalTab = useCallback(
+    (session: string) => {
+      const ws = workspaceRef.current;
+      const tabId = terminalTab(task, session).id;
+      if (ws && allTabsets(ws.getModel().root).some((t) => t.tabs.some((x) => x.id === tabId))) ws.closeTab(tabId);
+      else void daemon.closeTerminal(task.id, session).catch(() => {});
+    },
+    [task, workspaceRef],
+  );
+  // A chat back from a terminal opened just for it (by hand, or Claude exited there): close that tab.
+  const ownedTerminals = useRef(new Map<string, string>());
+  useEffect(() => {
+    const before = ownedTerminals.current;
+    const now = new Map<string, string>();
+    for (const c of chats) if (c.taskId === task.id && c.terminal && c.terminalOwned) now.set(c.id, c.terminal);
+    for (const [chatId, session] of before) {
+      if (!now.has(chatId) && !chats.find((c) => c.id === chatId)?.terminal) closeTerminalTab(session);
+    }
+    ownedTerminals.current = now;
+  }, [chats, task.id, closeTerminalTab]);
+
   const openChatInTerminal = useCallback(
     (chat: Chat) => void daemon.openChatInTerminal(chat.id).then(showTerminal).catch((err) => onError(errorText(err))),
     [showTerminal, onError],
@@ -444,15 +608,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       void addTerminal("bottom");
       return;
     }
-    const hide = !areTerminalsHidden(ws.getModel());
-    for (const tabset of terminalTabsets(ws.getModel().root)) {
-      if (hide) {
-        ws.updateTabset(tabset.id, { collapsible: true });
-        ws.collapseTabset(tabset.id);
-      } else {
-        ws.expandTabset(tabset.id);
-      }
-    }
+    if (areTerminalsHidden(ws.getModel())) showTerminals(ws);
+    else hideTerminals(ws);
   }, [workspaceRef, addTerminal]);
 
   // Keyboard shortcuts for tabs and panes. Capture phase, so they work while a
@@ -579,7 +736,17 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
           onModelChanged={onModelChanged}
           hiddenTabBehavior="keep-mounted"
           className="h-full w-full"
-          classNames={{ ...CLASS_NAMES, tabset: (t: TabsetNode<TabData>) => cn(CLASS_NAMES.tabset, t.id === focusedId && "is-focused", t.collapsed && "is-collapsed") }}
+          classNames={{
+            ...CLASS_NAMES,
+            tabset: (t: TabsetNode<TabData>) =>
+              cn(
+                CLASS_NAMES.tabset,
+                t.id === focusedId && "is-focused",
+                isHidden(t) && "is-collapsed",
+                tabsCut[t.id]?.left && "tabs-cut-left",
+                tabsCut[t.id]?.right && "tabs-cut-right",
+              ),
+          }}
           renderSeparator={() => (
             <Separator className="bg-border transition-colors hover:bg-primary/60 aria-[orientation=horizontal]:h-px aria-[orientation=vertical]:w-px" />
           )}
@@ -686,7 +853,12 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               {/* Empty space: clicking it on a collapsed pane opens it, as the strip used to. */}
               <div
                 className="h-full flex-1"
-                onClick={() => tabset.collapsed && workspaceRef.current?.expandTabset(tabset.id)}
+                onClick={() => {
+                  const ws = workspaceRef.current;
+                  if (!ws) return;
+                  if (rowHidden(tabset)) showTerminals(ws);
+                  else if (tabset.collapsed) ws.expandTabset(tabset.id);
+                }}
               />
               {!terminalsOnly && closedChats.length > 0 && (
                 <ClosedChatsMenu
@@ -697,6 +869,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               )}
               <TabListMenu
                 tabset={tabset}
+                onCut={onTabsCut}
                 onSelect={(id) => {
                   workspaceRef.current?.selectTab(id);
                   focusTabset(tabset.id);
@@ -743,6 +916,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             );
           }}
           renderTabContent={(tab) => (
+            <LinkOpenerContext.Provider value={(url, opts) => openLink(url, tab.id, opts)}>
             <div className="relative h-full w-full">
             {zoomShown?.tabId === tab.id && (
               <div
@@ -779,6 +953,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               <TerminalView taskId={task.id} session={tab.data.session} zoom={tab.data.zoom ?? 1} />
             )}
             </div>
+            </LinkOpenerContext.Provider>
           )}
         />
       </div>
@@ -913,6 +1088,7 @@ function ChatTabIcon({ status, wait }: { status?: Chat["status"]; wait: WaitKind
   if (wait) return <WaitIcon kind={wait} />;
   if (status === "running") return <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-400" />;
   if (status === "needs_approval") return <ShieldAlert className="size-3.5 shrink-0 animate-pulse text-amber-400" />;
+  if (status === "queued") return <Clock className="size-3.5 shrink-0 text-sky-400/70" />;
   if (status === "error") return <CircleAlert className="size-3.5 shrink-0 text-red-400" />;
   return null;
 }
@@ -964,7 +1140,8 @@ const CLASS_NAMES = {
   toolbar: "flex flex-[1_0_auto] items-center",
   // Scrolls sideways (trackpad, wheel, or the tab list menu) without a scrollbar
   // in the way of the close buttons.
-  tabList: "flex min-w-0 flex-initial items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
+  // ao-tablist: faded at an edge with tabs scrolled out of view (index.css, tabs-cut-*).
+  tabList: "ao-tablist flex min-w-0 flex-initial items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden",
   tabPanels: "relative min-h-0 flex-1 overflow-hidden",
   tabContent: "absolute inset-0 overflow-hidden",
   dropIndicator: "rounded-md border border-primary/60 bg-primary/15 transition-[inset] duration-150",
@@ -985,8 +1162,11 @@ function TabListMenu({
   onClose,
   titleOf,
   chatState,
+  onCut,
 }: {
   tabset: TabsetNode<TabData>;
+  /** Which ends of the tab list have tabs scrolled out of view (for the edge fades). */
+  onCut: (tabsetId: string, left: boolean, right: boolean) => void;
   onSelect: (tabId: string) => void;
   onClose: (tabId: string) => void;
   titleOf: (tab: TabNode<TabData>) => string;
@@ -994,6 +1174,9 @@ function TabListMenu({
   chatState: (tab: TabNode<TabData>) => { status: Chat["status"]; wait: WaitKind | null } | null;
 }) {
   const hidden = useTabListOverflow({ includePartiallyVisible: true });
+  const cutLeft = hidden.length > 0 && hidden.includes(tabset.tabs[0]?.id);
+  const cutRight = hidden.length > 0 && hidden.includes(tabset.tabs[tabset.tabs.length - 1]?.id);
+  useEffect(() => onCut(tabset.id, cutLeft, cutRight), [onCut, tabset.id, cutLeft, cutRight]);
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState("");
   if (hidden.length === 0 && !open) return null;
@@ -1017,7 +1200,7 @@ function TabListMenu({
           className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums", attention && WAIT[attention].text)}
         >
           {/* A hidden chat waiting on you shows here too. */}
-          {attention && <WaitIcon kind={attention} className="mr-0.5 size-3" />}
+          {attention ? <WaitIcon kind={attention} className="mr-0.5 size-3" /> : <GalleryHorizontalEnd className="mr-0.5 size-3" />}
           {tabset.tabs.length}
           <ChevronDown className="size-3" />
         </button>

@@ -9,7 +9,10 @@
 import { createServer, createConnection, type Socket } from "node:net";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
-import { type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
+import { homedir } from "node:os";
+import { runScript } from "./scripts.ts";
+import * as mcp from "./mcp.ts";
+import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -234,6 +237,43 @@ async function handle(req: Request): Promise<unknown> {
     case "chats.commands":
       return chats.commands(str(p, "chatId"));
 
+    case "claude.models":
+      return limits.models(chats.anyOpenQuery);
+
+    case "mcp.list":
+      return mcp.list();
+
+    case "mcp.reconnect":
+      await mcp.reconnect(str(p, "name"));
+      return null;
+
+    case "mcp.add": {
+      const transport = p.transport === "http" || p.transport === "sse" || p.transport === "stdio" ? p.transport : null;
+      if (!transport) throw new Error("invalid transport");
+      const lines = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
+      await mcp.add({ name: str(p, "name"), transport, target: typeof p.target === "string" ? p.target : "", headers: lines(p.headers), env: lines(p.env) });
+      return null;
+    }
+
+    case "mcp.loginInTerminal":
+      await mcp.loginInTerminal();
+      return null;
+
+    case "mcp.remove":
+      await mcp.remove(str(p, "name"), typeof p.scope === "string" ? p.scope : null);
+      return null;
+
+    case "chats.mcp":
+      return chats.mcpServers(str(p, "chatId"), p.ifRunning === true);
+
+    case "chats.mcpReconnect":
+      await chats.mcpReconnect(str(p, "chatId"), str(p, "name"));
+      return null;
+
+    case "chats.mcpToggle":
+      await chats.mcpToggle(str(p, "chatId"), str(p, "name"), p.enabled === true);
+      return null;
+
     case "chats.models":
       return chats.models(str(p, "chatId"));
 
@@ -256,9 +296,17 @@ async function handle(req: Request): Promise<unknown> {
     }
 
     case "settings.set": {
-      const compactAt = p.compactAt === null ? null : typeof p.compactAt === "number" ? p.compactAt : undefined;
-      const updated = agentSettings.updateSettings(compactAt === undefined ? {} : { compactAt });
-      chats.applySettings();
+      // Only the fields sent change; their values are checked in updateSettings.
+      const change: Partial<AgentSettings> = {};
+      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning"] as const) {
+        if (key in p) (change as Record<string, unknown>)[key] = p[key];
+      }
+      const before = agentSettings.getSettings().compactAt;
+      const updated = agentSettings.updateSettings(change);
+      // Only the compacting point changes how a running process works; defaults apply to new chats.
+      if (updated.compactAt !== before) chats.applySettings();
+      // A higher (or no) cap may let waiting chats start.
+      chats.startQueued();
       broadcast({ event: "state", snapshot: snapshot() });
       return updated;
     }
@@ -270,25 +318,26 @@ async function handle(req: Request): Promise<unknown> {
       if (!chat) throw new Error("Chat not found");
       if (chat.terminal && (await exec.tmuxHasSession(chat.terminal))) return chat.terminal;
       const prep = await chats.prepareHandoff(chatId);
-      const session = await tasks.serialized(() => tasks.createTerminal(chat.taskId));
-      await exec.tmux("send-keys", "-t", `=${session}:`, "-l", "--", `claude --resume ${prep.sessionId}`);
-      await exec.tmux("send-keys", "-t", `=${session}:`, "Enter");
-      chats.handedOff(chatId, session, prep.count);
+      // An idle terminal of the task if there is one, else a new one.
+      const { session, created } = await tasks.serialized(() => tasks.terminalForHandoff(chat.taskId));
+      chats.handedOff(chatId, session, prep.count, created);
+      // Typed once the tab has attached, so Claude Code draws at the tab's width.
+      void exec.runWhenAttached(session, `claude --resume ${prep.sessionId}`).catch(() => {});
       return session;
     }
 
     case "chats.returnFromTerminal": {
-      // Refuse while Claude still runs there (two processes on one session), unless forced.
+      // Ends Claude Code there first (two processes must not write one session),
+      // then imports what happened. A terminal opened just for the chat is closed.
       const chat = db.getChat(str(p, "chatId"));
       if (!chat) throw new Error("Chat not found");
-      if (chat.terminal && p.force !== true && (await exec.tmuxHasSession(chat.terminal))) {
-        const cmd = await exec
-          .tmux("display-message", "-p", "-t", `=${chat.terminal}:`, "#{pane_current_command}")
-          .catch(() => "");
-        if (cmd && !/^-?(zsh|bash|fish|sh|dash|tmux)$/.test(cmd)) throw new Error("CLAUDE_RUNNING");
+      let closeTerminal: string | null = null;
+      if (chat.terminal && (await exec.tmuxHasSession(chat.terminal))) {
+        await exec.tmuxEndForeground(chat.terminal);
+        if (chats.ownsTerminal(chat.id)) closeTerminal = chat.terminal;
       }
       await chats.takeBack(chat.id);
-      return null;
+      return { closeTerminal };
     }
 
     case "chats.regenerateTitle":
@@ -307,6 +356,21 @@ async function handle(req: Request): Promise<unknown> {
     case "chats.remove":
       chats.remove(str(p, "chatId"));
       return null;
+
+    case "script.run": {
+      // The status line's custom command (Settings → Status line), in the task's folder.
+      const task = db.getTask(str(p, "taskId"));
+      if (!task) throw new Error("Task not found");
+      return runScript(str(p, "command"), existsSync(task.folderPath) ? task.folderPath : homedir(), p.input);
+    }
+
+    case "terminals.run": {
+      // Runs a command in one of the task's terminals (an idle one, else a new one), e.g. renewing a key.
+      const taskId = str(p, "taskId");
+      const { session } = await tasks.serialized(() => tasks.terminalForHandoff(taskId));
+      void exec.runWhenAttached(session, str(p, "command")).catch(() => {});
+      return session;
+    }
 
     case "terminals.create":
       return tasks.serialized(() => tasks.createTerminal(str(p, "taskId")));
@@ -334,10 +398,11 @@ function snapshot(): Snapshot {
     projects: db.listProjects(),
     repos: db.listRepos(),
     tasks: db.listTasks(),
-    chats: db.listChats(),
+    chats: db.listChats().map((c) => (c.terminal && chats.ownsTerminal(c.id) ? { ...c, terminalOwned: true } : c)),
     approvals: chats.approvals(),
     naming: chats.naming(),
     planLimits: limits.planLimits(),
+    account: limits.account(),
     settings: agentSettings.getSettings(),
   };
 }

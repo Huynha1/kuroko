@@ -5,7 +5,7 @@
 
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { ApprovalRequest, Chat, ChatEntry, Project, Repo, Snapshot, Task } from "@/types";
+import type { AgentSettings, ApprovalRequest, Chat, ChatEntry, Project, Repo, Snapshot, Task } from "@/types";
 
 const now = new Date().toISOString();
 const id = () => crypto.randomUUID();
@@ -133,8 +133,15 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
   return list.map((e, i) => ({ seq: i + 1, at, ...e }));
 }
 
+const previewStart = Date.now();
+const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" | "pending" | "disabled"; error: string | null; scope: string | null; target: string | null; tools: number }[] = [
+  { name: "github", status: "connected", error: null, scope: "user", target: "https://api.githubcopilot.com/mcp/", tools: 41 },
+  { name: "context7", status: "failed", error: "timed out", scope: "user", target: "https://mcp.context7.com/mcp", tools: 0 },
+  { name: "plugin:vercel:vercel", status: "needs-auth", error: null, scope: "dynamic", target: "https://mcp.vercel.com", tools: 0 },
+  { name: "claude.ai Google Drive", status: "needs-auth", error: null, scope: "claudeai", target: "https://drivemcp.googleapis.com/mcp/v1", tools: 0 },
+];
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
-const previewSettings = { compactAt: null as number | null };
+const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null };
 // Fresh copies each time, like the daemon's JSON: the app compares by identity.
 const snapshot = (): Snapshot => ({
   projects: projects.map((x) => ({ ...x })),
@@ -144,6 +151,7 @@ const snapshot = (): Snapshot => ({
   approvals: [...approvals],
   naming: [],
   settings: { ...previewSettings },
+  account: { method: "Claude Pro", email: "you@example.com", organization: null, plan: "pro", at: new Date().toISOString() },
   planLimits: { plan: "pro", fiveHour: { percent: 41, resetsAt: inHours(3.2) }, weekly: { percent: 72, resetsAt: inHours(110) }, at: new Date().toISOString() },
 });
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
@@ -162,7 +170,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       let c = chats.find((x) => x.taskId === t.id && x.tabKey === p.tabKey);
       if (!c) {
         const now = new Date().toISOString();
-        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: null, permissionMode: "default", effort: null, status: "idle", error: null, usage: null, terminal: null, createdAt: now, updatedAt: now };
+        c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: previewSettings.defaultModel, permissionMode: previewSettings.defaultMode, effort: previewSettings.defaultEffort, status: "idle", error: null, usage: null, terminal: null, createdAt: now, updatedAt: now };
         chats.push(c);
         const sample = t.id === tasks[0]?.id && c.tabKey === "main";
         histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : []);
@@ -182,9 +190,10 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return c;
     }
     case "settings.set":
-      if ("compactAt" in p) previewSettings.compactAt = (p.compactAt as number | null) ?? null;
+      Object.assign(previewSettings, p);
       changed();
       return previewSettings;
+    case "claude.models":
     case "chats.models":
       return [
         { value: "default", displayName: "Default (recommended)", description: "Opus 5.5 · Best for everyday, complex tasks", efforts: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
@@ -209,12 +218,46 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         { name: "code-review", description: "Review the current diff for bugs", argumentHint: "[level] [target]" },
         { name: "init", description: "Initialize a CLAUDE.md file with codebase documentation", argumentHint: "" },
         { name: "simplify", description: "Review changed code for reuse and simplification", argumentHint: "" },
+        { name: "deep-research", description: "Use this skill when the user's prompt requires researching a topic across multiple sources, comparing options or alternatives, analyzing trends or history, or reviewing literature, and synthesising it into a report.", argumentHint: "" },
+        { name: "vercel:deploy", description: "Deploy the current project to Vercel. Pass prod for production.", argumentHint: "[prod]" },
+        { name: "vercel:env", description: "Manage Vercel environment variables.", argumentHint: "<command>" },
+        { name: "model", description: "Set the AI model", argumentHint: "", builtin: true },
       ];
+    case "chats.mcp":
+    case "mcp.list": {
+      const servers = previewMcp.map((x) => ({ ...x }));
+      // The status line's dot turns amber/red with these; Settings shows the loading line at first.
+      return method === "mcp.list" ? { servers, settling: Date.now() - previewStart < 6000 } : servers;
+    }
+    case "chats.mcpReconnect":
+    case "mcp.reconnect": {
+      const x = previewMcp.find((m) => m.name === p.name);
+      if (x && x.status === "failed") Object.assign(x, { status: "connected", error: null, tools: 4 });
+      return null;
+    }
+    case "chats.mcpToggle": {
+      const x = previewMcp.find((m) => m.name === p.name);
+      if (x) x.status = p.enabled ? "connected" : "disabled";
+      return null;
+    }
+    case "mcp.add":
+      previewMcp.push({ name: String(p.name), status: "pending", error: null, scope: "user", target: String(p.target), tools: 0 });
+      return null;
+    case "mcp.remove":
+      previewMcp.splice(previewMcp.findIndex((m) => m.name === p.name), 1);
+      return null;
+    case "mcp.loginInTerminal":
+      return null;
+    case "script.run":
+      return { text: "\x1b[33mPK: 11d\x1b[0m", ok: true };
+    case "terminals.run":
+      return `${findTask(p.taskId).tmuxSession}__2`;
     case "chats.history":
       return (histories.get(String(p.chatId)) ?? []).filter((e) => e.seq > Number(p.afterSeq ?? 0));
     case "chats.send":
     case "chats.interrupt":
     case "chats.rename":
+      return null;
     case "chats.openInTerminal": {
       const c = chats.find((x) => x.id === p.chatId);
       const t = c && tasks.find((x) => x.id === c.taskId);
@@ -227,7 +270,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       const c = chats.find((x) => x.id === p.chatId);
       if (c) c.terminal = null;
       changed();
-      return null;
+      return { closeTerminal: null };
     }
     case "chats.close":
     case "chats.remove":

@@ -1,11 +1,10 @@
 import { useEffect, useRef } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
-import { openUrl } from "@tauri-apps/plugin-opener";
-import { Terminal } from "@xterm/xterm";
+import { Terminal, type ILink } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { WebLinksAddon } from "@xterm/addon-web-links";
 import "@xterm/xterm/css/xterm.css";
 import { daemon, errorText } from "@/lib/daemon";
+import { findLinks, useOpenLink } from "@/lib/links";
 
 type PtyEvent = { kind: "data"; data: string } | { kind: "exit" };
 
@@ -31,6 +30,9 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
   const applyZoom = useRef<((z: number) => void) | null>(null);
   const zoomRef = useRef(zoom);
   zoomRef.current = zoom;
+  const openLink = useOpenLink();
+  const openLinkRef = useRef(openLink);
+  openLinkRef.current = openLink;
   useEffect(() => applyZoom.current?.(zoom), [zoom]);
 
   useEffect(() => {
@@ -49,7 +51,9 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
     });
     const fit = new FitAddon();
     term.loadAddon(fit);
-    term.loadAddon(new WebLinksAddon((_e, url) => void openUrl(url)));
+    // Links: ⌘-click opens one (like iTerm and VS Code); a plain click stays free for
+    // selecting text and for programs that use the mouse. Holding ⌘ underlines them.
+    const links = watchLinks(term, (url) => openLinkRef.current(url));
     term.open(container);
     safeFit(fit, container);
 
@@ -121,6 +125,7 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       clearTimeout(settle);
       observer.disconnect();
       input.dispose();
+      links.dispose();
       if (ptyId !== null) void invoke("pty_close", { id: ptyId });
       applyZoom.current = null;
       term.dispose();
@@ -141,4 +146,53 @@ function safeFit(fit: FitAddon, el: HTMLElement): boolean {
   if (el.clientWidth < 20 || el.clientHeight < 20) return false;
   fit.fit();
   return true;
+}
+
+/** Web links in the terminal (and bare localhost:PORT): underlined only while ⌘ is held, opened by ⌘-click. */
+function watchLinks(term: Terminal, open: (url: string) => void): { dispose: () => void } {
+  let meta = false;
+  // The links under the mouse right now: their decorations follow ⌘ as it's pressed and released.
+  let shown: ILink[] = [];
+  const decorate = () => {
+    for (const l of shown) l.decorations = { underline: meta, pointerCursor: meta };
+  };
+  const onKey = (e: KeyboardEvent) => {
+    if (e.metaKey === meta) return;
+    meta = e.metaKey;
+    decorate();
+  };
+  const onBlur = () => {
+    meta = false;
+    decorate();
+  };
+  window.addEventListener("keydown", onKey, true);
+  window.addEventListener("keyup", onKey, true);
+  window.addEventListener("blur", onBlur);
+  const provider = term.registerLinkProvider({
+    provideLinks(y, callback) {
+      const line = term.buffer.active.getLine(y - 1)?.translateToString(true) ?? "";
+      const found: ILink[] = findLinks(line).map(({ url, start, end }) => ({
+        range: { start: { x: start + 1, y }, end: { x: end, y } },
+        text: url,
+        decorations: { underline: meta, pointerCursor: meta },
+        activate: (e) => {
+          if (e.metaKey) open(url);
+        },
+        hover: (e) => {
+          meta = e.metaKey;
+          decorate();
+        },
+      }));
+      shown = found;
+      callback(found.length ? found : undefined);
+    },
+  });
+  return {
+    dispose() {
+      provider.dispose();
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("keyup", onKey, true);
+      window.removeEventListener("blur", onBlur);
+    },
+  };
 }
