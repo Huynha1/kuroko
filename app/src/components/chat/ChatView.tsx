@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -295,6 +295,7 @@ export function ChatView({
                 </p>
               </div>
             )}
+            <TaskPaths.Provider value={{ root: task.folderPath, repos }}>
             <div className="chat-items space-y-3">
               {items.map((item) => (
                 <TimelineItem
@@ -329,6 +330,7 @@ export function ChatView({
                 <Notice tone="error">{current.error}</Notice>
               )}
             </div>
+            </TaskPaths.Provider>
           </div>
         </div>
         {showJump && (
@@ -703,7 +705,28 @@ function Todos({ input }: { input: Record<string, unknown> }) {
   );
 }
 
+/** The task's folder and the app's repos, for spotting an edit outside the task (see ApprovalBar). */
+const TaskPaths = createContext<{ root: string; repos: Repo[] }>({ root: "", repos: [] });
+
+/**
+ * An edit to a file outside the task's folder: Accept edits doesn't cover it (so it
+ * asks), and it isn't part of the task's branch, Changes or Ship. Most often the
+ * agent found the user's own checkout because the repo isn't attached to the task.
+ */
+function outsideNote(request: ApprovalRequest, root: string, repos: Repo[]): string | null {
+  const path = (request.input as { file_path?: string; notebook_path?: string } | null)?.file_path ?? (request.input as { notebook_path?: string } | null)?.notebook_path;
+  if (!path || !root || !/^(Edit|Write|MultiEdit|NotebookEdit)$/.test(request.toolName)) return null;
+  // Relative paths are inside the chat's working folder.
+  if (!path.startsWith("/") || path === root || path.startsWith(root + "/")) return null;
+  const repo = repos.find((r) => path === r.repoPath || path.startsWith(r.repoPath + "/"));
+  return repo
+    ? `This is your own checkout of ${repo.name}, outside the task. Accept edits doesn't cover it, and the change wouldn't be on the task's branch, in Changes or in Ship. To work on ${repo.name} in this task, deny this and add the repo to the task.`
+    : "This file is outside the task's folder, so Accept edits doesn't cover it, and it won't be part of the task's branch, Changes or Ship.";
+}
+
 function ApprovalBar({ request, onRespond }: { request: ApprovalRequest; onRespond: (r: ApprovalRequest, d: ApprovalDecision) => void }) {
+  const { root, repos } = useContext(TaskPaths);
+  const outside = outsideNote(request, root, repos);
   return (
     <div className="flex flex-wrap items-center gap-2 border-t border-amber-500/30 px-3 py-2">
       <ShieldAlert className="size-3.5 shrink-0 text-amber-400" />
@@ -711,7 +734,8 @@ function ApprovalBar({ request, onRespond }: { request: ApprovalRequest; onRespo
         {request.toolName === "ExitPlanMode"
           ? "Claude has a plan. Start working on it?"
           : (request.title ?? `Allow ${toolLabel(request.toolName)}?`)}
-        {request.blockedPath && <span className="block text-muted-foreground">Outside the task folder: {request.blockedPath}</span>}
+        {request.blockedPath && !outside && <span className="block text-muted-foreground">Outside the task folder: {request.blockedPath}</span>}
+        {outside && <span className="mt-0.5 block text-xs leading-relaxed text-amber-400/90">{outside}</span>}
       </span>
       <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => onRespond(request, "deny")}>
         {request.toolName === "ExitPlanMode" ? "Keep planning" : "Deny"}
