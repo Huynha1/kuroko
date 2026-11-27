@@ -49,12 +49,11 @@ export function SidePanel({
 
   // The % shows for a moment when it changes (like a pane's zoom).
   const [zoomShown, setZoomShown] = useState<{ zoom: number; n: number } | null>(null);
-  const first = useRef(true);
+  // Only when the zoom changes (not when the panel opens).
+  const lastZoom = useRef(zoom);
   useEffect(() => {
-    if (first.current) {
-      first.current = false;
-      return;
-    }
+    if (lastZoom.current === zoom) return;
+    lastZoom.current = zoom;
     setZoomShown((z) => ({ zoom, n: (z?.n ?? 0) + 1 }));
     const t = setTimeout(() => setZoomShown(null), 900);
     return () => clearTimeout(t);
