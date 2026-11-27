@@ -26,17 +26,21 @@ export function EditorButton({
   title = "Open in VS Code",
   label,
   className,
+  errorSide = "right",
 }: {
   open: () => Promise<unknown>;
   title?: string;
   label?: string;
   className?: string;
+  /** Which edge the error lines up with (left where the button sits at the start of a narrow column). */
+  errorSide?: "left" | "right";
 }) {
   const [error, setError] = useState<string | null>(null);
   return (
-    <span className={cn("flex shrink-0 items-center gap-1", className)}>
+    <span className={cn("relative flex shrink-0 items-center", className)}>
+      {/* Below the button, so a narrow toolbar doesn't squeeze it. */}
       {error && (
-        <span className="max-w-56 truncate text-[11px] text-red-400 duration-150 animate-in fade-in-0" title={error}>
+        <span className={cn("absolute top-full z-50 mt-1 w-64 rounded-md border bg-popover px-2.5 py-1.5 text-xs whitespace-normal text-red-400 shadow-md duration-150 animate-in fade-in-0", errorSide === "right" ? "right-0" : "left-0")}>
           {error}
         </span>
       )}
@@ -47,7 +51,7 @@ export function EditorButton({
           setError(null);
           void open().catch((err) => {
             setError(errorText(err));
-            setTimeout(() => setError(null), 4000);
+            setTimeout(() => setError(null), 6000);
           });
         }}
         className={

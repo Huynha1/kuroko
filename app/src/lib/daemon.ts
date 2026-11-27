@@ -112,7 +112,10 @@ export function attachCommand(task: Task): string {
 }
 
 export function errorText(err: unknown): string {
-  return typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+  const text = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
+  // An older background process than this app: it's replaced when the app restarts.
+  if (/^unknown method: /.test(text)) return "The background process is older than the app: quit and reopen Kuroko to update it.";
+  return text;
 }
 
 /** Mirrors the daemon's naming: "PROJ-123 Fix checkout" → "PROJ-123-fix-checkout". */

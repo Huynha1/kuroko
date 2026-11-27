@@ -99,7 +99,7 @@ export function FilesView({ taskId, active }: { taskId: string; active: boolean 
       <div className="flex w-[38%] max-w-80 min-w-44 shrink-0 flex-col border-r">
         <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">Task folder</span>
-          <EditorButton open={() => daemon.openInEditor(taskId, "")} title="Open the task's folder in VS Code" />
+          <EditorButton open={() => daemon.openInEditor(taskId, "")} title="Open the task's folder in VS Code" errorSide="left" />
           <button className={TOOLBAR_BUTTON} title="Refresh" onClick={refresh}>
             <RefreshCw className={cn("size-3.5", refreshing && "animate-spin")} />
           </button>
