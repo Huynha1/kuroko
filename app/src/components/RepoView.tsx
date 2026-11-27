@@ -44,7 +44,7 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
         <h1 className="truncate text-sm font-medium">{repo.name}</h1>
         <span className="truncate font-mono text-xs text-muted-foreground">{repo.repoPath}</span>
         <div className="flex-1" />
-        <EditorButton open={() => daemon.openRepoInEditor(repo.id)} title="Open the repo in VS Code" />
+        <EditorButton open={() => daemon.openRepoInEditor(repo.id)} label="Open in VS Code" title="Open the repo in VS Code" />
         <Button size="sm" className="h-7 shrink-0 gap-1.5 text-xs" onClick={onNewTask}>
           <Plus className="size-3.5" /> New task
         </Button>

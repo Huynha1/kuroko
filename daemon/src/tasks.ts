@@ -24,6 +24,8 @@ import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS,
 const PORT_BASE = 4100;
 const SETUP_SCRIPT = ".agent-orchestrator/setup.sh";
 const TASK_NOTES = "CLAUDE.md";
+/** Everything under this line of a task's CLAUDE.md is the user's (the app rewrites what's above it). */
+const OWN_NOTES_MARKER = "## Your notes\n\n<!-- Everything below this line is yours: the app keeps it when it updates the part above. -->";
 
 // Mutations run one at a time so two requests can't grab the same port or name.
 let queue: Promise<unknown> = Promise.resolve();
@@ -675,7 +677,17 @@ function writeTaskNotes(task: Task) {
     }),
     "",
   ].filter((l) => l !== null);
-  writeFileSync(join(task.folderPath, TASK_NOTES), lines.join("\n"));
+  // The part under the marker is the user's: kept every time the rest is rewritten.
+  const file = join(task.folderPath, TASK_NOTES);
+  let own = "";
+  try {
+    const before = readFileSync(file, "utf8");
+    const at = before.indexOf(OWN_NOTES_MARKER);
+    if (at >= 0) own = before.slice(at + OWN_NOTES_MARKER.length).replace(/^\n+/, "");
+  } catch {
+    // no file yet
+  }
+  writeFileSync(file, `${lines.join("\n").trimEnd()}\n\n${OWN_NOTES_MARKER}\n\n${own}`);
 }
 
 /** "PROJ-123 Fix checkout" → name "PROJ-123-fix-checkout", ticket "PROJ-123". */

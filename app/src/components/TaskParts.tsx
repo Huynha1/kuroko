@@ -20,6 +20,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
 import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
+import { EditorButton } from "@/components/EditorButton";
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
@@ -203,6 +204,7 @@ export function TaskHeader({
 
       <div className="flex-1" />
 
+      <EditorButton open={() => daemon.openInEditor(task.id, "")} label="VS Code" title="Open the task's folder (every repo in it) in VS Code" />
       {task.completedAt ? (
         <>
           <span
