@@ -658,6 +658,9 @@ function start(chat: Chat, task: Task): Live {
       // Compact sooner than the model's full window, if set (Settings → Claude).
       ...(getSettings().compactAt ? { settings: { autoCompactWindow: getSettings().compactAt! } } : {}),
       includePartialMessages: true,
+      // Show a summary of Claude's thinking: Claude Code asks for it without text by
+      // default, so "Thought" opened onto nothing. Only what's shown changes, not the thinking.
+      extraArgs: { "thinking-display": "summarized" },
       permissionMode: chat.permissionMode,
       effort: chat.effort ?? undefined,
       // The task's terminals: reading them is allowed, running commands asks first.

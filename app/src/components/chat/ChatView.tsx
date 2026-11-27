@@ -473,6 +473,15 @@ function LivePart({ block }: { block: LiveBlock }) {
 
 function Thinking({ text, live }: { text: string; live?: boolean }) {
   const [open, setOpen] = useState(false);
+  // No text to show (the model's thinking came without it): a label, not a dropdown.
+  if (!text.trim()) {
+    return (
+      <div className="flex items-center gap-1.5 py-0.5 pl-5 text-xs text-muted-foreground" title="Claude thought here; the thinking itself wasn't sent">
+        <Brain className="size-3.5" />
+        {live ? "Thinking…" : "Thought"}
+      </div>
+    );
+  }
   return (
     <div className="text-xs text-muted-foreground">
       <button onClick={() => setOpen(!open)} className="flex items-center gap-1.5 py-0.5 hover:text-foreground">
