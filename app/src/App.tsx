@@ -7,6 +7,7 @@ import { Sidebar, SidebarRail } from "@/components/Sidebar";
 import { SettingsView } from "@/components/SettingsView";
 import { listen } from "@tauri-apps/api/event";
 import { TaskWorkspace } from "@/components/TaskWorkspace";
+import { useUnreadWatcher } from "@/lib/unread";
 import { RepoView } from "@/components/RepoView";
 import { ProjectView } from "@/components/ProjectView";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
@@ -43,6 +44,8 @@ function animateSidebar() {
 
 export default function App() {
   const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError, settings: agentSettings, account } = useDaemonState();
+  // A chat that replies while you're elsewhere is marked unread, with a chime.
+  useUnreadWatcher(chats);
   const [selection, setSelection] = useState<Selection>(null);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);

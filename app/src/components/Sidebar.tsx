@@ -10,6 +10,8 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
+import { UnreadDot } from "@/components/UnreadDot";
+import { useUnread } from "@/lib/unread";
 import { WAIT, WaitIcon, waitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
@@ -227,6 +229,8 @@ export function Sidebar({
         (g) => g.tasks.length > 0,
       );
 
+  const unread = useUnread();
+
   /** What a task waiting on you is waiting for: a question, a plan, or an approval. */
   const waitOf = (task: Task) =>
     task.status === "needs_approval"
@@ -236,6 +240,8 @@ export function Sidebar({
   const taskItem = (task: Task) => {
     const wait = waitOf(task);
     const done = !!task.completedAt;
+    // A chat of this task replied while you were elsewhere (lib/unread.ts).
+    const isUnread = chats.some((c) => c.taskId === task.id && unread.has(c.id));
     return (
     <li
       key={task.id}
@@ -268,12 +274,18 @@ export function Sidebar({
             wait && cn("ring-1 ring-inset", WAIT[wait].ring),
           )}
         >
-          {wait ? <WaitIcon kind={wait} className="mt-0.5" /> : <TaskStatusIcon status={task.status} />}
+          {wait ? (
+            <WaitIcon kind={wait} className="mt-0.5" />
+          ) : isUnread && task.status !== "running" && task.status !== "queued" ? (
+            <UnreadDot className="mt-0.5" />
+          ) : (
+            <TaskStatusIcon status={task.status} />
+          )}
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               {task.urgent && <UrgentMark />}
               <ItemIcon icon={task.icon} color={task.color} fallback={MessageSquare} hideWhenUnset />
-              <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text")}>
+              <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text", isUnread && "font-semibold text-foreground")}>
                 {task.title}
               </span>
             </span>

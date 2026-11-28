@@ -158,6 +158,27 @@ const changed = () => void emit("daemon-event", { event: "state", snapshot: snap
 
 // ── Side panel samples ──
 const sideStops = new Set<string>();
+// For trying unread marks: __preview.finish("PAY-398") ends that task's working chat's turn.
+(window as unknown as { __preview: unknown }).__preview = {
+  finish(titleStart: string) {
+    const t = tasks.find((x) => x.title.startsWith(titleStart));
+    const c = t && chats.find((x) => x.taskId === t.id && x.status === "running");
+    if (!t || !c) return "no working chat";
+    c.status = "idle";
+    t.status = "idle";
+    changed();
+    return `finished ${c.id}`;
+  },
+  start(titleStart: string, tabKey?: string) {
+    const t = tasks.find((x) => x.title.startsWith(titleStart));
+    const c = t && chats.find((x) => x.taskId === t.id && (!tabKey || x.tabKey === tabKey));
+    if (!t || !c) return "no chat";
+    c.status = "running";
+    t.status = "running";
+    changed();
+    return `started ${c.id}`;
+  },
+};
 const shippedRepos = new Set<string>();
 const SAMPLE_DIFF = [
   {

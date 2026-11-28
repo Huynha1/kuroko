@@ -28,7 +28,9 @@ export function CopyButton({
         });
       }}
       className={cn(
-        "flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+        // Its own GPU layer: copy buttons fade in and out on hover, and WebKit could leave a
+        // scrap of the hover background behind mid-fade (a stray rounded corner).
+        "flex size-6 transform-gpu items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
         copied && "text-emerald-400 hover:text-emerald-400",
         className,
       )}

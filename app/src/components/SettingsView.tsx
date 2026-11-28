@@ -16,6 +16,7 @@ import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls"
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
+import { chime, setSoundOn, useSoundOn } from "@/lib/unread";
 
 type Section = "shortcuts" | "appearance" | "statusline" | "browser" | "mcp" | "claude" | "about";
 
@@ -286,6 +287,7 @@ function Keys({ combo }: { combo: string }) {
 }
 
 function AppearanceSection() {
+  const sound = useSoundOn();
   return (
     <>
       <SectionTitle title="Appearance" />
@@ -296,6 +298,23 @@ function AppearanceSection() {
           value="On"
           note="Short, and never in your way. They turn off when macOS Reduce Motion is on (System Settings → Accessibility → Display)."
         />
+      </div>
+
+      <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Replies you haven't seen</h3>
+      <div className="rounded-lg border text-sm">
+        <div className="flex items-center gap-3 px-3 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div>Play a sound</div>
+            <p className="text-xs text-muted-foreground">
+              When a chat finishes a reply, or stops to ask you something, while you're looking elsewhere. Its tab and task
+              get a blue dot either way, until you open it.
+            </p>
+          </div>
+          <button onClick={() => chime(true)} className="rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
+            Play
+          </button>
+          <Toggle on={sound} onChange={setSoundOn} label="Play a sound" />
+        </div>
       </div>
     </>
   );

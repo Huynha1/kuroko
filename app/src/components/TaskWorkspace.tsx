@@ -17,6 +17,8 @@ import { TaskHeader } from "@/components/TaskParts";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { SidePanel } from "@/components/side/SidePanel";
+import { setViewing, useUnread } from "@/lib/unread";
+import { UnreadDot } from "@/components/UnreadDot";
 import { ShipDialog } from "@/components/ShipDialog";
 import { closeSideTab, panelOf, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
@@ -263,6 +265,24 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   const [renamingTab, setRenamingTab] = useState<string | null>(null);
   // Chat tabs open in the layout (by tab key), so closed chats can be offered again.
   const [openChatKeys, setOpenChatKeys] = useState(() => chatKeys(initialModel as Model));
+  // What's on screen, for unread marks: the chat tabs showing in visible panes
+  // (only the focused pane in focus mode), while this task is the one open.
+  const unread = useUnread();
+  const [layoutTick, setLayoutTick] = useState(0);
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (!ws || !active) return setViewing(new Set());
+    const model = ws.getModel();
+    const sets = allTabsets(model.root).filter((t) => !isHidden(t) && (!model.maximizedTabsetId || t.id === model.maximizedTabsetId));
+    const ids = new Set<string>();
+    for (const t of sets) {
+      const tab = t.tabs.find((x) => x.id === t.selectedId) ?? t.tabs[0];
+      const chat = tab && chatOf(tab);
+      if (chat) ids.add(chat.id);
+    }
+    setViewing(ids);
+  }, [active, layoutTick, taskChats]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => setViewing(new Set()), []);
   /** The chats with a tab open: what a side chat is told about. */
   const openChats = useMemo(() => taskChats.filter((c) => openChatKeys.has(c.tabKey)), [taskChats, openChatKeys]);
   useEffect(() => setOpenChatKeys(chatKeys(initialModel as Model)), [initialModel]);
@@ -640,6 +660,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       }
       knownSessions.current = now;
       setTerminalsHidden(areTerminalsHidden(model));
+      setLayoutTick((n) => n + 1);
       // A pane is only collapsible while hidden: once open, clicking its selected tab
       // should just select it (the layout library collapses a collapsible pane on that click).
       // Checked again a frame later, against the layout then: ⌘J marks a pane collapsible
@@ -857,6 +878,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         sidePanelOpen={panel.open}
         onToggleSidePanel={toggleSidePanel}
         ship={shipStatus}
+        repos={repos}
         onShip={() => setShipOpen(true)}
         onOpenLink={(url) => openLink(url, "")}
       />
@@ -917,12 +939,13 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   else if (holder) ws.maximizeTabset(holder.id);
                   if (holder) focusTabset(holder.id);
                 }}
-                className={tabClass(selected, props.className)}
+                className={cn(tabClass(selected, props.className), chat && unread.has(chat.id) && "font-medium !text-foreground")}
               >
                 {tab.data.kind === "chat" ? (
                   <ChatTabIcon
                     status={chatOf(tab)?.status}
                     wait={waitKind(approvals.filter((a) => a.chatId === chatOf(tab)?.id))}
+                    unread={!!chat && unread.has(chat.id)}
                   />
                 ) : tab.data.kind === "browser" ? (
                   <Globe className="size-3.5 shrink-0" />
@@ -1029,7 +1052,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                 titleOf={(t) => chatOf(t)?.title ?? t.title ?? ""}
                 chatState={(t) => {
                   const c = chatOf(t);
-                  return c ? { status: c.status, wait: waitKind(approvals.filter((a) => a.chatId === c.id)) } : null;
+                  return c ? { status: c.status, wait: waitKind(approvals.filter((a) => a.chatId === c.id)), unread: unread.has(c.id) } : null;
                 }}
               />
               <ToolbarButton title="New browser tab (⌘⇧B)" onClick={() => addBrowser(tabset.id)}>
@@ -1258,8 +1281,9 @@ function timeAgo(iso: string): string {
 }
 
 /** Chat tabs have no icon of their own; one appears only while the agent works, waits on you, or failed. */
-function ChatTabIcon({ status, wait }: { status?: Chat["status"]; wait: WaitKind | null }) {
+function ChatTabIcon({ status, wait, unread }: { status?: Chat["status"]; wait: WaitKind | null; unread?: boolean }) {
   if (wait) return <WaitIcon kind={wait} />;
+  if (unread && status !== "running" && status !== "queued") return <UnreadDot />;
   if (status === "running") return <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-400" />;
   if (status === "needs_approval") return <ShieldAlert className="size-3.5 shrink-0 animate-pulse text-amber-400" />;
   if (status === "queued") return <Clock className="size-3.5 shrink-0 text-sky-400/70" />;
@@ -1342,7 +1366,7 @@ function TabListMenu({
   onClose: (tabId: string) => void;
   titleOf: (tab: TabNode<TabData>) => string;
   /** A chat tab's agent state, to show which tabs need you. */
-  chatState: (tab: TabNode<TabData>) => { status: Chat["status"]; wait: WaitKind | null } | null;
+  chatState: (tab: TabNode<TabData>) => { status: Chat["status"]; wait: WaitKind | null; unread?: boolean } | null;
 }) {
   const hidden = useTabListOverflow({ includePartiallyVisible: true });
   const cutLeft = hidden.length > 0 && hidden.includes(tabset.tabs[0]?.id);

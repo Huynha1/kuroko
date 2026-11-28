@@ -652,7 +652,9 @@ function writeTaskNotes(task: Task) {
       : task.repos.length
         ? "No branch yet: the repos are detached at their base commit. The app creates a branch named " +
           "after this task as soon as a repo has changes, keeping them; just edit and commit as usual."
-        : "No repos attached yet.",
+        : "No repos attached yet. If the work needs a repo's code, don't edit the user's own checkout elsewhere " +
+          "(e.g. in ~/projects): ask them to add the repo to this task first (Add repo in the app), so you work " +
+          "on a copy of it here, on this task's branch. Reading files elsewhere is fine.",
     `Dev server port: \`$PORT\` (${task.port})`,
     "",
     ...(project

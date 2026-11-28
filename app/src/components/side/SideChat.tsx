@@ -140,7 +140,7 @@ export function SideChat({
                     <Block key={j} block={b} root={task.folderPath} />
                   ))}
                   {!(state.busy && i === state.messages.length - 1) && m.blocks.some((b) => b.type === "text") && (
-                    <div className="-mt-2 flex h-6 opacity-0 transition-opacity group-hover/msg:opacity-100">
+                    <div className="-mt-2 flex h-6 transform-gpu opacity-0 transition-opacity group-hover/msg:opacity-100">
                       <CopyButton
                         text={m.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n\n")}
                         label="Copy reply (Markdown)"

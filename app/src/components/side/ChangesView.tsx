@@ -91,7 +91,7 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {error && <p className="px-3 py-3 text-sm text-red-400">{error}</p>}
         {repos?.length === 0 && (
-          <Empty title="No repos in this task" text="Changes show here once the task has a repo and its agents edit files." />
+          <Empty title="No repos in this task" text="Add one with the Repos button at the top (beside Label): its agents then work on a copy of it here, and their changes show in this tab." />
         )}
         {repos && repos.length > 0 && files.length === 0 && !repos.some((r) => r.error) && (
           <Empty title="No changes yet" text="What the task's agents change in its repos shows here, file by file." />

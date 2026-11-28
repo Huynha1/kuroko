@@ -414,7 +414,7 @@ function TimelineItem({
       return (
         <div className="group/msg">
           <Markdown text={item.text} />
-          <div className="mt-1 flex h-6 opacity-0 transition-opacity group-hover/msg:opacity-100">
+          <div className="mt-1 flex h-6 transform-gpu opacity-0 transition-opacity group-hover/msg:opacity-100">
             <CopyButton text={item.text} label="Copy reply (Markdown)" className="-ml-1.5" />
           </div>
         </div>

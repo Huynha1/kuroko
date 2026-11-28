@@ -22,6 +22,7 @@ import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, Sele
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
 import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
 import { EditorButton } from "@/components/EditorButton";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { PrBadge, hasWork } from "@/components/ShipDialog";
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
@@ -46,10 +47,13 @@ export function TaskHeader({
   ship,
   onShip,
   onOpenLink,
+  repos,
 }: {
   /** The repos' state for Ship (their PRs show here); null until read. */
   ship?: ShipStatus | null;
   onShip?: () => void;
+  /** Every repo the app knows (for the Repos button's Add repo). */
+  repos?: Repo[];
   onOpenLink?: (url: string) => void;
   /** What the task's agents are waiting on you for, if anything. */
   wait?: WaitKind | null;
@@ -210,6 +214,7 @@ export function TaskHeader({
           ))}
         </SelectContent>
       </Select>
+      {repos && <ReposButton task={task} repos={repos} onError={onError} />}
 
       <div className="flex-1" />
 
@@ -305,6 +310,34 @@ export function TaskHeader({
         </Button>
       )}
     </header>
+  );
+}
+
+/**
+ * The task's repos, always in reach from the header (the card in an empty chat
+ * goes once it has messages): their names, or "Add repo" with none; opens the
+ * Repos card to add one.
+ */
+function ReposButton({ task, repos, onError }: { task: Task; repos: Repo[]; onError: (m: string) => void }) {
+  const names = task.repos.map((tr) => repos.find((r) => r.id === tr.repoId)?.name ?? "?");
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          title={names.length ? `Repos in this task: ${names.join(", ")}` : "This task has no repos: add one so its agents work on a copy here"}
+          className={cn(
+            "flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-1.5 text-xs transition-colors hover:bg-muted hover:text-foreground",
+            names.length ? "text-muted-foreground" : "text-amber-400/90",
+          )}
+        >
+          {names.length ? <FolderGit2 className="size-3.5 shrink-0" /> : <Plus className="size-3.5 shrink-0" />}
+          <span className="truncate">{names.length === 0 ? "Add repo" : names.length <= 2 ? names.join(", ") : `${names[0]} +${names.length - 1}`}</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-[30rem] p-0">
+        <TaskRepos task={task} repos={repos} onError={onError} />
+      </PopoverContent>
+    </Popover>
   );
 }
 
