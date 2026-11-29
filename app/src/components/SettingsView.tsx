@@ -4,7 +4,8 @@ import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, Search, Settings } from "lucide-react";
+import { ArrowLeft, Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, Settings } from "lucide-react";
+import { checkForUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { setStatusLine, useStatusLine } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
@@ -626,6 +627,7 @@ function AboutSection({ connection }: { connection: Connection }) {
       <SectionTitle title="About" />
       <div className="divide-y rounded-lg border text-sm">
         <Row label="Version" value={version ?? "…"} />
+        <UpdateRow />
         <Row
           label="Daemon"
           value={connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting…" : "Unreachable"}
@@ -645,6 +647,51 @@ function AboutSection({ connection }: { connection: Connection }) {
         </div>
       </div>
     </>
+  );
+}
+
+/** Settings → About: the update state, and a button to look now. */
+function UpdateRow() {
+  const { state } = useUpdate();
+  if (!updatesEnabled) return <Row label="Updates" value="Off in development builds" />;
+  const text =
+    state.status === "checking"
+      ? "Checking…"
+      : state.status === "current"
+        ? "Up to date"
+        : state.status === "downloading"
+          ? `Downloading ${state.version}${state.progress != null ? ` (${Math.round(state.progress * 100)}%)` : ""}…`
+          : state.status === "ready"
+            ? `${state.version} is ready`
+            : state.status === "installing"
+              ? `Installing ${state.version}…`
+              : state.status === "error"
+                ? `Couldn't check: ${state.message}`
+                : "Checks GitHub for new releases on launch and every 6 hours";
+  return (
+    <div className="flex items-center gap-4 px-3 py-2.5">
+      <span className="w-32 shrink-0 text-muted-foreground">Updates</span>
+      <span className={cn("min-w-0 flex-1 truncate", state.status === "error" && "text-red-400")} title={text}>
+        {text}
+      </span>
+      {state.status === "ready" || state.status === "installing" ? (
+        <button
+          onClick={() => void restartToUpdate()}
+          disabled={state.status === "installing"}
+          className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-60"
+        >
+          Restart now
+        </button>
+      ) : (
+        <button
+          onClick={() => void checkForUpdate()}
+          disabled={state.status === "checking" || state.status === "downloading"}
+          className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-60"
+        >
+          <RefreshCw className={cn("size-3.5", (state.status === "checking" || state.status === "downloading") && "animate-spin")} /> Check now
+        </button>
+      )}
+    </div>
   );
 }
 

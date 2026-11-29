@@ -369,7 +369,7 @@ export type Response =
   | { id: number; ok: false; error: string };
 
 export type Event =
-  | { event: "hello"; protocolVersion: number; pid: number }
+  | { event: "hello"; protocolVersion: number; pid: number; build?: string | null }
   | { event: "state"; snapshot: Snapshot }
   /** A new entry in a chat's history. */
   | { event: "chat"; chatId: string; entry: ChatEntry }

@@ -218,7 +218,7 @@ export interface RepoInfo {
 }
 
 export type DaemonEvent =
-  | { event: "hello"; protocolVersion: number; pid: number }
+  | { event: "hello"; protocolVersion: number; pid: number; build?: string | null }
   | { event: "state"; snapshot: Snapshot }
   | { event: "chat"; chatId: string; entry: ChatEntry }
   | { event: "chatStream"; chatId: string; stream: unknown }

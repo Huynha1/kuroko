@@ -81,7 +81,9 @@ const server = createServer((socket) => {
   clients.add(socket);
   socket.on("close", () => clients.delete(socket));
   socket.on("error", () => clients.delete(socket));
-  send(socket, { event: "hello", protocolVersion: PROTOCOL_VERSION, pid: process.pid });
+  // `build`: the app version that started this daemon (none when started by hand), so an
+  // updated app knows to replace a daemon running the old copy of its code.
+  send(socket, { event: "hello", protocolVersion: PROTOCOL_VERSION, pid: process.pid, build: process.env.KUROKO_BUILD ?? null });
 
   createInterface({ input: socket }).on("line", async (line) => {
     let req: Request;

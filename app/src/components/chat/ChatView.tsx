@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -89,6 +89,13 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // Shared with every card below; kept stable so streaming doesn't redraw them.
+  const backgroundActive = (current?.backgroundTasks ?? 0) > 0;
+  const subagents = useMemo(
+    () => ({ waiting, backgroundActive, watch: (id: string) => showAgent(task.id, id), chatId: chat?.id }),
+    [waiting, backgroundActive, task.id, chat?.id],
+  );
+  const paths = useMemo(() => ({ root: task.folderPath, repos }), [task.folderPath, repos]);
   // Every tool use with a card, subagents' included: an approval for any other shows on its own.
   const knownTools = useMemo(() => allToolIds(items), [items]);
   // The model the session reported when it started (its last start message).
@@ -161,8 +168,14 @@ export function ChatView({
     if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
   };
 
-  const respond = (request: ApprovalRequest, decision: ApprovalDecision, message?: string, answers?: Record<string, string>) =>
-    daemon.respondToApproval(request.chatId, request.requestId, decision, message, answers).catch((err) => onError(errorText(err)));
+  // Stable, so the timeline's messages don't all redraw on every streamed word.
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+  const respond = useCallback(
+    (request: ApprovalRequest, decision: ApprovalDecision, message?: string, answers?: Record<string, string>) =>
+      daemon.respondToApproval(request.chatId, request.requestId, decision, message, answers).catch((err) => onErrorRef.current(errorText(err))),
+    [],
+  );
 
   const [mcpOpen, setMcpOpen] = useState(false);
   const [skillsOpen, setSkillsOpen] = useState(false);
@@ -300,8 +313,8 @@ export function ChatView({
                 </p>
               </div>
             )}
-            <TaskPaths.Provider value={{ root: task.folderPath, repos }}>
-            <SubagentContext.Provider value={{ waiting, backgroundActive: (current?.backgroundTasks ?? 0) > 0, watch: (id) => showAgent(task.id, id), chatId: chat?.id }}>
+            <TaskPaths.Provider value={paths}>
+            <SubagentContext.Provider value={subagents}>
             <div className="chat-items space-y-3">
               {items.map((item) => (
                 <TimelineItem
@@ -393,7 +406,8 @@ export function ChatView({
   );
 }
 
-function TimelineItem({
+/** One message or tool call. Memoized: while a reply streams, only the live part below changes. */
+const TimelineItem = memo(function TimelineItem({
   chatId,
   item,
   root,
@@ -457,7 +471,7 @@ function TimelineItem({
     case "turn":
       return item.error ? <Notice tone="error">{item.error}</Notice> : null;
   }
-}
+});
 
 function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNode }) {
   return (

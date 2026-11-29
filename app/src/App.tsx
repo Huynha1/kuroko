@@ -14,6 +14,7 @@ import { NewTaskDialog } from "@/components/NewTaskDialog";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { RemoveTaskDialog } from "@/components/RemoveTaskDialog";
 import { CompleteTaskDialog } from "@/components/CompleteTaskDialog";
+import { UpdateNotice } from "@/components/UpdateNotice";
 import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
@@ -385,6 +386,7 @@ export default function App() {
         onOpenChange={(o) => !o && setRemovingTaskId(null)}
       />
       <CompleteTaskDialog tasks={tasks} repos={repos} onError={setError} />
+      <UpdateNotice chats={chats} />
     </TooltipProvider>
   );
 }

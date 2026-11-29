@@ -94,8 +94,8 @@ impl Daemon {
         let (mut lines, write_half) = {
             let (reader, writer, hello) = open().await?;
             match hello_version(&hello) {
-                Some((version, pid)) if version != expected_version() => {
-                    eprintln!("daemon speaks protocol {version}, expected {}: restarting it", expected_version());
+                Some((version, pid)) if version != expected_version() || outdated_build(&hello) => {
+                    eprintln!("daemon speaks protocol {version} (build {:?}), expected {} ({BUILD}): restarting it", hello.get("build"), expected_version());
                     drop((reader, writer));
                     stop_daemon(pid).await;
                     let (reader, writer, hello) = open().await?;
@@ -245,25 +245,120 @@ fn home_dir() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-/// Dev builds run the daemon straight from the repo. Packaging comes later.
+/// This app's version, given to the daemon it starts and checked on connecting.
+const BUILD: &str = env!("CARGO_PKG_VERSION");
+
+/// An installed app replaces a daemon that some other copy of the app started
+/// (after an update, the old one keeps running the old code otherwise). Dev builds
+/// don't: there the daemon is often started by hand.
+fn outdated_build(hello: &Value) -> bool {
+    !cfg!(debug_assertions) && hello.get("build").and_then(Value::as_str) != Some(BUILD)
+}
+
+/// Dev builds run the daemon straight from the repo; the installed app runs its
+/// own copy, bundled in `Kuroko.app/Contents/Resources/daemon`.
 fn daemon_dir() -> PathBuf {
+    if !cfg!(debug_assertions) {
+        if let Some(dir) = std::env::current_exe()
+            .ok()
+            .and_then(|exe| Some(exe.parent()?.parent()?.join("Resources/daemon")))
+            .filter(|d| d.join("src/main.ts").is_file())
+        {
+            return dir;
+        }
+    }
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../daemon")
 }
 
-/// Apps launched from Finder don't get the shell's PATH, so look in the usual places too.
-fn find_node() -> PathBuf {
-    let candidates = std::env::var_os("PATH")
-        .map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
-        .unwrap_or_default()
-        .into_iter()
-        .chain(["/opt/homebrew/bin", "/usr/local/bin"].map(PathBuf::from));
-    for dir in candidates {
-        let node = dir.join("node");
+/// The first `node` on the given PATH (the user's shell's, so nvm or Homebrew's).
+fn find_node_in(path: &str) -> PathBuf {
+    for dir in path.split(':') {
+        let node = PathBuf::from(dir).join("node");
         if node.is_file() {
             return node;
         }
     }
     PathBuf::from("node")
+}
+
+/// Runs the user's shell and returns the PATH it sets up, or None if it takes too long.
+fn shell_path(flags: &str, limit: Duration) -> Option<String> {
+    use std::process::{Command, Stdio};
+    const MARK: &str = "__KUROKO_PATH__";
+    let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
+    let mut child = Command::new(shell)
+        .args([flags, &format!("printf '{MARK}%s{MARK}' \"$PATH\"")])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() < limit => std::thread::sleep(Duration::from_millis(20)),
+            _ => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+        }
+    }
+    let mut out = String::new();
+    std::io::Read::read_to_string(&mut child.stdout.take()?, &mut out).ok()?;
+    let path = out.split(MARK).nth(1)?.trim().to_string();
+    (!path.is_empty()).then_some(path)
+}
+
+/// The PATH the user's own shell sets up (`.zprofile`, `.zshrc`, nvm, Homebrew…).
+/// An app opened from Finder or the Dock gets only `/usr/bin:/bin:/usr/sbin:/sbin`,
+/// and the daemon's agents would then find no `npm`, `gh` or `claude`.
+///
+/// An interactive shell (the one that reads `.zshrc`) can take seconds to start, so
+/// its PATH is cached: this start uses the one saved last time, and a background
+/// thread asks again for next time. The very first start uses a login shell, which
+/// is quick and covers `.zprofile` (Homebrew).
+fn login_path() -> Option<String> {
+    let cache = state_dir().join("shell-path");
+    let cached = std::fs::read_to_string(&cache).ok().map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+    std::thread::spawn(move || {
+        if let Some(path) = shell_path("-ilc", Duration::from_secs(20)) {
+            let _ = std::fs::write(&cache, path);
+        }
+    });
+    cached.or_else(|| shell_path("-lc", Duration::from_secs(2)))
+}
+
+/// The shell's PATH, then the app's own, then the usual install places; no repeats.
+fn daemon_path() -> String {
+    let mut dirs: Vec<String> = Vec::new();
+    let sources = [login_path().unwrap_or_default(), std::env::var("PATH").unwrap_or_default()];
+    let home = std::env::var("HOME").unwrap_or_default();
+    let extra = [
+        format!("{home}/.local/bin"),
+        format!("{home}/.cargo/bin"),
+        format!("{home}/.bun/bin"),
+        "/opt/homebrew/bin".into(),
+        "/usr/local/bin".into(),
+        "/usr/bin".into(),
+        "/bin".into(),
+        "/usr/sbin".into(),
+        "/sbin".into(),
+    ];
+    for d in sources.iter().flat_map(|p| p.split(':').map(str::to_string)).chain(extra) {
+        if !d.is_empty() && !dirs.contains(&d) {
+            dirs.push(d);
+        }
+    }
+    dirs.join(":")
+}
+
+/// Keeps the log small: past 5 MB it moves to `daemon.log.1` (replacing the older one).
+fn rotate_log(log: &std::path::Path) {
+    if std::fs::metadata(log).map(|m| m.len() > 5 * 1024 * 1024).unwrap_or(false) {
+        let _ = std::fs::rename(log, log.with_extension("log.1"));
+    }
 }
 
 fn spawn_daemon() -> Result<(), String> {
@@ -272,6 +367,8 @@ fn spawn_daemon() -> Result<(), String> {
 
     let dir = state_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    rotate_log(&dir.join("daemon.log"));
+    let path = daemon_path();
     let log = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
@@ -279,7 +376,10 @@ fn spawn_daemon() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     let log_err = log.try_clone().map_err(|e| e.to_string())?;
 
-    Command::new(find_node())
+    Command::new(find_node_in(&path))
+        .env("PATH", &path)
+        // A dev build's daemon says "dev", so an installed app always replaces it.
+        .env("KUROKO_BUILD", if cfg!(debug_assertions) { "dev" } else { BUILD })
         .args(["--disable-warning=ExperimentalWarning", "src/main.ts"])
         .current_dir(daemon_dir())
         .stdin(Stdio::null())

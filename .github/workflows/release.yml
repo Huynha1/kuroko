@@ -1,0 +1,76 @@
+# Builds Kuroko for Apple Silicon when a version tag (v1.2.3) is pushed, and opens
+# a DRAFT release with the .dmg and the signed update files (latest.json and the
+# .app.tar.gz). Publishing the draft is what makes installed apps update.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  macos:
+    runs-on: macos-latest # Apple Silicon
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Tag matches the app version
+        run: |
+          app=$(node -p "require('./app/src-tauri/tauri.conf.json').version")
+          if [ "v$app" != "$GITHUB_REF_NAME" ]; then
+            echo "::error::tag $GITHUB_REF_NAME but the app says $app (run scripts/version.mjs)"; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            app/package-lock.json
+            daemon/package-lock.json
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin
+
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri
+
+      # The daemon ships inside the app and runs with the Mac's own Node; it needs
+      # only its runtime packages (Node runs its TypeScript directly).
+      - name: Daemon packages
+        working-directory: daemon
+        run: npm ci --omit=dev
+
+      - name: App packages
+        working-directory: app
+        run: npm ci
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ""
+        with:
+          projectPath: app
+          args: --target aarch64-apple-darwin
+          tagName: ${{ github.ref_name }}
+          releaseName: Kuroko ${{ github.ref_name }}
+          releaseDraft: true
+          prerelease: false
+          includeUpdaterJson: true
+          releaseBody: |
+            **Install:** download `Kuroko_*_aarch64.dmg` below, open it and drag Kuroko into Applications.
+            The first time only, macOS blocks it (Kuroko isn't notarised by Apple): run `xattr -cr /Applications/Kuroko.app`, or click **Open Anyway** in System Settings → Privacy & Security.
+
+            **Already installed?** Kuroko updates itself and offers to restart once this version has downloaded.
+
+            Needs Claude Code signed in, Node 22.18+, git and tmux. See the [README](https://github.com/Huynha1/kuroko#install-apple-silicon-mac).
