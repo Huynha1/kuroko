@@ -24,7 +24,7 @@ export const TMUX_SOCKET = "agent-orchestrator";
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 33;
+export const PROTOCOL_VERSION = 38;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -80,6 +80,11 @@ export interface TaskRepo {
    * (no branch); the daemon creates the branch once the repo has changes.
    */
   branched: boolean;
+  /**
+   * The copy's files were freed when the task was completed (its branch is kept);
+   * reopening the task, or an agent using the repo, brings it back.
+   */
+  freed: boolean;
 }
 
 /** A unit of work (e.g. a Jira ticket) spanning one or more repos. */
@@ -104,6 +109,10 @@ export interface Task {
   urgent: boolean;
   /** When the user marked it completed (it then deletes itself after a week); null = open. */
   completedAt: string | null;
+  /** Disk work after completing or reopening: freeing the copies, or bringing them back (snapshot only). */
+  copyWork?: "freeing" | "restoring" | null;
+  /** Why the last of that failed, if it did (snapshot only). */
+  copyError?: string | null;
   icon: string | null;
   color: string | null;
   createdAt: string;
@@ -145,6 +154,8 @@ export interface Chat {
   terminal: string | null;
   /** The terminal was opened just for this chat: the app closes its tab when the chat comes back. */
   terminalOwned?: boolean;
+  /** Background subagents (or other background work) still running after its turn (snapshot only). */
+  backgroundTasks?: number;
   createdAt: string;
   updatedAt: string;
 }
@@ -466,4 +477,39 @@ export interface FileContent {
   binary: boolean;
   truncated: boolean;
   size: number;
+}
+
+// ── Storage (storage.ts) ─────────────────────────────────────────────────────
+
+/** One repo copy of a task, in bytes. `dependencies` are shared with the user's checkout (cloned). */
+export interface CopyStorage {
+  name: string;
+  /** Freed when the task was completed: no files. */
+  freed: boolean;
+  code: number;
+  build: number;
+  dependencies: number;
+}
+export interface TaskStorage {
+  taskId: string;
+  title: string;
+  completed: boolean;
+  folderPath: string;
+  repos: CopyStorage[];
+  /** The task folder's own files (notes, CLAUDE.md). */
+  other: number;
+}
+/** What Kuroko keeps on disk (Settings → Storage), in bytes. */
+export interface StorageUsage {
+  dataDir: string;
+  /** Biggest first. */
+  tasks: TaskStorage[];
+  /** Chats' history and everything else Kuroko remembers. */
+  database: number;
+  logs: number;
+  /** Project folders and anything else in the data folder. */
+  other: number;
+  /** Repos Kuroko cloned for you (they're yours, not Kuroko's data). */
+  clones: { path: string; bytes: number } | null;
+  measuredAt: string;
 }

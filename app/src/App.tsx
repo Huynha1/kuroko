@@ -13,6 +13,7 @@ import { ProjectView } from "@/components/ProjectView";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
 import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { RemoveTaskDialog } from "@/components/RemoveTaskDialog";
+import { CompleteTaskDialog } from "@/components/CompleteTaskDialog";
 import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
@@ -383,6 +384,7 @@ export default function App() {
         task={tasks.find((t) => t.id === removingTaskId) ?? null}
         onOpenChange={(o) => !o && setRemovingTaskId(null)}
       />
+      <CompleteTaskDialog tasks={tasks} repos={repos} onError={setError} />
     </TooltipProvider>
   );
 }

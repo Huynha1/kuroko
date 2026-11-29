@@ -4,7 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, Bot, FolderOpen, Gauge, Globe, Plug, Info, Keyboard, Palette, Search, Settings } from "lucide-react";
+import { ArrowLeft, Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, Search, Settings } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { setStatusLine, useStatusLine } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
@@ -16,10 +16,11 @@ import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort } from "
 import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls";
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
+import { StorageSection } from "@/components/StorageSettings";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
 import { chime, setSoundOn, useSoundOn } from "@/lib/unread";
 
-type Section = "shortcuts" | "appearance" | "statusline" | "browser" | "mcp" | "claude" | "about";
+type Section = "shortcuts" | "appearance" | "statusline" | "browser" | "mcp" | "claude" | "storage" | "about";
 
 const SECTIONS: { id: Section; label: string; icon: typeof Keyboard }[] = [
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard },
@@ -28,6 +29,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Keyboard }[] = [
   { id: "browser", label: "Browser", icon: Globe },
   { id: "mcp", label: "MCP servers", icon: Plug },
   { id: "claude", label: "Claude & providers", icon: Bot },
+  { id: "storage", label: "Storage", icon: HardDrive },
   { id: "about", label: "About", icon: Info },
 ];
 
@@ -70,6 +72,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘⇧G", "Changes in the side panel (again: close it)"],
       ["⌘⇧F", "Files in the side panel (again: close it)"],
       ["⌘⇧N", "Notes in the side panel (again: close it)"],
+      ["⌘⇧A", "Agents in the side panel: follow the subagents (again: close it)"],
       ["⌘+  ⌘−", "Zoom the focused tab in or out (chat, terminal or web page)"],
       ["⌘0", "Reset the zoom to 100%"],
     ],
@@ -217,6 +220,7 @@ export function SettingsView({
             {section === "browser" && <BrowserSection />}
             {section === "mcp" && <McpSection />}
             {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
+            {section === "storage" && <StorageSection />}
             {section === "about" && <AboutSection connection={connection} />}
           </div>
         </div>

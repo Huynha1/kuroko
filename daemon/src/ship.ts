@@ -100,7 +100,8 @@ async function fetchBase(cwd: string, base: string) {
 export async function status(taskId: string, prs = true): Promise<ShipStatus> {
   const task = requireTask(taskId);
   const gh = await ghState();
-  const repos = await Promise.all(task.repos.map((r) => repoStatus(task, r, prs && gh === "ready")));
+  // A freed copy (completed task) has no files to read.
+  const repos = await Promise.all(task.repos.filter((r) => !r.freed).map((r) => repoStatus(task, r, prs && gh === "ready")));
   return { gh, repos };
 }
 

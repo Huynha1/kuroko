@@ -33,7 +33,8 @@ const IDLE_CLOSE_MS = 15 * 60_000;
 
 /** SDK messages worth keeping in the history. The rest (hooks, progress…) only matter live. */
 const STORED_TYPES = new Set(["assistant", "user", "result"]);
-const STORED_SYSTEM = new Set(["init", "compact_boundary", "api_retry", "local_command_output"]);
+// Subagent runs too (started, progress, finished), so their cards can show what they're doing.
+const STORED_SYSTEM = new Set(["init", "compact_boundary", "api_retry", "local_command_output", "task_started", "task_progress", "task_notification"]);
 
 /**
  * Commands that only work in Claude Code's own terminal UI (pickers, settings
@@ -84,6 +85,8 @@ interface Live {
   lastReply: LastReply;
   /** Settings changed while it was busy: close it once the turn ends, to restart with them. */
   restartWhenIdle?: boolean;
+  /** Background subagents (and other background work) still running after the turn. */
+  background: Set<string>;
 }
 
 const live = new Map<string, Live>();
@@ -708,7 +711,7 @@ function start(chat: Chat, task: Task): Live {
     },
   });
 
-  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null } };
+  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null }, background: new Set() };
   live.set(chatId, session);
   void pump(chatId, session);
   return session;
@@ -748,6 +751,16 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
   if (msg.type === "system" && msg.subtype === "init") {
     for (const c of msg.terminal_slash_commands ?? []) session.terminalCommands.add(c);
   }
+  // What's still running in the background (subagents Claude started): the full set each time.
+  if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
+    const now = new Set(msg.tasks.filter((t) => !t.ambient).map((t) => t.task_id));
+    const before = session.background.size;
+    session.background = now;
+    if (now.size !== before) listener.changed();
+    // Not closed for being idle while they work; once they've finished, the usual timer.
+    if (now.size) clearIdle(session);
+    else if (before && db.getChat(chatId)?.status === "idle") armIdle(chatId, session);
+  }
   if (msg.type === "stream_event") {
     // Only the main agent's output streams into the chat; subagents show up in their tool card.
     if (msg.parent_tool_use_id === null) listener.stream(chatId, msg.event);
@@ -771,7 +784,7 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
       setStatus(chatId, "error", message);
     } else refreshStatus(chatId, "idle");
     armIdle(chatId, session);
-    if (session.restartWhenIdle && !session.inbox.waitingItems() && !hasPending(chatId)) close(chatId);
+    if (session.restartWhenIdle && !session.inbox.waitingItems() && !hasPending(chatId) && !session.background.size) close(chatId);
   }
 }
 
@@ -812,8 +825,24 @@ function close(chatId: string) {
   session.query.close();
 }
 
+/**
+ * Stops one subagent (or other task) the chat's agent started, by the SDK's task id.
+ * The rest of the chat carries on; the SDK reports it as stopped.
+ */
+export async function stopTask(chatId: string, taskId: string) {
+  const session = live.get(chatId);
+  if (!session) throw new Error("That chat isn't running, so there's nothing to stop.");
+  await session.query.stopTask(taskId);
+}
+
+/** How many background subagents (or other background tasks) a chat has running. */
+export function backgroundCount(chatId: string): number {
+  return live.get(chatId)?.background.size ?? 0;
+}
+
 function armIdle(chatId: string, session: Live) {
   clearIdle(session);
+  if (session.background.size) return; // background subagents still working: not idle
   session.idleTimer = setTimeout(() => {
     if (live.get(chatId) === session && !hasPending(chatId)) close(chatId);
   }, IDLE_CLOSE_MS);

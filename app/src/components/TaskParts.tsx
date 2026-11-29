@@ -17,6 +17,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
+import { completeTask } from "@/components/CompleteTaskDialog";
 import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ItemIcon } from "@/lib/appearance";
@@ -208,6 +209,19 @@ export function TaskHeader({
       </Select>
       )}
       {repos && <ReposButton task={task} repos={repos} />}
+      {/* Disk work after completing or reopening (it runs on after the task is marked). */}
+      {task.copyWork && (
+        <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground duration-200 animate-in fade-in-0">
+          <Loader2 className="size-3 animate-spin" />
+          {task.copyWork === "freeing" ? "Freeing its copies…" : "Bringing its copies back…"}
+        </span>
+      )}
+      {!task.copyWork && task.copyError && (
+        <span className="flex min-w-0 items-center gap-1.5 text-[11px] text-amber-400" title={task.copyError}>
+          <CircleAlert className="size-3 shrink-0" />
+          <span className="truncate">{task.completedAt ? "Couldn't free every copy" : "Couldn't bring every copy back"}</span>
+        </span>
+      )}
 
       <div className="flex-1" />
 
@@ -215,14 +229,18 @@ export function TaskHeader({
         <>
           <span
             className="flex h-6 shrink-0 items-center gap-1.5 rounded-md bg-emerald-500/10 px-2 text-[11px] text-emerald-300"
-            title="Completed tasks are deleted a week after completing (never with uncommitted changes)"
+            title={
+              task.repos.some((r) => !r.freed)
+                ? "Its copies were freed, except where there are uncommitted changes. The task itself is deleted a week after completing (never with uncommitted changes)."
+                : "Its copies were freed (branches, chats and notes kept: Reopen brings the copies back). The task itself is deleted a week after completing."
+            }
           >
             <CircleCheck className="size-3.5" />
             Completed · {deletesIn(task.completedAt).toLowerCase()}
           </span>
           <button
             onClick={() => void daemon.setTaskCompleted(task.id, false).catch((err) => onError(errorText(err)))}
-            title="Reopen (stop it being deleted)"
+            title="Reopen: brings its copies back and stops it being deleted"
             className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
           >
             <RotateCcw className="size-3.5" />
@@ -231,8 +249,8 @@ export function TaskHeader({
         </>
       ) : (
         <button
-          onClick={() => void daemon.setTaskCompleted(task.id, true).catch((err) => onError(errorText(err)))}
-          title="Mark as completed (moves it to Completed; deleted after a week)"
+          onClick={() => completeTask(task, onError)}
+          title="Mark as completed: frees its copies to save space (Reopen brings them back); the task is deleted after a week"
           className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
         >
           <CircleCheck className="size-3.5" />
@@ -311,9 +329,15 @@ export function TaskRepos({ task, repos }: { task: Task; repos: Repo[] }) {
               <span className="shrink-0 font-medium whitespace-nowrap">{repo?.name ?? "?"}</span>
               <span
                 className="shrink-0 text-xs whitespace-nowrap text-muted-foreground"
-                title={tr.branched ? `On ${task.branch}, branched from ${tr.baseBranch}` : "No changes yet, so no branch yet"}
+                title={
+                  tr.freed
+                    ? "Its files were freed when the task was completed (its branch is kept). Reopening the task brings them back."
+                    : tr.branched
+                      ? `On ${task.branch}, branched from ${tr.baseBranch}`
+                      : "No changes yet, so no branch yet"
+                }
               >
-                {tr.branched ? `from ${tr.baseBranch}` : "no branch yet"}
+                {tr.freed ? "freed" : tr.branched ? `from ${tr.baseBranch}` : "no branch yet"}
               </span>
               <span className="ml-auto min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={tr.worktreePath}>
                 {tr.worktreePath}

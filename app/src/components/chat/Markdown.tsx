@@ -63,13 +63,17 @@ const COMPONENTS: Components = {
     ) : (
       <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
     ),
+  // Light tables: no grid, a soft header row, faint lines between rows, room to breathe.
   table: ({ children }) => (
-    <div className="my-2 overflow-x-auto">
-      <table className="w-full border-collapse text-xs">{children}</table>
+    <div className="my-3 overflow-x-auto rounded-lg border">
+      <table className="w-full border-collapse text-[0.92em] [&_tbody_tr:last-child_td]:border-b-0 [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-muted/30">
+        {children}
+      </table>
     </div>
   ),
-  th: ({ children }) => <th className="border px-2 py-1 text-left font-medium">{children}</th>,
-  td: ({ children }) => <td className="border px-2 py-1 align-top">{children}</td>,
+  thead: ({ children }) => <thead className="bg-muted/40">{children}</thead>,
+  th: ({ children }) => <th className="border-b px-3 py-2 text-left align-bottom text-[0.92em] font-medium text-muted-foreground">{children}</th>,
+  td: ({ children }) => <td className="border-b border-border/50 px-3 py-2 align-top leading-relaxed">{children}</td>,
 };
 
 /** A fenced code block, with a copy button in its corner. */

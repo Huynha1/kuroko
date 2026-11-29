@@ -334,6 +334,11 @@ export async function useRepo(taskId: string, spec: string): Promise<{ repo: Rep
   if (!task.repos.some((r) => r.repoId === repo.id)) {
     task = await addRepoToTask({ taskId, repoId: repo.id });
     added = true;
+  } else if (task.repos.find((r) => r.repoId === repo.id)?.freed) {
+    // Freed when the task was completed: bring the copy back to work in.
+    await restoreCopies(taskId, [repo.id]);
+    task = db.getTask(taskId)!;
+    added = true;
   }
   if (task.projectId) {
     const project = db.getProject(task.projectId);
@@ -551,10 +556,103 @@ export function setTaskLabel(taskId: string, label: string | null) {
  * Marks a task completed (or open again). A completed task's agents stop; it
  * moves to the sidebar's Completed section and deletes itself after a week.
  */
-export function setTaskCompleted(taskId: string, completed: boolean) {
+/** Disk work running for a task after it was completed or reopened, and its last failure. */
+const copyWork = new Map<string, "freeing" | "restoring">();
+const copyErrors = new Map<string, string>();
+
+/** For the snapshot: what's happening to the task's copies right now, if anything. */
+export function copyState(taskId: string): { copyWork: "freeing" | "restoring" | null; copyError: string | null } {
+  return { copyWork: copyWork.get(taskId) ?? null, copyError: copyErrors.get(taskId) ?? null };
+}
+
+/**
+ * Marks the task completed (or open again) at once, and returns the disk work to run
+ * afterwards (in the task queue): completing frees the task's copies straight away
+ * (their files go, build output and all, so they take no disk and their branches can
+ * be checked out elsewhere); reopening brings them back. The branches, chats and notes
+ * stay. A copy with uncommitted changes is never freed.
+ */
+export function setTaskCompleted(taskId: string, completed: boolean): () => Promise<void> {
   if (!db.getTask(taskId)) throw new Error("Task not found");
-  if (completed) chats.closeTask(taskId);
-  db.setTaskCompleted(taskId, completed ? new Date().toISOString() : null);
+  copyErrors.delete(taskId);
+  if (completed) {
+    chats.closeTask(taskId);
+    db.setTaskCompleted(taskId, new Date().toISOString());
+  } else {
+    db.setTaskCompleted(taskId, null);
+  }
+  const kind = completed ? "freeing" : "restoring";
+  copyWork.set(taskId, kind);
+  return async () => {
+    try {
+      // Done in order: by now the task may have been reopened (or completed) again.
+      const task = db.getTask(taskId);
+      if (!task || !!task.completedAt !== completed) return;
+      if (completed) await freeCopies(taskId);
+      else await restoreCopies(taskId);
+    } catch (err) {
+      copyErrors.set(taskId, errorMessage(err));
+      throw err;
+    } finally {
+      if (copyWork.get(taskId) === kind) copyWork.delete(taskId);
+    }
+  };
+}
+
+/** Deletes each clean copy's files, keeping its branch (and remembering which it was on). */
+async function freeCopies(taskId: string) {
+  // Commits made on a copy with no branch yet would be lost with it: branch them first.
+  await syncTaskBranches(taskId);
+  const task = db.getTask(taskId)!;
+  for (const tr of task.repos) {
+    const repo = db.getRepo(tr.repoId);
+    if (!repo || tr.freed || !existsSync(tr.worktreePath)) continue;
+    try {
+      if (await git(tr.worktreePath, "status", "--porcelain")) continue; // uncommitted work: kept
+      const branch = await git(tr.worktreePath, "branch", "--show-current").catch(() => "");
+      // Clean (checked just now), so --force only clears ignored files: build output, node_modules.
+      await git(repo.repoPath, "worktree", "remove", "--force", tr.worktreePath);
+      db.setTaskRepoFreed(task.id, tr.repoId, branch);
+    } catch (err) {
+      console.error(`[complete] ${task.name}/${repo.name}: couldn't free the copy: ${errorMessage(err)}`);
+    }
+  }
+  writeTaskNotes(db.getTask(task.id)!);
+}
+
+/**
+ * Brings freed copies back (all of the task's, or only `repoIds`): on the branch each
+ * was on, else from the latest base branch. Dependencies are cloned again as for a
+ * new copy. Throws, after trying them all, if any couldn't come back.
+ */
+export async function restoreCopies(taskId: string, repoIds?: string[]) {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  const failed: string[] = [];
+  for (const tr of task.repos) {
+    if (!tr.freed || (repoIds && !repoIds.includes(tr.repoId))) continue;
+    const repo = db.getRepo(tr.repoId);
+    if (!repo) continue;
+    const branch = db.freedBranch(task.id, tr.repoId) ?? "";
+    try {
+      await git(repo.repoPath, "worktree", "prune").catch(() => {});
+      if (branch && (await branchExists(repo.repoPath, branch))) {
+        await git(repo.repoPath, "worktree", "add", tr.worktreePath, branch);
+      } else {
+        // Its branch is gone (or it never had one): start again from the latest base.
+        const start = (await refExists(repo.repoPath, `origin/${tr.baseBranch}`)) ? `origin/${tr.baseBranch}` : tr.baseBranch;
+        await git(repo.repoPath, "worktree", "add", "--detach", tr.worktreePath, start);
+        db.setTaskRepoBranched(task.id, tr.repoId, false);
+      }
+      copyEnvFiles(repo.repoPath, tr.worktreePath);
+      await cloneDependencies(repo.repoPath, tr.worktreePath);
+      db.setTaskRepoFreed(task.id, tr.repoId, null);
+    } catch (err) {
+      failed.push(`${repo.name}: ${errorMessage(err)}`);
+    }
+  }
+  writeTaskNotes(db.getTask(task.id)!);
+  if (failed.length) throw new Error(`Couldn't bring back the copy of ${failed.join("; ")}`);
 }
 
 /**
@@ -757,7 +855,7 @@ async function addWorktree(repo: Repo, folderPath: string): Promise<TaskRepo> {
   }
   copyEnvFiles(repo.repoPath, worktreePath);
   await cloneDependencies(repo.repoPath, worktreePath);
-  return { repoId: repo.id, worktreePath, baseBranch, branched: false };
+  return { repoId: repo.id, worktreePath, baseBranch, branched: false, freed: false };
 }
 
 /** The repo's main branch: the remote's default (after fetching), else main/master, else the current one. */
@@ -905,7 +1003,9 @@ function writeTaskNotes(task: Task) {
           "This task's copies (each a separate git repository: run git inside it, commit to each separately):",
           ...task.repos.map((tr) => {
             const repo = db.getRepo(tr.repoId);
-            return `- \`${basename(tr.worktreePath)}/\`: a copy of ${repo?.repoPath ?? "?"} (from \`${tr.baseBranch}\`)`;
+            return tr.freed
+              ? `- \`${basename(tr.worktreePath)}/\`: freed when the task was completed (its branch is kept). Call \`use_repo\` to bring it back.`
+              : `- \`${basename(tr.worktreePath)}/\`: a copy of ${repo?.repoPath ?? "?"} (from \`${tr.baseBranch}\`)`;
           }),
           "",
         ]

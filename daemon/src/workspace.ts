@@ -39,7 +39,7 @@ function requireTask(taskId: string): Task {
 export async function changes(taskId: string): Promise<RepoChanges[]> {
   const task = requireTask(taskId);
   return Promise.all(
-    task.repos.map((r) => repoChanges(r.repoId, db.getRepo(r.repoId)?.name ?? r.repoId, r.worktreePath, r.baseBranch, relative(task.folderPath, r.worktreePath))),
+    task.repos.filter((r) => !r.freed).map((r) => repoChanges(r.repoId, db.getRepo(r.repoId)?.name ?? r.repoId, r.worktreePath, r.baseBranch, relative(task.folderPath, r.worktreePath))),
   );
 }
 

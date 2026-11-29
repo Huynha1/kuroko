@@ -868,6 +868,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       } else if (code === "KeyN" && shift && !alt) {
         handled();
         toggleSideKind("notes");
+      } else if (code === "KeyA" && shift && !alt) {
+        handled();
+        toggleSideKind("agents");
       } else if (/^Digit[1-9]$/.test(code) && !shift && !alt && tabset) {
         handled();
         const n = Number(code.slice(5));
@@ -1195,7 +1198,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
           <ResizablePanel id="side" defaultSize={savedPanelWidth()} minSize={300} onResize={(size) => savePanelWidth(size.asPercentage)}>
             <LinkOpenerContext.Provider value={(url, opts) => openLink(url, "", opts)}>
               <div className="h-full" onFocus={() => setSideFocused(true)} onPointerDown={() => setSideFocused(true)}>
-                <SidePanel task={task} chats={openChats} sideModel={sideModel} focused={sideFocused} />
+                <SidePanel task={task} chats={openChats} sideModel={sideModel} focused={sideFocused} approvals={approvals.filter((a) => taskChats.some((c) => c.id === a.chatId))} />
               </div>
             </LinkOpenerContext.Provider>
           </ResizablePanel>

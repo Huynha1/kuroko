@@ -9,7 +9,7 @@ import { daemon, errorText } from "@/lib/daemon";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents";
 export interface SideTab {
   id: string;
   kind: SideKind;
@@ -34,7 +34,7 @@ function load(taskId: string): PanelState {
     const s = JSON.parse(localStorage.getItem(KEY(taskId)) ?? "null") as PanelState | null;
     if (s && Array.isArray(s.tabs)) {
       // Side chats don't outlive the app: only Changes, Files and Notes come back.
-      const tabs = s.tabs.filter((t) => t.kind === "changes" || t.kind === "files" || t.kind === "notes");
+      const tabs = s.tabs.filter((t) => t.kind !== "chat");
       return { open: !!s.open, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null) };
     }
   } catch {
@@ -96,6 +96,23 @@ export function showDiff(taskId: string, key: string) {
   pendingDiff.set(taskId, key);
   openSideTab(taskId, "changes");
   window.dispatchEvent(new CustomEvent("ao:show-diff", { detail: { taskId } }));
+}
+
+/** A subagent asked for from its card in the chat, waiting for the Agents tab to show it. */
+const pendingAgent = new Map<string, string>();
+
+/** Opens the Agents tab at one subagent (its Agent tool use), opened and scrolled into view. */
+export function showAgent(taskId: string, toolUseId: string) {
+  pendingAgent.set(taskId, toolUseId);
+  openSideTab(taskId, "agents");
+  window.dispatchEvent(new CustomEvent("ao:show-agent", { detail: { taskId } }));
+}
+
+/** The subagent the Agents tab should show next, if any (taken: asked once). */
+export function takePendingAgent(taskId: string): string | undefined {
+  const id = pendingAgent.get(taskId);
+  pendingAgent.delete(taskId);
+  return id;
 }
 
 /** The file Changes should open next for this task, if any (taken: asked once). */

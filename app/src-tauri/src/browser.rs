@@ -54,7 +54,7 @@ const PAGE_SCRIPT: &str = r#"
     if (["KeyW", "KeyJ", "KeyL", "KeyR"].includes(c)) return !s && !a;
     if (c === "KeyN") return !a; // ⌘N new task, ⌘⇧N notes
     if (c === "Semicolon") return !a; // ⌘; side panel, ⌘⇧; side chat
-    if (c === "KeyG" || c === "KeyF") return s && !a; // ⌘⇧G changes, ⌘⇧F files (⌘F stays the page's find)
+    if (c === "KeyG" || c === "KeyF" || c === "KeyA") return s && !a; // ⌘⇧G changes, ⌘⇧F files, ⌘⇧A agents (⌘F stays the page's find)
     if (c === "KeyD") return !a;
     if (c === "KeyB") return !a; // ⌘B sidebar, ⌘⇧B new browser tab
     if (c === "Enter") return s && !a;

@@ -26,6 +26,8 @@ export interface TaskRepo {
   baseBranch: string;
   /** On the task's branch yet? Worktrees start without one until they have changes. */
   branched: boolean;
+  /** Freed when the task was completed (files gone, branch kept); reopening brings it back. */
+  freed: boolean;
 }
 
 /** The user's workflow label for a task (separate from the agent's status). */
@@ -50,6 +52,10 @@ export interface Task {
   urgent: boolean;
   /** When marked completed (deleted a week later); null = open. */
   completedAt: string | null;
+  /** Disk work after completing or reopening: freeing its copies, or bringing them back. */
+  copyWork?: "freeing" | "restoring" | null;
+  /** Why the last of that failed, if it did. */
+  copyError?: string | null;
   icon: string | null;
   color: string | null;
   createdAt: string;
@@ -83,6 +89,8 @@ export interface Chat {
   terminal: string | null;
   /** The terminal was opened just for this chat: its tab closes when the chat comes back. */
   terminalOwned?: boolean;
+  /** Background subagents (or other background work) still running after its turn. */
+  backgroundTasks?: number;
 }
 
 /** A chat's tokens, cost and time (mirrors daemon/src/protocol.ts, which documents each field). */
@@ -343,4 +351,30 @@ export interface ClaudeAccount {
   organization: string | null;
   plan: string | null;
   at: string;
+}
+
+// ── Storage (mirrors daemon/src/protocol.ts) ──
+export interface CopyStorage {
+  name: string;
+  freed: boolean;
+  code: number;
+  build: number;
+  dependencies: number;
+}
+export interface TaskStorage {
+  taskId: string;
+  title: string;
+  completed: boolean;
+  folderPath: string;
+  repos: CopyStorage[];
+  other: number;
+}
+export interface StorageUsage {
+  dataDir: string;
+  tasks: TaskStorage[];
+  database: number;
+  logs: number;
+  other: number;
+  clones: { path: string; bytes: number } | null;
+  measuredAt: string;
 }

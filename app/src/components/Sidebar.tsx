@@ -473,7 +473,8 @@ export function Sidebar({
                           />
                           <ItemIcon icon={project.icon} color={project.color} />
                           <span className="truncate text-foreground/90">{project.title}</span>
-                          <span className="shrink-0 font-normal text-muted-foreground/70">{groupTasks.length}</span>
+                          {/* The count only while collapsed: open, its tasks are right there. */}
+                          {isCollapsed && <span className="shrink-0 font-normal text-muted-foreground/70 duration-150 animate-in fade-in-0">{groupTasks.length}</span>}
                         </button>
                         <span className="flex shrink-0 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                           <IconButton title="New task in this project" onClick={() => onNewTaskInProject(project.id)}>
@@ -507,7 +508,6 @@ export function Sidebar({
                   {projectGroups.length > 0 && (
                     <div className="flex h-7 items-center gap-1 px-1 text-xs font-medium text-muted-foreground">
                       <span className="pl-1">No project</span>
-                      <span className="font-normal text-muted-foreground/70">{looseTasks.length}</span>
                     </div>
                   )}
                   <ul className={cn("space-y-0.5", projectGroups.length > 0 && "pl-3")}>{looseTasks.map(taskItem)}</ul>
@@ -536,7 +536,7 @@ export function Sidebar({
               >
                 <ChevronRight className={cn("size-3.5 transition-transform duration-150", completedOpen && "rotate-90")} />
                 Completed
-                <span className="font-normal text-muted-foreground/70">{completedTasks.length}</span>
+                {!completedOpen && <span className="font-normal text-muted-foreground/70 duration-150 animate-in fade-in-0">{completedTasks.length}</span>}
               </button>
               {completedOpen && (
                 <ul className="space-y-0.5 duration-150 animate-in fade-in-0">{completedTasks.map(taskItem)}</ul>

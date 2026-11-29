@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -35,6 +35,10 @@ export const daemon = {
   removeProject: (projectId: string) => request<void>("projects.remove", { projectId }),
   /** Where cloned repos go (the setting, with ~ expanded) and whether that folder exists yet. */
   cloneDirInfo: () => request<{ path: string; exists: boolean }>("settings.cloneDir"),
+  /** Stops one subagent a chat started (its task id from the SDK); the chat carries on. */
+  stopTask: (chatId: string, taskId: string) => request<void>("chats.stopTask", { chatId, taskId }),
+  /** What Kuroko keeps on disk (Settings → Storage); measured now, so takes a moment. */
+  storageUsage: () => request<StorageUsage>("storage.usage"),
   getTaskNotes: (taskId: string) => request<string>("tasks.notes.get", { taskId }),
   setTaskNotes: (taskId: string, content: string) => request<void>("tasks.notes.set", { taskId, content }),
   getProjectNotes: (projectId: string) => request<string>("projects.getNotes", { projectId }),

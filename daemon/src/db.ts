@@ -9,7 +9,7 @@ import { DB_PATH, type Chat, type ChatUsage, type ChatMode, type Effort, type Ch
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 13;
+const SCHEMA_VERSION = 14;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -144,6 +144,10 @@ const SCHEMA_V12 = `
 // besides its first one in \`branch\`. Deleting the task deletes them all.
 const SCHEMA_V13 = `ALTER TABLE tasks ADD COLUMN other_branches TEXT NOT NULL DEFAULT '[]';`;
 
+// v14: a completed task's copies are freed straight away (the files deleted, the
+// branch kept); \`freed_on\` holds the branch the copy was on ("" detached) until reopened.
+const SCHEMA_V14 = `ALTER TABLE task_repos ADD COLUMN freed_on TEXT;`;
+
 migrate();
 
 function migrate() {
@@ -167,6 +171,7 @@ function migrate() {
     }
     if (version < 12) db.exec(SCHEMA_V12);
     if (version < 13) db.exec(SCHEMA_V13);
+    if (version < 14) db.exec(SCHEMA_V14);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -213,6 +218,7 @@ const toTaskRepo = (r: Row): TaskRepo => ({
   worktreePath: r.worktree_path as string,
   baseBranch: r.base_branch as string,
   branched: Number(r.branched ?? 1) === 1,
+  freed: r.freed_on !== null && r.freed_on !== undefined,
 });
 
 /** The task's first branch, then any others it has worked on. */
@@ -451,8 +457,19 @@ export function setTaskUrgent(id: string, urgent: boolean) {
   db.prepare("UPDATE tasks SET urgent = ?, updated_at = ? WHERE id = ?").run(urgent ? 1 : 0, new Date().toISOString(), id);
 }
 
-export function setTaskRepoBranched(taskId: string, repoId: string) {
-  db.prepare("UPDATE task_repos SET branched = 1 WHERE task_id = ? AND repo_id = ?").run(taskId, repoId);
+export function setTaskRepoBranched(taskId: string, repoId: string, branched = true) {
+  db.prepare("UPDATE task_repos SET branched = ? WHERE task_id = ? AND repo_id = ?").run(branched ? 1 : 0, taskId, repoId);
+}
+
+/** A copy freed (its files deleted), remembering the branch it was on ("" detached); null: back again. */
+export function setTaskRepoFreed(taskId: string, repoId: string, branch: string | null) {
+  db.prepare("UPDATE task_repos SET freed_on = ? WHERE task_id = ? AND repo_id = ?").run(branch, taskId, repoId);
+}
+
+/** The branch a freed copy was on ("" detached); undefined if it isn't freed. */
+export function freedBranch(taskId: string, repoId: string): string | undefined {
+  const row = db.prepare("SELECT freed_on FROM task_repos WHERE task_id = ? AND repo_id = ?").get(taskId, repoId) as Row | undefined;
+  return row?.freed_on === null || row?.freed_on === undefined ? undefined : String(row.freed_on);
 }
 
 export function setTaskStatus(id: string, status: TaskStatus) {

@@ -13,6 +13,7 @@ import {
   ListChecks,
   Paperclip,
   Loader2,
+  PanelRight,
   Search,
   ShieldAlert,
   Square,
@@ -23,6 +24,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { TaskDetails, TaskRepos } from "@/components/TaskParts";
 import { GitStrip } from "@/components/chat/GitStrip";
+import { showAgent } from "@/lib/sidePanel";
 import { Markdown } from "@/components/chat/Markdown";
 import { McpDialog } from "@/components/chat/McpDialog";
 import { SkillsDialog } from "@/components/chat/SkillsDialog";
@@ -43,7 +45,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChatControls, MODES } from "@/components/chat/ChatControls";
 import { StatusLine } from "@/components/chat/StatusLine";
-import { buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
+import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
@@ -87,6 +89,8 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // Every tool use with a card, subagents' included: an approval for any other shows on its own.
+  const knownTools = useMemo(() => allToolIds(items), [items]);
   // The model the session reported when it started (its last start message).
   const activeModel = useMemo(() => {
     for (let i = entries.length - 1; i >= 0; i--) {
@@ -297,6 +301,7 @@ export function ChatView({
               </div>
             )}
             <TaskPaths.Provider value={{ root: task.folderPath, repos }}>
+            <SubagentContext.Provider value={{ waiting, backgroundActive: (current?.backgroundTasks ?? 0) > 0, watch: (id) => showAgent(task.id, id), chatId: chat?.id }}>
             <div className="chat-items space-y-3">
               {items.map((item) => (
                 <TimelineItem
@@ -311,7 +316,7 @@ export function ChatView({
               ))}
               {/* Approvals for tool uses we haven't seen yet (rare: the request arrived first). */}
               {waiting
-                .filter((w) => !items.some((i) => i.kind === "tool" && i.toolUseId === w.toolUseId))
+                .filter((w) => !knownTools.has(w.toolUseId))
                 .map((w) => (
                   <ToolCard
                     key={w.requestId}
@@ -326,6 +331,9 @@ export function ChatView({
                 <LivePart key={b.index} block={b} />
               ))}
               {status === "running" && !streamingText && <Working />}
+              {status !== "running" && status !== "queued" && (current?.backgroundTasks ?? 0) > 0 && (
+                <Working label={`${current!.backgroundTasks} ${current!.backgroundTasks === 1 ? "subagent" : "subagents"} still working: Claude picks up their reports when they finish`} />
+              )}
               {status === "queued" && <Working label="Waiting for a free slot…" />}
               {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
                 <Notice tone="error">{current.error}</Notice>
@@ -335,6 +343,7 @@ export function ChatView({
                 <GitStrip task={task} waiting={waiting.length > 0} working={status === "running" || status === "queued"} onSend={(text) => void daemon.sendMessage(chat.id, text, []).catch((err) => onError(errorText(err)))} />
               )}
             </div>
+            </SubagentContext.Provider>
             </TaskPaths.Provider>
           </div>
         </div>
@@ -496,7 +505,8 @@ function Thinking({ text, live }: { text: string; live?: boolean }) {
         <Brain className="size-3.5" />
         {live ? "Thinking…" : "Thought"}
       </button>
-      {open && <div className="mt-1 ml-5 border-l pl-3 leading-relaxed whitespace-pre-wrap">{text}</div>}
+      {/* Under the arrow, lined up with the label; trimmed so the line ends with the text. */}
+      {open && <div className="mt-1 ml-[7px] border-l border-border/70 pl-[19px] leading-relaxed whitespace-pre-wrap duration-150 animate-in fade-in-0">{text.trim()}</div>}
     </div>
   );
 }
@@ -534,6 +544,7 @@ function ToolCard({
   onRespond: (r: ApprovalRequest, d: ApprovalDecision, message?: string, answers?: Record<string, string>) => void;
 }) {
   const [open, setOpen] = useState(false);
+  const { watch } = useContext(SubagentContext);
   const Icon = TOOL_ICONS[item.name] ?? (item.name.startsWith("mcp__terminals__") ? SquareTerminal : Wrench);
   const summary = toolSummary(item.name, item.input, root);
   const decision = item.approval?.decision;
@@ -550,6 +561,7 @@ function ToolCard({
           ? "running"
           : "stopped";
 
+  if (item.agent || item.name === "Agent" || item.name === "Task") return <AgentCard item={item} root={root} busy={busy} onRespond={onRespond} onWatch={watch ? () => watch(item.toolUseId) : undefined} />;
   if (item.name === "TodoWrite") return <Todos input={item.input} />;
   if (item.name === "AskUserQuestion") {
     return (
@@ -583,7 +595,7 @@ function ToolCard({
         <ToolState state={state} />
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", (open || pending) && "rotate-90")} />
       </button>
-      {(open || pending) && (
+      {(open || pending) && (item.result || !inputIsEmpty(item.name, item.input)) && (
         <div className="space-y-2 border-t px-3 py-2.5 duration-150 animate-in fade-in-0">
           <ToolInput name={item.name} input={item.input} />
           {item.result && (
@@ -611,6 +623,155 @@ function ToolCard({
   );
 }
 
+/** What a subagent's card needs from its chat: approvals waiting, and whether background work runs. */
+export const SubagentContext = createContext<{ waiting: ApprovalRequest[]; backgroundActive: boolean; watch?: (toolUseId: string) => void; chatId?: string }>({ waiting: [], backgroundActive: false });
+
+const formatRunTime = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
+
+/**
+ * A subagent's card: what it was asked, what it's doing now, each step it takes
+ * (its tools, with their results and any approval they need), and its report.
+ * Background ones keep going after the turn: "Working…" until the SDK says done.
+ */
+export function AgentCard({
+  item,
+  root,
+  busy,
+  onRespond,
+  defaultOpen = false,
+  onWatch,
+}: {
+  item: ToolItem;
+  root: string;
+  busy: boolean;
+  onRespond: (r: ApprovalRequest, d: ApprovalDecision, message?: string, answers?: Record<string, string>) => void;
+  defaultOpen?: boolean;
+  /** Follow it in the side panel's Agents tab (shown on cards in the chat). */
+  onWatch?: () => void;
+}) {
+  const { waiting, backgroundActive, chatId } = useContext(SubagentContext);
+  const [open, setOpen] = useState(defaultOpen);
+  const [stopping, setStopping] = useState(false);
+  const [stopError, setStopError] = useState<string | null>(null);
+  const run = item.agent;
+  const steps = run?.steps ?? [];
+  const toolCount = Math.max(run?.toolUses ?? 0, item.steps);
+  const pendingIds = new Set(waiting.map((w) => w.toolUseId));
+  const needsYou = steps.some((x) => x.kind === "tool" && pendingIds.has(x.toolUseId));
+  // Working while the SDK hasn't said it ended, and something is still running it.
+  const working = (run?.status ?? (item.result ? "completed" : "running")) === "running" && (busy || backgroundActive);
+  const status = needsYou ? "waiting" : working ? "working" : (run?.status === "running" ? (item.result && !run.background ? "completed" : "stopped") : (run?.status ?? (item.result ? "completed" : "stopped")));
+  const description = typeof item.input.description === "string" ? item.input.description : toolSummary(item.name, item.input, root);
+  const brief = typeof item.input.prompt === "string" ? item.input.prompt : "";
+  const lastTool = [...steps].reverse().find((x) => x.kind === "tool") as ToolItem | undefined;
+  const now = run?.current || (lastTool ? `${toolLabel(lastTool.name)} ${toolSummary(lastTool.name, lastTool.input, root)}` : "Starting");
+  const shownOpen = open || needsYou;
+
+  return (
+    <div data-agent-id={item.toolUseId} className={cn("overflow-hidden rounded-lg border text-xs transition-colors duration-200", needsYou ? "border-amber-500/60 bg-amber-500/5" : "bg-muted/20")}>
+      <div className="flex items-center gap-1 pr-1.5 transition-colors hover:bg-muted/40">
+      <button onClick={() => setOpen(!open)} className="flex min-w-0 flex-1 items-center gap-2 py-2 pr-1 pl-3 text-left">
+        {/* The icon says it's a subagent; the room goes to what it's doing. */}
+        <Bot className={cn("size-3.5 shrink-0", working ? "text-sky-400" : "text-muted-foreground")} aria-label="Subagent" />
+        <span className="min-w-0 shrink truncate font-medium text-foreground/90" title={description}>{description}</span>
+        {run?.background && <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">background</span>}
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{working && !needsYou ? `· ${now}` : ""}</span>
+        <span className="shrink-0 text-muted-foreground tabular-nums">
+          {toolCount} {toolCount === 1 ? "step" : "steps"}
+          {status === "completed" && run?.durationMs ? ` · ${formatRunTime(run.durationMs)}` : ""}
+        </span>
+        {status === "waiting" ? (
+          <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">Needs approval</span>
+        ) : status === "working" ? (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-400" />
+        ) : status === "completed" ? (
+          <Check className="size-3.5 shrink-0 text-emerald-400" />
+        ) : status === "failed" ? (
+          <X className="size-3.5 shrink-0 text-red-400" />
+        ) : (
+          <span className="shrink-0 text-[10px] text-muted-foreground">stopped</span>
+        )}
+      </button>
+      {/* Stop just this subagent (the chat carries on); needs the SDK's id for it. */}
+      {(working || needsYou) && run?.taskId && chatId && (
+        <button
+          onClick={() => {
+            setStopping(true);
+            setStopError(null);
+            void daemon
+              .stopTask(chatId, run.taskId!)
+              .catch((err) => {
+                setStopError(errorText(err));
+                setStopping(false);
+              });
+          }}
+          disabled={stopping}
+          title={stopping ? "Stopping…" : "Stop this subagent (the chat carries on, and Claude is told it stopped)"}
+          aria-label="Stop this subagent"
+          className="flex size-6 shrink-0 items-center justify-center rounded-full border border-border/70 text-muted-foreground transition-[background-color,border-color,color,transform] hover:border-red-500/50 hover:bg-red-500/10 hover:text-red-400 active:scale-90 disabled:opacity-60"
+        >
+          {stopping ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-2 fill-current" />}
+        </button>
+      )}
+      <button
+        onClick={() => setOpen(!open)}
+        aria-label={shownOpen ? "Collapse" : "Open"}
+        className="flex size-7 shrink-0 items-center justify-center text-muted-foreground transition-colors hover:text-foreground"
+      >
+        <ChevronRight className={cn("size-3.5 transition-transform duration-150", shownOpen && "rotate-90")} />
+      </button>
+      {onWatch && (
+        <button
+          onClick={onWatch}
+          title="Watch it in the side panel (Agents)"
+          aria-label="Watch it in the side panel"
+          className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <PanelRight className="size-3.5" />
+        </button>
+      )}
+      </div>
+      {shownOpen && (
+        <div className="space-y-2 border-t px-3 py-2.5 duration-150 animate-in fade-in-0">
+          {brief && (
+            <details className="group/brief rounded border bg-background/40">
+              <summary className="cursor-pointer list-none px-2 py-1.5 text-muted-foreground select-none hover:text-foreground">
+                <ChevronRight className="mr-1 inline size-3 transition-transform group-open/brief:rotate-90" />
+                What it was asked
+              </summary>
+              <div className="border-t px-2.5 py-2 text-[12px] leading-relaxed whitespace-pre-wrap text-foreground/80">{brief}</div>
+            </details>
+          )}
+          {stopError && <p className="text-red-400">{stopError}</p>}
+          {steps.length === 0 && <p className="text-muted-foreground">{working ? "Starting…" : "No steps."}</p>}
+          <div className="space-y-1.5 border-l border-border/60 pl-3">
+            {steps.map((x) =>
+              x.kind === "tool" ? (
+                <ToolCard
+                  key={x.key}
+                  item={x}
+                  root={root}
+                  busy={working}
+                  pending={waiting.find((w) => w.toolUseId === x.toolUseId)}
+                  onRespond={onRespond}
+                />
+              ) : x.text !== run?.report || working ? (
+                <p key={x.key} className="text-[12px] leading-relaxed text-muted-foreground">{x.text}</p>
+              ) : null,
+            )}
+          </div>
+          {run?.report && !working && (
+            <div className="rounded border bg-background/60 px-3 py-2.5">
+              <div className="mb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Its report</div>
+              <Markdown text={run.report} className="text-[13px]" />
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function ToolState({ state }: { state: "pending" | "running" | "done" | "error" | "denied" | "stopped" }) {
   switch (state) {
     case "pending":
@@ -626,6 +787,11 @@ function ToolState({ state }: { state: "pending" | "running" | "done" | "error" 
     case "stopped":
       return null;
   }
+}
+
+/** Nothing to show for this tool's input beyond its one-line summary (e.g. a plain web search). */
+function inputIsEmpty(name: string, input: Record<string, unknown>): boolean {
+  return ["Read", "Glob", "Grep", "WebSearch", "WebFetch"].includes(name) && Object.keys(input).every((k) => ["file_path", "pattern", "query", "url"].includes(k));
 }
 
 function ToolInput({ name, input }: { name: string; input: Record<string, unknown> }) {

@@ -67,6 +67,7 @@ const task = (
       worktreePath: `${folder}/${repos.find((r) => r.id === repoId)!.name}`,
       baseBranch: "main",
       branched: true,
+      freed: false,
     })),
     icon,
     color,
@@ -130,6 +131,45 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
     results("tu-5", "FAIL  src/checkout.test.ts\n  ✕ totals quantities (4 ms)\n\nExpected: 30\nReceived: 10", true),
     assistant([{ type: "tool_use", id: "tu-4", name: "Edit", input: request.input }]),
     { kind: "approval" as const, data: request },
+  ];
+  return list.map((e, i) => ({ seq: i + 1, at, ...e }));
+}
+
+/** Two subagents: one finished in the background, one still working with a search to approve. */
+function subagentHistory(chat: Chat): ChatEntry[] {
+  const at = new Date().toISOString();
+  const sdk = (data: unknown) => ({ kind: "sdk" as const, data });
+  const main = (content: unknown[]) => sdk({ type: "assistant", parent_tool_use_id: null, message: { content } });
+  const sub = (parent: string, content: unknown[]) => sdk({ type: "assistant", parent_tool_use_id: parent, message: { content } });
+  const result = (parent: string | null, id: string, content: string) =>
+    sdk({ type: "user", parent_tool_use_id: parent, message: { content: [{ type: "tool_result", tool_use_id: id, content }] } });
+  const request: ApprovalRequest = {
+    requestId: "req-sub", chatId: chat.id, toolName: "WebSearch", toolUseId: "s2-2",
+    input: { query: "zellij vs tmux performance 2026" }, title: "Claude wants to search the web", description: null, canAlwaysAllow: true, blockedPath: null,
+  };
+  approvals.push(request);
+  const list = [
+    { kind: "user" as const, data: { text: "Use subagents to compare tmux and zellij for me." } },
+    main([{ type: "tool_use", id: "ag-1", name: "Agent", input: { description: "tmux strengths", prompt: "Find what tmux does best in 2026: speed, plugins, scripting. Report in under 200 words.", subagent_type: "general-purpose", run_in_background: true } }]),
+    result(null, "ag-1", "Async agent launched successfully."),
+    sdk({ type: "system", subtype: "task_started", tool_use_id: "ag-1", task_id: "task-tmux", is_backgrounded: true, description: "tmux strengths" }),
+    sub("ag-1", [{ type: "tool_use", id: "s1-1", name: "WebSearch", input: { query: "tmux 3.5 new features" } }]),
+    result("ag-1", "s1-1", "Web search results for tmux 3.5…"),
+    sub("ag-1", [{ type: "tool_use", id: "s1-2", name: "WebFetch", input: { url: "https://github.com/tmux/tmux/blob/master/CHANGES" } }]),
+    result("ag-1", "s1-2", "CHANGES FROM 3.4 TO 3.5 …"),
+    sub("ag-1", [{ type: "text", text: "**tmux** is the fastest and most scriptable: tiny memory use, every option settable from the shell, and a huge plugin ecosystem (tpm). Its weak spot is discoverability: no built-in key hints." }]),
+    sdk({ type: "system", subtype: "task_notification", tool_use_id: "ag-1", status: "completed", summary: "tmux strengths", usage: { tool_uses: 2, duration_ms: 48_000 } }),
+    main([{ type: "tool_use", id: "ag-2", name: "Agent", input: { description: "zellij strengths", prompt: "Find what zellij does best in 2026: layouts, discoverability, plugins (WASM). Report in under 200 words.", subagent_type: "general-purpose", run_in_background: true } }]),
+    result(null, "ag-2", "Async agent launched successfully."),
+    sdk({ type: "system", subtype: "task_started", tool_use_id: "ag-2", task_id: "task-zellij", is_backgrounded: true, description: "zellij strengths" }),
+    sub("ag-2", [{ type: "tool_use", id: "s2-1", name: "WebSearch", input: { query: "zellij 0.43 layouts plugins" } }]),
+    result("ag-2", "s2-1", "Web search results for zellij…"),
+    sdk({ type: "system", subtype: "task_progress", tool_use_id: "ag-2", description: "zellij strengths", last_tool_name: "WebSearch", usage: { tool_uses: 2, duration_ms: 20_000, total_tokens: 9000 } }),
+    sub("ag-2", [{ type: "tool_use", id: "s2-2", name: "WebSearch", input: request.input }]),
+    { kind: "approval" as const, data: request },
+    main([{ type: "thinking", thinking: "The tmux report is in; zellij is still searching. I'll lay out what I have so far.\n\n" }]),
+    main([{ type: "text", text: "Both subagents are working in the background. Here's what's in so far:\n\n| | tmux | zellij |\n|---|---|---|\n| **Speed** | Very fast, tiny memory use | Fast, a bit heavier (Rust, WASM plugins) |\n| **Learning curve** | Steep: no key hints | Gentle: key hints always shown |\n| **Plugins** | tpm, huge ecosystem | WASM plugins, newer and fewer |\n| **Layouts** | Scripted by hand | Saved layout files |\n\nI'll fill in zellij properly when its report arrives." }]),
+    sdk({ type: "result", subtype: "success", is_error: false, duration_ms: 9000 }),
   ];
   return list.map((e, i) => ({ seq: i + 1, at, ...e }));
 }
@@ -229,7 +269,10 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         c = { id: `c-${chats.length + 1}`, taskId: t.id, tabKey: String(p.tabKey), title: null, titleByUser: false, sessionId: null, model: previewSettings.defaultModel, permissionMode: previewSettings.defaultMode, effort: previewSettings.defaultEffort, status: "idle", error: null, usage: null, terminal: null, createdAt: now, updatedAt: now };
         chats.push(c);
         const sample = t.id === tasks[0]?.id && c.tabKey === "main";
-        histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : []);
+        const agents = t.title.startsWith("Research: tmux") && c.tabKey === "main";
+        histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : agents ? subagentHistory(c) : []);
+        // One background subagent still working, one waiting on an approval.
+        if (agents) c.backgroundTasks = 1;
         if (sample) {
           c.status = "needs_approval";
           c.sessionId = "preview-session";
@@ -414,6 +457,21 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       }
       return null;
     }
+    case "chats.stopTask": {
+      // Stopped: its pending approval goes, and the SDK's "stopped" arrives as an entry.
+      const c = chats.find((x) => x.id === p.chatId);
+      const h = histories.get(String(p.chatId));
+      if (!c || !h) return null;
+      for (let i = approvals.length - 1; i >= 0; i--) if (approvals[i].chatId === c.id) approvals.splice(i, 1);
+      c.backgroundTasks = 0;
+      const entry = { seq: h.length + 1, at: new Date().toISOString(), kind: "sdk" as const, data: { type: "system", subtype: "task_notification", task_id: p.taskId, tool_use_id: "ag-2", status: "stopped", summary: "zellij strengths" } };
+      h.push(entry);
+      setTimeout(() => {
+        void emit("daemon-event", { event: "chat", chatId: c.id, entry });
+        changed();
+      }, 400);
+      return null;
+    }
     case "chats.interrupt":
     case "chats.rename":
       return null;
@@ -460,7 +518,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return Object.assign(findTask(p.taskId), { projectId: (p.projectId as string) || null });
     case "tasks.addRepo": {
       const t = findTask(p.taskId);
-      t.repos.push({ repoId: String(p.repoId), worktreePath: `${t.folderPath}/repo`, baseBranch: "main", branched: false });
+      t.repos.push({ repoId: String(p.repoId), worktreePath: `${t.folderPath}/repo`, baseBranch: "main", branched: false, freed: false });
       return t;
     }
     case "tasks.remove":
@@ -468,9 +526,19 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return null;
     case "tasks.syncBranches":
       return false;
-    case "tasks.setCompleted":
-      findTask(p.taskId).completedAt = p.completed === true ? new Date().toISOString() : null;
+    case "tasks.setCompleted": {
+      // Marked at once; the copies are freed (or brought back) a moment later, like the daemon.
+      const t = findTask(p.taskId);
+      const done = p.completed === true;
+      t.completedAt = done ? new Date().toISOString() : null;
+      t.copyWork = t.repos.length ? (done ? "freeing" : "restoring") : null;
+      setTimeout(() => {
+        for (const r of t.repos) r.freed = done;
+        t.copyWork = null;
+        changed();
+      }, 2000);
       return null;
+    }
     case "tasks.setUrgent":
       findTask(p.taskId).urgent = p.urgent === true;
       return null;
@@ -497,6 +565,31 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "projects.remove":
       projects.splice(projects.findIndex((x) => x.id === p.projectId), 1);
       return null;
+    case "storage.usage": {
+      const MB = 1048576;
+      return new Promise((r) => setTimeout(r, 600)).then(() => ({
+        dataDir: "/Users/you/.agent-orchestrator",
+        tasks: tasks.map((t, i) => ({
+          taskId: t.id,
+          title: t.title,
+          completed: !!t.completedAt,
+          folderPath: t.folderPath,
+          repos: t.repos.map((r) => ({
+            name: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId,
+            freed: !!t.completedAt,
+            code: t.completedAt ? 0 : 1.9 * MB,
+            build: t.completedAt ? 0 : [148, 612, 0, 37][i % 4] * MB,
+            dependencies: t.completedAt ? 0 : 789 * MB,
+          })),
+          other: 0.02 * MB,
+        })),
+        database: 4.7 * MB,
+        logs: 0.03 * MB,
+        other: 0.4 * MB,
+        clones: { path: "/Users/you/Repositories", bytes: 412 * MB },
+        measuredAt: new Date().toISOString(),
+      }));
+    }
     case "tasks.notes.get":
       return taskNotes.get(String(p.taskId)) ?? "";
     case "tasks.notes.set":

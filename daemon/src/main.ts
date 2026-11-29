@@ -15,6 +15,7 @@ import * as mcp from "./mcp.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
+import * as storage from "./storage.ts";
 import { setUseRepo } from "./repoTools.ts";
 import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
@@ -193,8 +194,16 @@ async function handle(req: Request): Promise<unknown> {
       return changed;
     }
 
-    case "tasks.setCompleted":
-      return mutate(async () => tasks.setTaskCompleted(str(p, "taskId"), p.completed === true));
+    case "tasks.setCompleted": {
+      // Marked at once (the app updates straight away); the disk work follows in the queue.
+      const job = tasks.setTaskCompleted(str(p, "taskId"), p.completed === true);
+      broadcast({ event: "state", snapshot: snapshot() });
+      void tasks
+        .serialized(job)
+        .catch((err) => console.error("[complete]", errorMessage(err)))
+        .finally(() => broadcast({ event: "state", snapshot: snapshot() }));
+      return null;
+    }
 
     case "tasks.setUrgent":
       return mutate(async () => tasks.setTaskUrgent(str(p, "taskId"), p.urgent === true));
@@ -363,6 +372,11 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     }
 
+    case "chats.stopTask":
+      await chats.stopTask(str(p, "chatId"), str(p, "taskId"));
+      return null;
+    case "storage.usage":
+      return storage.usage();
     case "settings.cloneDir": {
       const path = agentSettings.cloneDir();
       return { path, exists: existsSync(path) };
@@ -469,8 +483,12 @@ function snapshot(): Snapshot {
   return {
     projects: db.listProjects(),
     repos: db.listRepos(),
-    tasks: db.listTasks(),
-    chats: db.listChats().map((c) => (c.terminal && chats.ownsTerminal(c.id) ? { ...c, terminalOwned: true } : c)),
+    tasks: db.listTasks().map((t) => ({ ...t, ...tasks.copyState(t.id) })),
+    chats: db.listChats().map((c) => {
+      const background = chats.backgroundCount(c.id);
+      const chat = c.terminal && chats.ownsTerminal(c.id) ? { ...c, terminalOwned: true } : c;
+      return background ? { ...chat, backgroundTasks: background } : chat;
+    }),
     approvals: chats.approvals(),
     naming: chats.naming(),
     planLimits: limits.planLimits(),

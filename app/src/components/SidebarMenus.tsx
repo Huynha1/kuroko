@@ -16,6 +16,7 @@ import {
   ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
+import { completeTask } from "@/components/CompleteTaskDialog";
 import { attachCommand, daemon, errorText } from "@/lib/daemon";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
@@ -60,7 +61,7 @@ export function TaskMenu({
         <ContextMenuItem onSelect={onAppearance}>
           <Palette /> Icon and colour…
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => daemon.setTaskCompleted(task.id, !task.completedAt).catch(fail)}>
+        <ContextMenuItem onSelect={() => (task.completedAt ? daemon.setTaskCompleted(task.id, false).catch(fail) : completeTask(task, fail))}>
           {task.completedAt ? <RotateCcw /> : <CircleCheck className="text-emerald-500" />}
           {task.completedAt ? "Reopen" : "Mark as completed"}
         </ContextMenuItem>

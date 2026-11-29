@@ -1,20 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import { FileDiff, FolderTree, MessagesSquare, NotebookPen, PanelRightClose, Plus, X } from "lucide-react";
+import { Bot, FileDiff, FolderTree, MessagesSquare, NotebookPen, PanelRightClose, Plus, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SideChat } from "@/components/side/SideChat";
 import { ChangesView } from "@/components/side/ChangesView";
 import { FilesView } from "@/components/side/FilesView";
 import { NotesView } from "@/components/side/NotesView";
+import { AgentsView } from "@/components/side/AgentsView";
 import { closeSideTab, openSideTab, selectSideTab, setPanelOpen, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
-import type { Chat, Task } from "@/types";
+import type { ApprovalRequest, Chat, Task } from "@/types";
 
 export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; keys?: string; hint: string }[] = [
   { kind: "chat", label: "Side chat", icon: MessagesSquare, keys: "⌘⇧;", hint: "Ask about the task without interrupting its chats" },
   { kind: "changes", label: "Changes", icon: FileDiff, keys: "⌘⇧G", hint: "What the agents changed in each repo" },
   { kind: "files", label: "Files", icon: FolderTree, keys: "⌘⇧F", hint: "The task's folder, read-only" },
   { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
+  { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
 ];
 
 /**
@@ -26,9 +28,12 @@ export function SidePanel({
   chats,
   sideModel,
   focused,
+  approvals = [],
 }: {
   task: Task;
   chats: Chat[];
+  /** Approvals waiting in the task's chats (subagents' ones show on their cards). */
+  approvals?: ApprovalRequest[];
   sideModel: string | null;
   /** Keyboard focus is in the panel (tracked by the workspace, so only one place shows focus). */
   focused: boolean;
@@ -120,6 +125,8 @@ export function SidePanel({
                   <ChangesView taskId={task.id} active={t.id === panel.active} />
                 ) : t.kind === "notes" ? (
                   <NotesView taskId={task.id} active={t.id === panel.active} />
+                ) : t.kind === "agents" ? (
+                  <AgentsView task={task} chats={chats} approvals={approvals} active={t.id === panel.active} />
                 ) : (
                   <FilesView taskId={task.id} active={t.id === panel.active} />
                 )}

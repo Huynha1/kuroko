@@ -21,14 +21,39 @@ export type Item =
       result?: ToolResult;
       /** The approval asked for this tool use, and how it was answered. */
       approval?: { request: ApprovalRequest; decision?: string; message?: string | null; answers?: Record<string, string> | null };
-      /** Messages from a subagent working under this tool (Agent/Task). */
+      /** Tools a subagent used working under this tool (Agent/Task). */
       steps: number;
+      /** A subagent run under this tool (Agent/Task): its steps, state and report. */
+      agent?: AgentRun;
     }
   | { kind: "declined"; key: string; text: string }
   /** Output of a built-in command such as /context or /usage. */
   | { kind: "output"; key: string; text: string }
   | { kind: "notice"; key: string; text: string; tone: "info" | "error" }
   | { kind: "turn"; key: string; durationMs: number; error?: string };
+
+export type ToolItem = Extract<Item, { kind: "tool" }>;
+
+/** A subagent's run, as its Agent card shows it. */
+export interface AgentRun {
+  /** Started in the background: the Agent tool returned at once, the work goes on. */
+  background: boolean;
+  /** "running" until the SDK says it ended (or, for one in the foreground, its result arrives). */
+  status: "running" | "completed" | "failed" | "stopped";
+  /** What it's doing (tool cards, nested subagents too) and what it says along the way. */
+  steps: (ToolItem | { kind: "text"; key: string; text: string })[];
+  /** A one-line "now doing" from the SDK's progress events, if any. */
+  current?: string;
+  /** Its final report (its last message, else the SDK's summary). */
+  report?: string;
+  /** Tool uses so far, as the SDK counts them (else the ones seen). */
+  toolUses: number;
+  durationMs?: number;
+  /** The SDK reported on this run (task events): its status is known, not guessed. */
+  tracked?: boolean;
+  /** The SDK's id for the run (from task_started), to stop it. */
+  taskId?: string;
+}
 
 type ContentBlock =
   | { type: "text"; text: string }
@@ -40,6 +65,14 @@ type ContentBlock =
 interface SdkMessage {
   type: string;
   subtype?: string;
+  /** Subagent run events (task_started / task_progress / task_notification). */
+  tool_use_id?: string;
+  task_id?: string;
+  is_backgrounded?: boolean;
+  status?: string;
+  summary?: string;
+  last_tool_name?: string;
+  usage?: { tool_uses?: number; duration_ms?: number };
   parent_tool_use_id?: string | null;
   message?: { content?: string | ContentBlock[] };
   is_error?: boolean;
@@ -49,6 +82,28 @@ interface SdkMessage {
   content?: string;
   /** Added by the daemon to the result of a turn the user stopped. */
   ao_interrupted?: boolean;
+}
+
+const AGENT_TOOLS = new Set(["Agent", "Task"]);
+
+/** The tool's subagent run, made on first use. */
+function agentOf(tool: ToolItem): AgentRun {
+  tool.agent ??= { background: false, status: "running", steps: [], toolUses: 0 };
+  return tool.agent;
+}
+
+/** Every tool use in the timeline, subagents' included (to tell which approvals have a card). */
+export function allToolIds(items: Item[]): Set<string> {
+  const ids = new Set<string>();
+  const walk = (list: readonly (Item | AgentRun["steps"][number])[]) => {
+    for (const i of list) {
+      if (i.kind !== "tool") continue;
+      ids.add(i.toolUseId);
+      if (i.agent) walk(i.agent.steps);
+    }
+  };
+  walk(items);
+  return ids;
 }
 
 export function buildTimeline(entries: ChatEntry[]): Item[] {
@@ -80,9 +135,57 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
       if (r.decision === "deny" && r.message) items.push({ kind: "declined", key, text: r.message });
     } else if (e.kind === "sdk") {
       const m = e.data as SdkMessage;
+      // A subagent's own messages: into its Agent card (a subagent's subagent nests in turn).
       if (m.parent_tool_use_id) {
         const parent = tools.get(m.parent_tool_use_id);
-        if (parent && m.type === "assistant") parent.steps++;
+        if (!parent) continue;
+        const run = agentOf(parent);
+        const content = Array.isArray(m.message?.content) ? m.message.content : [];
+        if (m.type === "assistant") {
+          content.forEach((b, i) => {
+            const k = `${key}.${i}`;
+            if (b.type === "text" && "text" in b && b.text.trim()) {
+              run.steps.push({ kind: "text", key: k, text: b.text });
+              run.report = b.text;
+            } else if (b.type === "tool_use" && "id" in b && !tools.has(b.id)) {
+              const tool: ToolItem = { kind: "tool", key: k, toolUseId: b.id, name: b.name, input: b.input, steps: 0 };
+              tools.set(b.id, tool);
+              run.steps.push(tool);
+              run.report = undefined; // still working: its last words aren't the report yet
+              parent.steps = Math.max(parent.steps, run.steps.filter((x) => x.kind === "tool").length);
+            }
+          });
+        } else if (m.type === "user") {
+          for (const b of content) {
+            if (b.type !== "tool_result" || !("tool_use_id" in b)) continue;
+            const tool = tools.get(b.tool_use_id);
+            if (tool) tool.result = { text: resultText(b.content), isError: !!b.is_error };
+          }
+        }
+        continue;
+      }
+      // The SDK's own account of a subagent run: started, progress, finished.
+      if (m.type === "system" && (m.subtype === "task_started" || m.subtype === "task_progress" || m.subtype === "task_notification")) {
+        const parent = m.tool_use_id ? tools.get(m.tool_use_id) : undefined;
+        if (!parent) continue;
+        const run = agentOf(parent);
+        run.tracked = true;
+        if (m.task_id) run.taskId = m.task_id;
+        if (m.subtype === "task_started") {
+          if (m.is_backgrounded !== undefined) run.background = m.is_backgrounded;
+        } else if (m.subtype === "task_progress") {
+          run.current = m.summary || m.last_tool_name || run.current;
+          if (m.usage?.tool_uses !== undefined) run.toolUses = m.usage.tool_uses;
+        } else {
+          run.status = m.status === "failed" ? "failed" : m.status === "stopped" ? "stopped" : "completed";
+          // A finished run's summary stands in for a report it didn't write; a stopped one has none.
+          if (run.status === "completed") run.report ??= m.summary;
+          else if (run.steps[run.steps.length - 1]?.kind !== "text") run.report = undefined;
+          run.current = undefined;
+          if (m.usage?.tool_uses !== undefined) run.toolUses = m.usage.tool_uses;
+          if (m.usage?.duration_ms !== undefined) run.durationMs = m.usage.duration_ms;
+        }
+        parent.steps = Math.max(parent.steps, run.toolUses);
         continue;
       }
       const content = Array.isArray(m.message?.content) ? m.message.content : [];
@@ -102,7 +205,17 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
         for (const b of content) {
           if (b.type !== "tool_result" || !("tool_use_id" in b)) continue;
           const tool = tools.get(b.tool_use_id);
-          if (tool) tool.result = { text: resultText(b.content), isError: !!b.is_error };
+          if (!tool) continue;
+          tool.result = { text: resultText(b.content), isError: !!b.is_error };
+          // An Agent tool: started in the background it returns at once; otherwise its result is the report.
+          if (tool.agent || AGENT_TOOLS.has(tool.name)) {
+            const run = agentOf(tool);
+            if (/^Async agent launched/i.test(tool.result.text)) run.background = true;
+            else if (!run.background && run.status === "running") {
+              run.status = tool.result.isError ? "failed" : "completed";
+              run.report ??= tool.result.text;
+            }
+          }
         }
       } else if (m.type === "result") {
         // A turn the user stopped ends in an error result: not a failure worth showing.
@@ -116,6 +229,13 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
         items.push({ kind: "notice", key, text: "Conversation compacted to free up context.", tone: "info" });
       }
     }
+  }
+  // Runs the SDK didn't report on (chats from before it was stored): a background
+  // subagent whose last word is a message, not a tool, has finished with its report.
+  for (const tool of tools.values()) {
+    const run = tool.agent;
+    if (run && run.background && !run.tracked && run.status === "running" && run.steps[run.steps.length - 1]?.kind === "text") run.status = "completed";
+    if (run) run.toolUses = Math.max(run.toolUses, run.steps.filter((x) => x.kind === "tool").length);
   }
   return items;
 }
