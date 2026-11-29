@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Check, ChevronDown, EyeOff, GitBranch, GitPullRequest, Loader2 } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { useOpenLink } from "@/lib/links";
@@ -96,7 +96,13 @@ export function GitStrip({
     const t = setTimeout(() => setSent(null), 8000);
     return () => clearTimeout(t);
   }, [sent, sawWork]);
+  // Held in a ref too, so a second click in the same instant (before the button redraws
+  // as locked) doesn't send it again.
+  const sentRef = useRef<string | null>(null);
+  sentRef.current = sent;
   const send = (text: string) => {
+    if (sentRef.current) return;
+    sentRef.current = text;
     setSent(text);
     setSawWork(false);
     onSend(text);

@@ -399,7 +399,21 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return `${findTask(p.taskId).tmuxSession}__2`;
     case "chats.history":
       return (histories.get(String(p.chatId)) ?? []).filter((e) => e.seq > Number(p.afterSeq ?? 0));
-    case "chats.send":
+    case "chats.send": {
+      // A turn: working for a few seconds, then done (to see buttons wait for it).
+      const w = window as unknown as { __sends?: string[] };
+      (w.__sends ??= []).push(String(p.text));
+      const c = chats.find((x) => x.id === p.chatId);
+      if (c) {
+        c.status = "running";
+        changed();
+        setTimeout(() => {
+          c.status = "idle";
+          changed();
+        }, 4000);
+      }
+      return null;
+    }
     case "chats.interrupt":
     case "chats.rename":
       return null;

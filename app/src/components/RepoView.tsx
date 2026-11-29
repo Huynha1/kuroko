@@ -82,7 +82,7 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
               </dl>
             )}
             <p className="mt-3 text-xs text-muted-foreground">
-              New tasks branch from what's checked out here, so keep it up to date.
+              This is your own checkout: tasks never change it. Each task works on its own copy, started from the latest main on GitHub.
             </p>
           </div>
 
@@ -112,9 +112,6 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
             )}
           </div>
 
-          <p className="text-center text-sm text-muted-foreground">
-            Diffs, pull/push and pull requests arrive in Phase 5.
-          </p>
         </div>
       </ScrollArea>
     </div>
