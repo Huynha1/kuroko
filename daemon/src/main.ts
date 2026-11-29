@@ -15,7 +15,8 @@ import * as mcp from "./mcp.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
-import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type ShipItem, type Snapshot } from "./protocol.ts";
+import { setUseRepo } from "./repoTools.ts";
+import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -46,6 +47,14 @@ chats.setChatListener({
 });
 
 side.setSideListener((e) => broadcast(e));
+
+// Agents get a repo to work on (use_repo, or the safety net when one edits the user's
+// own checkout): attaching it changes the task, so it goes through the task queue.
+{
+  const useRepo = (taskId: string, spec: string) => mutate(() => tasks.useRepo(taskId, spec));
+  setUseRepo(useRepo);
+  chats.setUseRepoFor(useRepo);
+}
 
 // The plan's 5-hour and weekly limits, for the status line.
 limits.startPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0, openQuery: chats.anyOpenQuery });
@@ -153,7 +162,8 @@ async function handle(req: Request): Promise<unknown> {
     case "tasks.create":
       return mutate(() =>
         tasks.createTask({
-          title: str(p, "title"),
+          // May be empty: the task is then named from its first chat.
+          title: typeof p.title === "string" ? p.title : "",
           repoIds: strArray(p, "repoIds"),
           projectId: typeof p.projectId === "string" && p.projectId ? p.projectId : null,
         }),
@@ -203,7 +213,8 @@ async function handle(req: Request): Promise<unknown> {
     case "tasks.remove":
       side.closeTask(str(p, "taskId"));
       return mutate(() =>
-        tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches === true }),
+        // Deleting a task deletes its branches (the dialog warns first about unpushed commits).
+        tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches !== false }),
       );
 
     // ── Side panel ──
@@ -219,25 +230,36 @@ async function handle(req: Request): Promise<unknown> {
     case "side.close":
       side.close(str(p, "sideId"));
       return null;
+    case "tasks.removeCheck": {
+      // What deleting a task would lose: per repo, its branch's commits that aren't pushed.
+      const task = db.getTask(str(p, "taskId"));
+      if (!task) throw new Error("Task not found");
+      const out: { repo: string; branch: string; unpushed: number }[] = [];
+      for (const tr of task.repos) {
+        const repo = db.getRepo(tr.repoId);
+        if (!repo || !tr.branched) continue;
+        for (const branch of task.branches) {
+          if (branch === tr.baseBranch || !(await tasks.branchExists(repo.repoPath, branch))) continue;
+          const unpushed = await tasks.unpushedCommits(repo.repoPath, branch);
+          if (unpushed) out.push({ repo: repo.name, branch, unpushed });
+        }
+      }
+      return out;
+    }
     case "tasks.changes":
       return workspace.changes(str(p, "taskId"));
     case "files.list":
       return workspace.list(str(p, "taskId"), typeof p.path === "string" ? p.path : "");
+    case "tasks.notes.get":
+      return tasks.getTaskNotes(str(p, "taskId"));
+    case "tasks.notes.set":
+      tasks.setTaskNotes(str(p, "taskId"), typeof p.content === "string" ? p.content : "");
+      return null;
     case "files.read":
       return workspace.read(str(p, "taskId"), str(p, "path"));
     // ── Ship ──
     case "ship.status":
-      return ship.status(str(p, "taskId"));
-    case "ship.draft":
-      return ship.draft(str(p, "taskId"), Array.isArray(p.repoIds) ? p.repoIds.filter((x): x is string => typeof x === "string") : []);
-    case "ship.run": {
-      const taskId = str(p, "taskId");
-      const items = (Array.isArray(p.items) ? p.items : []) as ShipItem[];
-      const results = await ship.ship(taskId, items, (repoId, step) => broadcast({ event: "ship", taskId, repoId, step }));
-      // The branch may be new (shown in the header and task notes).
-      broadcast({ event: "state", snapshot: snapshot() });
-      return results;
-    }
+      return ship.status(str(p, "taskId"), p.prs !== false);
     case "editor.open":
       await workspace.openInEditor(
         typeof p.repoId === "string" && p.repoId
@@ -341,10 +363,14 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     }
 
+    case "settings.cloneDir": {
+      const path = agentSettings.cloneDir();
+      return { path, exists: existsSync(path) };
+    }
     case "settings.set": {
       // Only the fields sent change; their values are checked in updateSettings.
       const change: Partial<AgentSettings> = {};
-      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning", "sideModel"] as const) {
+      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning", "sideModel", "cloneDir"] as const) {
         if (key in p) (change as Record<string, unknown>)[key] = p[key];
       }
       const before = agentSettings.getSettings().compactAt;

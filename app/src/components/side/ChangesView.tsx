@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, GitBranch, RefreshCw } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
+import { takePendingDiff } from "@/lib/sidePanel";
 import { EditorButton } from "@/components/EditorButton";
 import { TOOLBAR_BUTTON } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
@@ -49,6 +50,25 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
     return () => clearInterval(id);
   }, [active, load]);
 
+  // A file asked for from the git strip: open its diff and bring it into view, once
+  // it's loaded (now, or when the panel has read the changes).
+  const [askTick, setAskTick] = useState(0);
+  useEffect(() => {
+    const onAsk = (e: Event) => (e as CustomEvent<{ taskId: string }>).detail.taskId === taskId && setAskTick((n) => n + 1);
+    window.addEventListener("ao:show-diff", onAsk);
+    return () => window.removeEventListener("ao:show-diff", onAsk);
+  }, [taskId]);
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!repos) return;
+    const key = takePendingDiff(taskId);
+    if (!key || !repos.some((r) => r.files.some((f) => `${r.repoId}:${f.path}` === key))) return;
+    setOpen((s) => new Set(s).add(key));
+    requestAnimationFrame(() =>
+      scroller.current?.querySelector(`[data-diff-key="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }),
+    );
+  }, [repos, askTick, taskId]);
+
   const files = repos?.flatMap((r) => r.files.map((f) => ({ key: `${r.repoId}:${f.path}`, f }))) ?? [];
   const additions = files.reduce((n, x) => n + x.f.additions, 0);
   const deletions = files.reduce((n, x) => n + x.f.deletions, 0);
@@ -73,6 +93,7 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
           </span>
         )}
         <span className="ml-auto flex items-center gap-0.5">
+          <EditorButton open={() => daemon.openInEditor(taskId, "")} title="Open the task's folder in VS Code" className="px-1" />
           {files.length > 0 && (
             <button
               className={TOOLBAR_BUTTON}
@@ -88,10 +109,10 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
         </span>
       </div>
 
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+      <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {error && <p className="px-3 py-3 text-sm text-red-400">{error}</p>}
         {repos?.length === 0 && (
-          <Empty title="No repos in this task" text="Add one with the Repos button at the top (beside Label): its agents then work on a copy of it here, and their changes show in this tab." />
+          <Empty title="No repos in this task yet" text="When this task's agents work on a repo, they get their own copy of it, and its changes show here." />
         )}
         {repos && repos.length > 0 && files.length === 0 && !repos.some((r) => r.error) && (
           <Empty title="No changes yet" text="What the task's agents change in its repos shows here, file by file." />
@@ -100,7 +121,7 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
           <section key={r.repoId}>
             {/* Several repos: each gets a heading; one is clear enough from the files. */}
             {(repos.length > 1 || r.error) && (
-              <div className="sticky top-0 z-10 flex items-center gap-1.5 border-b bg-background/95 px-3 py-1.5 text-xs backdrop-blur">
+              <div className="sticky top-0 z-10 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 border-b bg-background/95 px-3 py-1.5 text-xs backdrop-blur">
                 <GitBranch className="size-3.5 text-muted-foreground" />
                 <span className="font-medium">{r.name}</span>
                 <span className="text-muted-foreground">from {r.base}</span>
@@ -117,6 +138,7 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
               return (
                 <FileRow
                   key={key}
+                  diffKey={key}
                   file={f}
                   open={open.has(key)}
                   onToggle={() => toggle(key)}
@@ -141,22 +163,34 @@ function Empty({ title, text }: { title: string; text: string }) {
   );
 }
 
-function FileRow({ file: f, open, onToggle, onOpenInEditor }: { file: DiffFile; open: boolean; onToggle: () => void; onOpenInEditor?: () => Promise<unknown> }) {
+function FileRow({ file: f, diffKey, open, onToggle, onOpenInEditor }: { file: DiffFile; diffKey: string; open: boolean; onToggle: () => void; onOpenInEditor?: () => Promise<unknown> }) {
   const st = STATUS[f.status];
   const slash = f.path.lastIndexOf("/");
   return (
-    <div className="group/file border-b">
-      <div className="flex items-center transition-colors hover:bg-muted/40">
+    <div className="group/file scroll-mt-1 border-b" data-diff-key={diffKey}>
+      <div className="flex items-start transition-colors hover:bg-muted/40">
+      {/* A long path wraps onto more lines (at its slashes first) rather than being cut off. */}
       <button
         onClick={onToggle}
-        className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pl-3 text-left text-xs"
+        className="flex min-w-0 flex-1 items-start gap-2 py-1.5 pl-3 text-left text-xs leading-[18px]"
       >
-        <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
+        <ChevronRight className={cn("mt-0.5 size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", open && "rotate-90")} />
         <span className={cn("w-3 shrink-0 text-center font-mono font-medium", st.color)} title={st.label}>
           {st.letter}
         </span>
-        <span className="min-w-0 flex-1 truncate font-mono" title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
-          {slash >= 0 && <span className="text-muted-foreground">{f.path.slice(0, slash + 1)}</span>}
+        <span className="min-w-0 flex-1 font-mono [overflow-wrap:anywhere]" title={f.oldPath ? `${f.oldPath} → ${f.path}` : f.path}>
+          {slash >= 0 && (
+            <span className="text-muted-foreground">
+              {f.path
+                .slice(0, slash)
+                .split("/")
+                .map((part, i) => (
+                  <Fragment key={i}>
+                    {part}/<wbr />
+                  </Fragment>
+                ))}
+            </span>
+          )}
           {f.path.slice(slash + 1)}
         </span>
         <span className="shrink-0 font-mono tabular-nums">
@@ -172,14 +206,19 @@ function FileRow({ file: f, open, onToggle, onOpenInEditor }: { file: DiffFile; 
           )}
         </span>
       </button>
-      {/* The file in VS Code, at its first change (not for a deleted file). */}
-      {onOpenInEditor ? (
-        <EditorButton open={onOpenInEditor} className="px-1.5 opacity-0 transition-opacity group-hover/file:opacity-100" title="Open in VS Code, at the first change" />
-      ) : (
-        <span className="w-3" />
-      )}
+      <span className="w-3" />
       </div>
-      {open && <Diff file={f} />}
+      {open && (
+        <>
+          {/* Opened: the file in VS Code, at its first change (not for a deleted file). */}
+          {onOpenInEditor && (
+            <div className="flex justify-end border-t bg-[#09090b] px-2 py-1 duration-150 animate-in fade-in-0">
+              <EditorButton open={onOpenInEditor} label="Open in VS Code" title="Open this file in VS Code, at its first change" />
+            </div>
+          )}
+          <Diff file={f} />
+        </>
+      )}
     </div>
   );
 }
@@ -211,8 +250,15 @@ function Diff({ file: f }: { file: DiffFile }) {
   }
   const cut = lines.length > MAX_LINES || f.truncated;
   return (
-    <div className="overflow-x-auto border-t bg-[#09090b] font-mono text-[11px] leading-[18px] duration-150 animate-in fade-in-0">
-      <table className="w-full border-collapse">
+    // Long lines wrap (the side panel is narrow), so nothing is cut off at the right.
+    <div className="border-t border-border/40 bg-[#09090b] font-mono text-[11px] leading-[18px] duration-150 animate-in fade-in-0">
+      <table className="w-full table-fixed border-collapse">
+        <colgroup>
+          <col className="w-10" />
+          <col className="w-10" />
+          <col className="w-4" />
+          <col />
+        </colgroup>
         <tbody>
           {rows.map((r, i) => (
             <tr
@@ -228,7 +274,11 @@ function Diff({ file: f }: { file: DiffFile }) {
               <td className={cn("w-4 text-center align-top select-none", r.kind === "add" ? "text-emerald-400" : r.kind === "del" ? "text-red-400" : "text-transparent")}>
                 {r.kind === "add" ? "+" : r.kind === "del" ? "−" : " "}
               </td>
-              <td className={cn("pr-3 whitespace-pre", r.kind === "note" && "text-muted-foreground italic", r.kind === "hunk" && "py-0.5")}>
+              <td
+                className={cn("pr-3 whitespace-pre-wrap [tab-size:4] [overflow-wrap:anywhere]", r.kind === "note" && "text-muted-foreground italic", r.kind === "hunk" && "py-0.5")}
+                // A wrapped line carries on 2 characters in from the line's own indent.
+                style={{ paddingLeft: `${hang(r.text)}ch`, textIndent: `-${hang(r.text)}ch` }}
+              >
                 {r.text || " "}
               </td>
             </tr>
@@ -238,4 +288,10 @@ function Diff({ file: f }: { file: DiffFile }) {
       {cut && <p className="border-t px-3 py-1.5 font-sans text-xs text-muted-foreground">This diff is long: only its start is shown.</p>}
     </div>
   );
+}
+
+/** How far a diff line's wrapped part is indented: its own indent (tabs as 4), plus 2. */
+function hang(text: string): number {
+  const lead = /^[ \t]*/.exec(text)![0];
+  return Math.min([...lead].reduce((n, c) => n + (c === "\t" ? 4 : 1), 0), 24) + 2;
 }

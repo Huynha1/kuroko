@@ -12,18 +12,22 @@
 // everything done so far is undone.
 
 import { randomUUID } from "node:crypto";
+import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import * as chats from "./chats.ts";
 import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
+import { cloneDir } from "./settings.ts";
 import { EXTRA_SEPARATOR, errorMessage, git, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames } from "./exec.ts";
 import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
 const SETUP_SCRIPT = ".agent-orchestrator/setup.sh";
 const TASK_NOTES = "CLAUDE.md";
+/** The task's notes (side panel → Notes): links, test logins, anything; the user and agents both add to them. */
+const TASK_USER_NOTES = "NOTES.md";
 /** Everything under this line of a task's CLAUDE.md is the user's (the app rewrites what's above it). */
 const OWN_NOTES_MARKER = "## Your notes\n\n<!-- Everything below this line is yours: the app keeps it when it updates the part above. -->";
 
@@ -181,8 +185,17 @@ export async function createTask(params: {
   /** Folder/session name; derived from the title when not given. */
   name?: string;
 }): Promise<Task> {
-  const title = params.title.trim();
-  if (!title) throw new Error("Give the task a title.");
+  // No title: named from its first chat, like ⌘N's quick chats.
+  let title = params.title.trim();
+  if (!title) {
+    title = NEW_CHAT_TITLE;
+    if (!params.name) {
+      let name: string;
+      do name = `task-${randomUUID().slice(0, 6)}`;
+      while (db.taskNameTaken(name));
+      params = { ...params, name };
+    }
+  }
   const project = params.projectId ? db.getProject(params.projectId) : undefined;
   if (params.projectId && !project) throw new Error("Project not found");
   const repos = [...new Set(params.repoIds)].map((id) => {
@@ -233,6 +246,7 @@ export async function createTask(params: {
       projectId: project?.id ?? null,
       status: "idle",
       branch: "",
+      branches: [],
       folderPath,
       tmuxSession,
       port,
@@ -265,6 +279,69 @@ export async function createTask(params: {
 }
 
 /** Add another repo to a running task, e.g. when the work turns out to touch it too. */
+// ── Repos found automatically ───────────────────────────────────────────────
+
+/**
+ * A repo from what an agent (or the safety net) names: a path inside it, a name the
+ * app knows, a folder in the clone folder (Settings → General) or a usual place for
+ * code (~/projects, ~/Developer…), or a GitHub "owner/name" or URL, which is cloned
+ * into the clone folder. Registered with the app if it's new.
+ */
+export async function resolveRepo(spec: string): Promise<Repo> {
+  const s = spec.trim();
+  if (!s) throw new Error("Say which repo: its name, a path in it, or a GitHub owner/name.");
+  const home = homedir();
+  const asPath = s.startsWith("~") ? join(home, s.slice(1)) : s;
+  if (asPath.startsWith("/")) return addRepo(asPath);
+  const known = db.listRepos().find((r) => r.name.toLowerCase() === s.toLowerCase() || basename(r.repoPath).toLowerCase() === s.toLowerCase());
+  if (known) return known;
+  const url = /^(https?:\/\/|git@)/.test(s) ? s : /^[\w.-]+\/[\w.-]+$/.test(s) ? `https://github.com/${s}.git` : null;
+  const into = cloneDir();
+  if (!url) {
+    const places = [into, ...["projects", "code", "src", "Developer", "dev", "repos", "Repositories"].map((d) => join(home, d))];
+    for (const dir of places) {
+      const candidate = join(dir, s);
+      if (existsSync(join(candidate, ".git"))) return addRepo(candidate);
+    }
+    throw new Error(`No repo called "${s}" here. Give its path, or its GitHub owner/name to clone it.`);
+  }
+  // Not on this Mac: clone it into the clone folder, as an ordinary repo the user owns.
+  const name = basename(url).replace(/\.git$/, "");
+  let target = join(into, name);
+  if (existsSync(join(target, ".git"))) return addRepo(target);
+  for (let i = 2; existsSync(target); i++) target = join(into, `${name}-${i}`);
+  mkdirSync(into, { recursive: true });
+  await new Promise<void>((done, fail) => {
+    const child = spawn("git", ["clone", "--quiet", url, target], { stdio: ["ignore", "ignore", "pipe"] });
+    let err = "";
+    child.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    child.on("error", fail);
+    child.on("close", (code) => (code === 0 ? done() : fail(new Error(`Couldn't clone ${url}: ${err.trim().split("\n").pop() ?? code}`))));
+  });
+  return addRepo(target);
+}
+
+/**
+ * The task's own working copy of a repo, made if it doesn't have one yet (agents call
+ * this through the use_repo tool; the safety net when one edits the user's checkout).
+ * The task's project learns the repo, so later tasks there are told about it.
+ */
+export async function useRepo(taskId: string, spec: string): Promise<{ repo: Repo; task: Task; tr: TaskRepo; added: boolean }> {
+  const repo = await resolveRepo(spec);
+  let task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  let added = false;
+  if (!task.repos.some((r) => r.repoId === repo.id)) {
+    task = await addRepoToTask({ taskId, repoId: repo.id });
+    added = true;
+  }
+  if (task.projectId) {
+    const project = db.getProject(task.projectId);
+    if (project && !project.defaultRepoIds.includes(repo.id)) db.setProjectRepos(project.id, [...project.defaultRepoIds, repo.id]);
+  }
+  return { repo, task, tr: task.repos.find((r) => r.repoId === repo.id)!, added };
+}
+
 export async function addRepoToTask(params: { taskId: string; repoId: string }): Promise<Task> {
   const task = db.getTask(params.taskId);
   if (!task) throw new Error("Task not found");
@@ -322,9 +399,52 @@ export async function syncTaskBranches(taskId: string): Promise<boolean> {
 export async function syncAllBranches(): Promise<boolean> {
   let changed = false;
   for (const t of db.listTasks()) {
+    if (t.completedAt) continue;
     if (t.repos.some((r) => !r.branched)) changed = (await syncTaskBranches(t.id)) || changed;
+    changed = (await followBranches(t.id)) || changed;
   }
   return changed;
+}
+
+/**
+ * Keeps the task's branches in line with what its agents do in git:
+ * - a rename (`git branch -m`, e.g. to follow a repo's own naming rules): the task
+ *   takes the new name, so later repos, the notes and deleting the task use it;
+ * - a new branch (`git switch -c`, e.g. for a second pull request): the task
+ *   remembers it too, so deleting the task deletes it as well.
+ * Only branches made since the task started are taken on (never main, or one of
+ * the user's own). Returns true if anything changed.
+ */
+async function followBranches(taskId: string): Promise<boolean> {
+  const task = db.getTask(taskId);
+  if (!task?.branch) return false;
+  let changed = false;
+  for (const tr of task.repos) {
+    if (!tr.branched || !existsSync(tr.worktreePath)) continue;
+    const current = await git(tr.worktreePath, "branch", "--show-current").catch(() => "");
+    const known = db.getTask(task.id)!.branches;
+    if (!current || known.includes(current) || current === tr.baseBranch) continue;
+    if (!(await madeSince(tr.worktreePath, current, task.createdAt))) continue;
+    const gone: string[] = [];
+    for (const b of known) if (!(await branchExists(tr.worktreePath, b))) gone.push(b);
+    const first = db.getTask(task.id)!.branch;
+    if (gone.includes(first)) db.setTaskBranch(task.id, current); // the first one renamed
+    else {
+      for (const b of gone) db.forgetTaskBranch(task.id, b); // another one renamed
+      db.addTaskBranch(task.id, current);
+    }
+    changed = true;
+  }
+  if (changed) writeTaskNotes(db.getTask(task.id)!);
+  return changed;
+}
+
+/** Whether a branch was created after a moment (from its reflog's first entry). */
+async function madeSince(cwd: string, branch: string, since: string): Promise<boolean> {
+  const out = await git(cwd, "reflog", "show", "--date=unix", "--format=%gd", `refs/heads/${branch}`).catch(() => "");
+  const oldest = /@\{(\d+)\}/.exec(out.split("\n").filter(Boolean).pop() ?? "")?.[1];
+  // Strictly after the second the task was made: a branch the user had before is never the task's.
+  return !!oldest && Number(oldest) > Math.floor(Date.parse(since) / 1000);
 }
 
 /** agent/<name from the title>, with -2, -3… if it's taken in any of the task's repos. */
@@ -371,16 +491,27 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
     } else {
       await git(repo.repoPath, "worktree", "prune").catch(() => {});
     }
-    if (!tr.branched || !current.branch) continue;
-    // Delete the branch if asked, or if it has no commits of its own (nothing to lose).
-    if (params.deleteBranches || !(await hasOwnCommits(repo.repoPath, current.branch, tr.baseBranch))) {
-      await git(repo.repoPath, "branch", "-D", current.branch).catch(() => {});
+    if (!tr.branched) continue;
+    // The task's branches go with it (a leftover branch had no way back to it). Asked for
+    // (deleting a task: the dialog warns about unpushed commits), or nothing would be
+    // lost: no commits of its own, or all of them pushed. Never the base branch; and git
+    // refuses to delete one checked out elsewhere (e.g. in the user's own checkout).
+    for (const branch of current.branches) {
+      if (branch === tr.baseBranch || !(await branchExists(repo.repoPath, branch))) continue;
+      if (
+        params.deleteBranches ||
+        !(await hasOwnCommits(repo.repoPath, branch, tr.baseBranch)) ||
+        (await unpushedCommits(repo.repoPath, branch)) === 0
+      ) {
+        await git(repo.repoPath, "branch", "-D", branch).catch(() => {});
+      }
     }
   }
 
   // The task folder now only holds our generated notes; remove it if it's ours.
   if (isManagedFolder(task.folderPath) && existsSync(task.folderPath)) {
     rmSync(join(task.folderPath, TASK_NOTES), { force: true });
+    rmSync(join(task.folderPath, TASK_USER_NOTES), { force: true });
     try {
       rmdirSync(task.folderPath); // only succeeds if empty, so nothing unexpected is deleted
     } catch {}
@@ -511,6 +642,25 @@ export async function setTaskProject(taskId: string, projectId: string | null): 
   return updated;
 }
 
+/** The task's notes (empty if it has none yet). */
+export function getTaskNotes(taskId: string): string {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  try {
+    return readFileSync(join(task.folderPath, TASK_USER_NOTES), "utf8");
+  } catch {
+    return "";
+  }
+}
+
+export function setTaskNotes(taskId: string, content: string) {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  const file = join(task.folderPath, TASK_USER_NOTES);
+  if (!content.trim()) rmSync(file, { force: true });
+  else writeFileSync(file, content);
+}
+
 // ── Terminals ───────────────────────────────────────────────────────────────
 //
 // Each terminal tab is its own tmux session: <task> for the first, then
@@ -595,18 +745,81 @@ export async function reconcile() {
 
 /** A detached worktree at the repo's current commit: no branch until there are changes. */
 async function addWorktree(repo: Repo, folderPath: string): Promise<TaskRepo> {
-  const baseBranch = await git(repo.repoPath, "rev-parse", "--abbrev-ref", "HEAD");
+  // From the repo's main branch as it is on its remote (fetched now), not whatever
+  // branch or commit the user's own checkout happens to be on.
+  const baseBranch = await defaultBranch(repo.repoPath);
+  const start = (await refExists(repo.repoPath, `origin/${baseBranch}`)) ? `origin/${baseBranch}` : baseBranch;
   const worktreePath = join(folderPath, repo.name);
   try {
-    await git(repo.repoPath, "worktree", "add", "--detach", worktreePath, "HEAD");
+    await git(repo.repoPath, "worktree", "add", "--detach", worktreePath, start);
   } catch (err) {
     throw new Error(`${repo.name}: git worktree add failed: ${errorMessage(err)}`);
   }
   copyEnvFiles(repo.repoPath, worktreePath);
+  await cloneDependencies(repo.repoPath, worktreePath);
   return { repoId: repo.id, worktreePath, baseBranch, branched: false };
 }
 
+/** The repo's main branch: the remote's default (after fetching), else main/master, else the current one. */
+async function defaultBranch(repoPath: string): Promise<string> {
+  // A quick fetch, so a task starts from the latest; offline or no remote: carry on.
+  await Promise.race([git(repoPath, "fetch", "--quiet", "origin").catch(() => {}), new Promise((r) => setTimeout(r, 15_000))]);
+  const remote = await git(repoPath, "symbolic-ref", "--short", "refs/remotes/origin/HEAD").catch(() => "");
+  if (remote.startsWith("origin/")) return remote.slice("origin/".length);
+  for (const b of ["main", "master"]) if (await refExists(repoPath, b)) return b;
+  return git(repoPath, "rev-parse", "--abbrev-ref", "HEAD");
+}
+
+async function refExists(cwd: string, ref: string): Promise<boolean> {
+  return git(cwd, "rev-parse", "--verify", "--quiet", ref)
+    .then(() => true)
+    .catch(() => false);
+}
+
+/**
+ * What a task's branch is compared against: the base branch as it is on the remote
+ * (the task started from there), else the local one.
+ */
+export async function baseRef(cwd: string, base: string): Promise<string> {
+  return (await refExists(cwd, `origin/${base}`)) ? `origin/${base}` : base;
+}
+
+/**
+ * Installed dependencies (node_modules, a Python .venv) are cloned from the user's
+ * checkout instead of installed again: copy-on-write on macOS, so instant-ish and
+ * no extra disk until a file changes. Only when the lockfile matches, so the copy
+ * has what this code expects; otherwise the setup script installs as usual.
+ */
+async function cloneDependencies(repoPath: string, worktree: string) {
+  const sameFile = (f: string) => {
+    try {
+      return readFileSync(join(repoPath, f), "utf8") === readFileSync(join(worktree, f), "utf8");
+    } catch {
+      return false;
+    }
+  };
+  const node = ["pnpm-lock.yaml", "package-lock.json", "yarn.lock", "bun.lockb"].some((f) => existsSync(join(repoPath, f)) && sameFile(f));
+  const dirs = [...(node ? ["node_modules"] : []), ...(sameFile("requirements.txt") || sameFile("uv.lock") || sameFile("poetry.lock") ? [".venv"] : [])];
+  for (const dir of dirs) {
+    if (!existsSync(join(repoPath, dir)) || existsSync(join(worktree, dir))) continue;
+    await new Promise<void>((done) => {
+      const child = spawn("cp", ["-c", "-R", join(repoPath, dir), join(worktree, dir)], { stdio: "ignore" });
+      child.on("error", () => done());
+      child.on("close", () => done());
+    });
+  }
+}
+
 /** Whether a branch has commits that its base branch doesn't. */
+/** Commits on a branch that no remote branch has (lost if the branch is deleted). */
+export async function unpushedCommits(repoPath: string, branch: string): Promise<number> {
+  try {
+    return Number(await git(repoPath, "rev-list", "--count", branch, "--not", "--remotes")) || 0;
+  } catch {
+    return 1; // can't tell: treat as unpushed, so it's kept
+  }
+}
+
 async function hasOwnCommits(repoPath: string, branch: string, base: string): Promise<boolean> {
   if (!base || base === "HEAD") return true; // unknown base: assume it does, keep it
   try {
@@ -621,7 +834,7 @@ async function worktreeHasWork(tr: TaskRepo): Promise<boolean> {
   if (await git(tr.worktreePath, "status", "--porcelain")) return true;
   if (!tr.baseBranch || tr.baseBranch === "HEAD") return false;
   try {
-    await git(tr.worktreePath, "merge-base", "--is-ancestor", "HEAD", tr.baseBranch);
+    await git(tr.worktreePath, "merge-base", "--is-ancestor", "HEAD", await baseRef(tr.worktreePath, tr.baseBranch));
     return false; // HEAD is already part of the base branch: nothing new
   } catch {
     return true;
@@ -636,6 +849,20 @@ async function runSetupScript(task: Task, repo: Repo) {
 }
 
 /** Notes for the agent (and you) at the top of the task folder. */
+/** Repos agents may mean, for use_repo: the project's first, then the others the app knows (not already copied). */
+function knownRepos(task: Task): string[] {
+  const project = task.projectId ? db.getProject(task.projectId) : undefined;
+  const has = new Set(task.repos.map((r) => r.repoId));
+  const all = db.listRepos().filter((r) => !has.has(r.id));
+  const ofProject = all.filter((r) => project?.defaultRepoIds.includes(r.id));
+  const others = all.filter((r) => !ofProject.includes(r)).slice(0, 15);
+  const line = (r: Repo) => `- ${r.name}: ${r.repoPath}`;
+  return [
+    ...(ofProject.length ? [`Repos this project uses:`, ...ofProject.map(line), ""] : []),
+    ...(others.length ? [`Other repos on this Mac the app knows:`, ...others.map(line), ""] : []),
+  ];
+}
+
 function writeTaskNotes(task: Task) {
   if (!isManagedFolder(task.folderPath)) return;
   const project = task.projectId ? db.getProject(task.projectId) : undefined;
@@ -652,9 +879,7 @@ function writeTaskNotes(task: Task) {
       : task.repos.length
         ? "No branch yet: the repos are detached at their base commit. The app creates a branch named " +
           "after this task as soon as a repo has changes, keeping them; just edit and commit as usual."
-        : "No repos attached yet. If the work needs a repo's code, don't edit the user's own checkout elsewhere " +
-          "(e.g. in ~/projects): ask them to add the repo to this task first (Add repo in the app), so you work " +
-          "on a copy of it here, on this task's branch. Reading files elsewhere is fine.",
+        : null,
     `Dev server port: \`$PORT\` (${task.port})`,
     "",
     ...(project
@@ -668,16 +893,47 @@ function writeTaskNotes(task: Task) {
           "",
         ]
       : []),
-    "## Repos in this task",
+    "## Repos",
     "",
-    "Each folder below is a separate git repository (a worktree). Run git commands",
-    "inside the repo folder, and commit to each repo separately.",
+    "Before changing a repo's code, call the `use_repo` tool with the repo's name, a path in it, or a",
+    "GitHub owner/name (it clones repos that aren't on this Mac). It gives this task its own copy of the",
+    "repo in this folder, on this task's branch, and returns the folder to work in. Never edit the user's",
+    "own checkout of a repo; reading files anywhere is fine.",
     "",
-    ...task.repos.map((tr) => {
-      const repo = db.getRepo(tr.repoId);
-      return `- \`${basename(tr.worktreePath)}/\`: ${repo?.repoPath ?? "?"} (branched from \`${tr.baseBranch}\`)`;
-    }),
+    ...(task.repos.length
+      ? [
+          "This task's copies (each a separate git repository: run git inside it, commit to each separately):",
+          ...task.repos.map((tr) => {
+            const repo = db.getRepo(tr.repoId);
+            return `- \`${basename(tr.worktreePath)}/\`: a copy of ${repo?.repoPath ?? "?"} (from \`${tr.baseBranch}\`)`;
+          }),
+          "",
+        ]
+      : ["This task has no copies yet.", ""]),
+    ...knownRepos(task),
     "",
+    "## Notes",
+    "",
+    `\`${TASK_USER_NOTES}\` in this folder is the task's notes, which the user sees and edits in the side panel: links,`,
+    "test logins, commands, anything worth keeping. Read it when it could help. Add to it when the user asks, or when",
+    "you find something they'll want to keep (a URL, a test account you made). Don't remove or rewrite what's there.",
+    "",
+    "## Committing, pushing and pull requests",
+    "",
+    "Only when the user asks, and do what they ask for, nothing more. You do these yourself, in each copy:",
+    `- **Branch:** ${task.branch ? `\`${task.branch}\`, in every copy with changes.` : "Kuroko creates the task's branch (`agent/<task name>`) within seconds of a copy's first change; `git branch --show-current` shows it."}`,
+    "  If the repo has its own branch naming rules (its CLAUDE.md, CONTRIBUTING, or a push refused over the name),",
+    "  rename it before pushing: `git branch -m <name>` (the same name in every copy); Kuroko follows the rename.",
+    "  For another pull request from this task (separate work), start a new branch from the latest starting",
+    "  branch: `git fetch origin`, then `git switch -c <name> origin/<base>`. Kuroko keeps track of every branch the",
+    "  task works on. All of this task's chats share each copy, so a switch moves them all onto that branch.",
+    "- **\"Push\" (no pull request mentioned):** commit, then put the work on the copy's starting branch (usually",
+    "  main): `git fetch origin`, `git rebase origin/<base>`, `git push origin HEAD:<base>`. Don't open a pull request.",
+    "  If the repo's own instructions say changes go through pull requests, or the push is refused (a protected",
+    "  branch), push the task's branch instead (`git push -u origin HEAD`) and tell the user.",
+    "- **\"Open a PR\":** push the task's branch (`git push -u origin HEAD`), then `gh pr create` into the starting",
+    "  branch, following the repo's pull request template (`.github/pull_request_template.md` or similar) and its",
+    "  conventions. Once the branch has an open pull request, a later \"push\" means pushing the branch, which updates it.",
   ].filter((l) => l !== null);
   // The part under the marker is the user's: kept every time the rest is rewritten.
   const file = join(task.folderPath, TASK_NOTES);
@@ -720,7 +976,7 @@ function shellQuote(s: string): string {
   return `'${s.replace(/'/g, `'\\''`)}'`;
 }
 
-async function branchExists(repo: string, branch: string): Promise<boolean> {
+export async function branchExists(repo: string, branch: string): Promise<boolean> {
   try {
     await git(repo, "rev-parse", "--verify", "--quiet", `refs/heads/${branch}`);
     return true;

@@ -9,8 +9,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
 import { daemon, errorText } from "@/lib/daemon";
 import type { Task } from "@/types";
 
@@ -20,16 +18,18 @@ interface Props {
 }
 
 export function RemoveTaskDialog({ task, onOpenChange }: Props) {
-  const [deleteBranches, setDeleteBranches] = useState(false);
   const [dirtyRepos, setDirtyRepos] = useState<string[] | null>(null);
+  /** Branches with commits no remote has: deleting the task loses them. */
+  const [unpushed, setUnpushed] = useState<{ repo: string; branch: string; unpushed: number }[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
-    setDeleteBranches(false);
     setDirtyRepos(null);
     setError(null);
-  }, [task?.id]);
+    setUnpushed([]);
+    if (task?.branch) void daemon.removeCheck(task.id).then(setUnpushed).catch(() => {});
+  }, [task?.id, task?.branch]);
 
   if (!task) return null;
   const repoCount = task.repos.length;
@@ -38,7 +38,7 @@ export function RemoveTaskDialog({ task, onOpenChange }: Props) {
     setBusy(true);
     setError(null);
     try {
-      await daemon.removeTask(task.id, { deleteBranches, force: dirtyRepos !== null });
+      await daemon.removeTask(task.id, { deleteBranches: true, force: dirtyRepos !== null });
       onOpenChange(false);
     } catch (err) {
       const msg = errorText(err);
@@ -55,38 +55,29 @@ export function RemoveTaskDialog({ task, onOpenChange }: Props) {
         <AlertDialogHeader>
           <AlertDialogTitle>Remove "{task.title}"?</AlertDialogTitle>
           <AlertDialogDescription>
-            This closes the task's terminal session and removes its {repoCount === 1 ? "worktree" : `${repoCount} worktrees`}.
+            This closes the task's terminals and removes its {repoCount === 1 ? "working copy" : `${repoCount} working copies`}
             {task.branch ? (
-              !deleteBranches && (
-                <>
-                  {" "}The branch <code className="font-mono">{task.branch}</code> is kept if it has commits, so work isn't
-                  lost; if it has none it's removed too.
-                </>
-              )
+              <>
+                {" "}and its branch <code className="font-mono">{task.branch}</code>. Anything pushed stays on GitHub (the branch
+                there, and any pull request).
+              </>
             ) : (
-              repoCount > 0 && " There's no branch yet (no changes were made), so nothing else is left behind."
+              "."
             )}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
-        {task.branch && (
-          <div className="flex items-start gap-2">
-            <Checkbox
-              id="delete-branches"
-              className="mt-0.5"
-              checked={deleteBranches}
-              onCheckedChange={(v) => setDeleteBranches(v === true)}
-            />
-            {/* One run of text: Label is a flex row, which would split it into columns. */}
-            <Label htmlFor="delete-branches" className="block leading-snug font-normal">
-              <span>
-                Also delete the branch <code className="font-mono text-[0.9em] break-all">{task.branch}</code>
-                {repoCount > 1 ? ` in all ${repoCount} repos` : ""}, even if it has commits
+        {unpushed.length > 0 && (
+          <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
+            {unpushed.map((u, i) => (
+              <span key={u.repo}>
+                {i > 0 && "; "}
+                <strong>{u.repo}</strong> has {u.unpushed} {u.unpushed === 1 ? "commit" : "commits"} that {u.unpushed === 1 ? "isn't" : "aren't"} pushed
               </span>
-            </Label>
-          </div>
+            ))}
+            . Deleting the task deletes {unpushed.length === 1 && unpushed[0].unpushed === 1 ? "it" : "them"} for good: ask Claude to push first to keep them.
+          </p>
         )}
-
         {dirtyRepos && (
           <p className="rounded-md bg-amber-500/10 px-3 py-2 text-sm text-amber-600 dark:text-amber-400">
             Uncommitted changes in <strong>{dirtyRepos.join(", ")}</strong>. Removing now will permanently discard them.

@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Check, FolderOpen, Loader2, Plus, Trash2 } from "lucide-react";
+import { Check, FolderGit2, FolderOpen, Loader2, Plus, Trash2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
-import { RepoChecklist } from "@/components/RepoChecklist";
 import { StatusDot } from "@/components/StatusBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import type { Project, Repo, Task } from "@/types";
@@ -16,6 +15,7 @@ interface Props {
   repos: Repo[];
   tasks: Task[];
   onOpenTask: (id: string) => void;
+  onOpenRepo: (id: string) => void;
   onNewTask: () => void;
   onRemoved: () => void;
   /** Opens the icon and colour picker. */
@@ -23,7 +23,7 @@ interface Props {
   onError: (message: string) => void;
 }
 
-export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRemoved, onEditAppearance, onError }: Props) {
+export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onNewTask, onRemoved, onEditAppearance, onError }: Props) {
   const projectTasks = tasks.filter((t) => t.projectId === project.id);
   const [title, setTitle] = useState(project.title);
   const [notes, setNotes] = useState<string | null>(null);
@@ -92,8 +92,13 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
     }
   };
 
-  const setDefaultRepos = (next: Set<string>) =>
-    daemon.updateProject(project.id, { defaultRepoIds: [...next] }).catch((err) => onError(errorText(err)));
+  // The repos this project's tasks have worked on (Kuroko adds them as tasks use them).
+  const projectRepos = project.defaultRepoIds.map((id) => repos.find((r) => r.id === id)).filter((r): r is Repo => !!r);
+  const tasksUsing = (repoId: string) => projectTasks.filter((t) => t.repos.some((r) => r.repoId === repoId)).length;
+  const forgetRepo = (repoId: string) =>
+    daemon
+      .updateProject(project.id, { defaultRepoIds: project.defaultRepoIds.filter((id) => id !== repoId) })
+      .catch((err) => onError(errorText(err)));
 
   const remove = async () => {
     try {
@@ -199,13 +204,50 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onNewTask, onRe
             </Button>
           </div>
 
-          {/* Default repos */}
-          <div className="space-y-2 rounded-lg border px-4 py-3">
-            <div>
-              <div className="text-sm font-medium">Default repos</div>
-              <div className="text-xs text-muted-foreground">Pre-ticked when you create a task in this project.</div>
+          {/* Repositories */}
+          <div className="rounded-lg border">
+            <div className="border-b px-4 py-2">
+              <div className="text-sm font-medium">
+                Repositories <span className="text-muted-foreground">· {projectRepos.length}</span>
+              </div>
+              <div className="text-xs text-muted-foreground">
+                Kuroko adds a repository here when a task in this project works on it. New tasks are told about these.
+              </div>
             </div>
-            <RepoChecklist repos={repos} selected={new Set(project.defaultRepoIds)} onChange={setDefaultRepos} />
+            {projectRepos.length === 0 ? (
+              <p className="px-4 py-3 text-sm text-muted-foreground">None yet.</p>
+            ) : (
+              <ul className="divide-y">
+                {projectRepos.map((r) => {
+                  const n = tasksUsing(r.id);
+                  return (
+                    <li key={r.id} className="group relative">
+                      <button
+                        onClick={() => onOpenRepo(r.id)}
+                        className="flex w-full items-center gap-3 px-4 py-2 pr-11 text-left text-sm hover:bg-muted/50"
+                      >
+                        <FolderGit2 className="size-3.5 shrink-0 text-muted-foreground" />
+                        <span className="shrink-0">{r.name}</span>
+                        <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-muted-foreground" title={r.repoPath}>
+                          {r.repoPath}
+                        </span>
+                        <span className="shrink-0 text-xs text-muted-foreground">
+                          {n === 0 ? "not in use" : n === 1 ? "1 task" : `${n} tasks`}
+                        </span>
+                      </button>
+                      <button
+                        onClick={() => forgetRepo(r.id)}
+                        title="Remove from this project (the repository and its tasks stay)"
+                        aria-label={`Remove ${r.name} from this project`}
+                        className="absolute top-1/2 right-3 flex size-6 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100 hover:bg-muted hover:text-foreground focus-visible:opacity-100"
+                      >
+                        <X className="size-3.5" />
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </div>
 
           {/* Tasks */}

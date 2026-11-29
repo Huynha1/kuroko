@@ -8,6 +8,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, relative, sep } from "node:path";
 import * as db from "./db.ts";
+import { baseRef } from "./tasks.ts";
 import type { DiffFile, FileContent, FileEntry, RepoChanges, Task } from "./protocol.ts";
 
 const run = promisify(execFile);
@@ -46,7 +47,7 @@ export async function changes(taskId: string): Promise<RepoChanges[]> {
 export async function repoChanges(repoId: string, name: string, worktree: string, base: string, folder = ""): Promise<RepoChanges> {
   const out: RepoChanges = { repoId, name, base, folder, files: [], error: null };
   try {
-    const from = (await git(worktree, "merge-base", "HEAD", base).catch(() => "HEAD")).trim() || "HEAD";
+    const from = (await git(worktree, "merge-base", "HEAD", await baseRef(worktree, base)).catch(() => "HEAD")).trim() || "HEAD";
     out.files = parsePatch(await git(worktree, "diff", "--no-color", "--no-ext-diff", "-M", from));
     const untracked = (await git(worktree, "ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean);
     for (const path of untracked.slice(0, MAX_UNTRACKED)) out.files.push(await newFile(worktree, path));

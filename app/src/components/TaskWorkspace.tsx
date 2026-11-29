@@ -12,15 +12,15 @@ import {
   type WorkspaceModelInput,
   type WorkspaceNode,
 } from "react-resizable-panels";
-import { ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, PanelRight, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskHeader } from "@/components/TaskParts";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { SidePanel } from "@/components/side/SidePanel";
 import { setViewing, useUnread } from "@/lib/unread";
 import { UnreadDot } from "@/components/UnreadDot";
-import { ShipDialog } from "@/components/ShipDialog";
-import { closeSideTab, panelOf, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
+import { setTaskChanges } from "@/lib/taskChanges";
+import { closeSideTab, panelOf, selectSideTab, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
@@ -111,6 +111,13 @@ function allTabs(node: WorkspaceNode<TabData>): TabNode<TabData>[] {
 
 function allTabsets(node: WorkspaceNode<TabData>): TabsetNode<TabData>[] {
   return node.type === "tabset" ? [node] : node.children.flatMap(allTabsets);
+}
+
+/** The pane at the top right (where the side panel opens beside): its toolbar has the side panel button. */
+function topRightTabset(node: WorkspaceNode<TabData>): TabsetNode<TabData> {
+  if (node.type === "tabset") return node;
+  const kids = node.children;
+  return topRightTabset(node.orientation === "vertical" ? kids[0] : kids[kids.length - 1]);
 }
 
 /** Tabsets holding only terminals (the chat's tabset is never hidden). */
@@ -213,29 +220,51 @@ interface Props {
   onError: (message: string) => void;
   /** Settings → Claude → Side chat model. */
   sideModel?: string | null;
+  /** The app's sidebar is showing (it has the task's label, so the header leaves it out). */
+  sidebarOpen?: boolean;
 }
 
 /**
  * The task's tabs and splits: chat, terminals (and later browser, diff and file
  * tabs). Each task remembers its own layout.
  */
-export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onError, sideModel = null }: Props) {
+export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onError, sideModel = null, sidebarOpen = false }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
   const panel = usePanel(task.id);
-  // Ship: the repos' state (for the header's PR badges and Ship button). Read when the
-  // task opens, the window comes back into focus, every 2 minutes, and after shipping.
+  // The repos' git state: the header's PR badges (which agents open) and the status
+  // line's changes. Read when the task opens, the window comes back into focus, every
+  // 2 minutes and after each turn; while an agent works, the changes (not the PRs,
+  // which need GitHub) every few seconds.
   const [shipStatus, setShipStatus] = useState<ShipStatus | null>(null);
-  const [shipOpen, setShipOpen] = useState(false);
-  const refreshShip = useCallback(() => {
-    if (!task.repos.length) return setShipStatus(null);
-    const id = task.id;
-    void daemon
-      .shipStatus(id)
-      .then((s) => setShipStatus((cur) => (id === task.id ? s : cur)))
-      .catch(() => {});
-  }, [task.id, task.repos.length]);
+  const refreshShip = useCallback(
+    (prs = true) => {
+      if (!task.repos.length) return setShipStatus(null);
+      const id = task.id;
+      void daemon
+        .shipStatus(id, prs)
+        .then((s) =>
+          setShipStatus((cur) => {
+            if (id !== task.id) return cur;
+            // A quick read has no PRs: keep the ones already known.
+            if (!prs && cur)
+              s = {
+                ...s,
+                repos: s.repos.map((r) => {
+                  const known = cur.repos.find((c) => c.repoId === r.repoId);
+                  // Still on the same branch: its PR is the one known; a new branch's shows on the next full read.
+                  const pr = known?.pr && known.pr.branch === r.branch ? known.pr : null;
+                  return { ...r, pr, prs: known?.prs ?? [] };
+                }),
+              };
+            return s;
+          }),
+        )
+        .catch(() => {});
+    },
+    [task.id, task.repos.length],
+  );
   useEffect(() => {
     setShipStatus(null);
     refreshShip();
@@ -247,10 +276,13 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       clearInterval(timer);
     };
   }, [refreshShip]);
+  useEffect(() => setTaskChanges(task.id, shipStatus), [task.id, shipStatus]);
   // An agent finishing a turn may have committed or changed files.
   const anyRunning = taskChats.some((c) => c.status === "running");
   useEffect(() => {
-    if (!anyRunning) refreshShip();
+    if (!anyRunning) return refreshShip();
+    const timer = setInterval(() => document.visibilityState === "visible" && refreshShip(false), 8_000);
+    return () => clearInterval(timer);
   }, [anyRunning, refreshShip]);
 
   /** Keyboard focus is in the side panel: then no workspace pane shows focus. */
@@ -269,6 +301,13 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   // (only the focused pane in focus mode), while this task is the one open.
   const unread = useUnread();
   const [layoutTick, setLayoutTick] = useState(0);
+  /** The pane whose toolbar has the side panel button (kept up to date with the layout). */
+  const [topRightId, setTopRightId] = useState<string | null>(null);
+  // The layout as first shown (later changes come through onModelChanged).
+  useEffect(() => {
+    const ws = workspaceRef.current;
+    if (ws) setTopRightId(topRightTabset(ws.getModel().root).id);
+  }, [task.id, workspaceRef]);
   useEffect(() => {
     const ws = workspaceRef.current;
     if (!ws || !active) return setViewing(new Set());
@@ -660,6 +699,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       }
       knownSessions.current = now;
       setTerminalsHidden(areTerminalsHidden(model));
+      setTopRightId(topRightTabset(model.root).id);
       setLayoutTick((n) => n + 1);
       // A pane is only collapsible while hidden: once open, clicking its selected tab
       // should just select it (the layout library collapses a collapsible pane on that click).
@@ -777,6 +817,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         handled();
         const p = panelOf(task.id);
         if (p.active) closeSideTab(task.id, p.active);
+      } else if ((code === "BracketLeft" || code === "BracketRight") && shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
+        // In the side panel: previous / next of its tabs (wrapping round).
+        handled();
+        const p = panelOf(task.id);
+        if (p.tabs.length > 1) {
+          const i = p.tabs.findIndex((t) => t.id === p.active);
+          const next = p.tabs[(i + (code === "BracketLeft" ? -1 : 1) + p.tabs.length) % p.tabs.length];
+          selectSideTab(task.id, next.id);
+        }
       } else if (code === "KeyT" && !shift && !alt) {
         handled();
         const kind = focusedTabKind();
@@ -816,6 +865,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       } else if (code === "KeyF" && shift && !alt) {
         handled();
         toggleSideKind("files");
+      } else if (code === "KeyN" && shift && !alt) {
+        handled();
+        toggleSideKind("notes");
       } else if (/^Digit[1-9]$/.test(code) && !shift && !alt && tabset) {
         handled();
         const n = Number(code.slice(5));
@@ -869,28 +921,14 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     <div className="flex h-full flex-col">
       <TaskHeader
         task={task}
+        showLabel={!sidebarOpen}
         projects={projects}
         onOpenProject={onOpenProject}
         onEditAppearance={onEditAppearance}
         onRemove={onRemove}
         onError={onError}
         wait={waitKind(approvals.filter((a) => taskChats.some((c) => c.id === a.chatId)))}
-        sidePanelOpen={panel.open}
-        onToggleSidePanel={toggleSidePanel}
-        ship={shipStatus}
         repos={repos}
-        onShip={() => setShipOpen(true)}
-        onOpenLink={(url) => openLink(url, "")}
-      />
-      <ShipDialog
-        task={task}
-        open={shipOpen}
-        onOpenChange={setShipOpen}
-        onOpenLink={(url) => {
-          setShipOpen(false);
-          openLink(url, "");
-        }}
-        onShipped={refreshShip}
       />
       {/* The workspace, and beside it the side panel (⌘;), the full height, terminals included. */}
       <div className="min-h-0 flex-1">
@@ -1097,6 +1135,13 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                 <TabsetMaximizeButton className={TOOLBAR_BUTTON} title="Focus this pane (double-click a tab, ⌘⇧↩)">
                   <Maximize2 className="size-3.5" />
                 </TabsetMaximizeButton>
+              )}
+              {/* Closed side panel: its button sits at the end of the top-right pane's toolbar (open,
+                  the panel's own close button is in the same spot). */}
+              {!panel.open && tabset.id === (focusMode?.id ?? topRightId) && (
+                <ToolbarButton title="Open the side panel: side chat, changes, files, notes (⌘;)" onClick={toggleSidePanel}>
+                  <PanelRight className="size-3.5" />
+                </ToolbarButton>
               )}
             </div>
             );

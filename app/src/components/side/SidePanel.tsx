@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { FileDiff, FolderTree, MessagesSquare, PanelRightClose, Plus, X } from "lucide-react";
+import { FileDiff, FolderTree, MessagesSquare, NotebookPen, PanelRightClose, Plus, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SideChat } from "@/components/side/SideChat";
 import { ChangesView } from "@/components/side/ChangesView";
 import { FilesView } from "@/components/side/FilesView";
+import { NotesView } from "@/components/side/NotesView";
 import { closeSideTab, openSideTab, selectSideTab, setPanelOpen, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
@@ -13,11 +14,12 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
   { kind: "chat", label: "Side chat", icon: MessagesSquare, keys: "⌘⇧;", hint: "Ask about the task without interrupting its chats" },
   { kind: "changes", label: "Changes", icon: FileDiff, keys: "⌘⇧G", hint: "What the agents changed in each repo" },
   { kind: "files", label: "Files", icon: FolderTree, keys: "⌘⇧F", hint: "The task's folder, read-only" },
+  { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
 ];
 
 /**
  * The side panel (⌘;): beside the whole workspace, terminals included. Side
- * chats, the task's changes and its files, as tabs; + adds one.
+ * chats, the task's changes, its files and its notes, as tabs; + adds one.
  */
 export function SidePanel({
   task,
@@ -43,6 +45,18 @@ export function SidePanel({
   // Showing the list (opened empty, or its last tab closed): the keyboard comes here,
   // so Enter picks from it rather than landing in a chat's message box.
   const root = useRef<HTMLDivElement>(null);
+  // Too narrow for every tab's name: the tabs show just their icons (names on hover).
+  const bar = useRef<HTMLDivElement>(null);
+  const [barWidth, setBarWidth] = useState(0);
+  useEffect(() => {
+    const el = bar.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setBarWidth(e.contentRect.width));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // Room for the + and close buttons (~64px), then ~96px per named tab.
+  const iconsOnly = barWidth > 0 && (barWidth - 64) / Math.max(panel.tabs.length, 1) < 96;
   useEffect(() => {
     if (panel.tabs.length === 0) requestAnimationFrame(() => root.current?.focus());
   }, [panel.tabs.length]);
@@ -62,10 +76,10 @@ export function SidePanel({
   return (
     <div ref={root} tabIndex={-1} data-side-panel className={cn("group/tabset flex h-full min-w-0 flex-col bg-background outline-none", focused && "is-focused")}>
       {/* The tab bar, like a pane's. */}
-      <div className="flex h-8 shrink-0 items-stretch border-b bg-sidebar">
-        <div className="flex min-w-0 flex-initial items-stretch overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+      <div ref={bar} className="flex h-8 shrink-0 items-stretch border-b bg-sidebar">
+        <div className="flex min-w-0 flex-initial items-stretch overflow-hidden">
           {panel.tabs.map((t) => (
-            <Tab key={t.id} tab={t} selected={t.id === panel.active} taskId={task.id} index={panel.tabs.filter((x) => x.kind === "chat").indexOf(t)} />
+            <Tab key={t.id} tab={t} selected={t.id === panel.active} taskId={task.id} index={panel.tabs.filter((x) => x.kind === "chat").indexOf(t)} iconOnly={iconsOnly} />
           ))}
         </div>
         <div className="flex flex-[1_0_auto] items-center gap-0.5 px-1">
@@ -100,9 +114,15 @@ export function SidePanel({
             {t.kind === "chat" ? (
               <SideChat id={t.id} task={task} chats={chats} defaultModel={sideModel} active={t.id === panel.active} zoom={zoom} />
             ) : (
-              // Changes and Files have no text box, so the whole view zooms.
+              // Changes, Files and Notes zoom as a whole.
               <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
-                {t.kind === "changes" ? <ChangesView taskId={task.id} active={t.id === panel.active} /> : <FilesView taskId={task.id} active={t.id === panel.active} />}
+                {t.kind === "changes" ? (
+                  <ChangesView taskId={task.id} active={t.id === panel.active} />
+                ) : t.kind === "notes" ? (
+                  <NotesView taskId={task.id} active={t.id === panel.active} />
+                ) : (
+                  <FilesView taskId={task.id} active={t.id === panel.active} />
+                )}
               </div>
             )}
           </div>
@@ -112,7 +132,7 @@ export function SidePanel({
   );
 }
 
-function Tab({ tab, selected, taskId, index }: { tab: SideTab; selected: boolean; taskId: string; index: number }) {
+function Tab({ tab, selected, taskId, index, iconOnly }: { tab: SideTab; selected: boolean; taskId: string; index: number; iconOnly: boolean }) {
   const item = SIDE_ITEMS.find((i) => i.kind === tab.kind)!;
   const chat = useSideChat(tab.id);
   const busy = tab.kind === "chat" && chat.busy;
@@ -120,7 +140,10 @@ function Tab({ tab, selected, taskId, index }: { tab: SideTab; selected: boolean
   const title = tab.kind === "chat" && index > 0 ? `${item.label} ${index + 1}` : item.label;
   return (
     <div
-      className={tabClass(selected, "duration-200 animate-in fade-in-0")}
+      // Tabs share the bar when the panel is narrow: each shrinks (its name cut short, down to its
+      // icon) rather than pushing the last ones out of sight.
+      className={cn(tabClass(selected, "duration-200 animate-in fade-in-0"), "min-w-9 shrink overflow-hidden", iconOnly && "justify-center px-2.5")}
+      title={title}
       onMouseDown={(e) => {
         if (e.button === 1) {
           e.preventDefault();
@@ -130,14 +153,14 @@ function Tab({ tab, selected, taskId, index }: { tab: SideTab; selected: boolean
       onClick={() => selectSideTab(taskId, tab.id)}
     >
       <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />
-      <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>
+      {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>}
       <button
         title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : "Close"}
         onClick={(e) => {
           e.stopPropagation();
           closeSideTab(taskId, tab.id);
         }}
-        className="ml-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted"
+        className={cn("ml-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted", iconOnly && "hidden")}
       >
         <X className="size-3" />
       </button>

@@ -7,27 +7,22 @@ import {
   CircleCheck,
   Copy,
   FolderGit2,
-  GitBranch,
   Layers,
   MessageSquare,
-  Plus,
   RotateCcw,
   Tag,
   Trash2,
   PanelRight,
-  Rocket,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
 import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
-import { EditorButton } from "@/components/EditorButton";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { PrBadge, hasWork } from "@/components/ShipDialog";
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
-import type { Project, Repo, Task, TaskLabel, ShipStatus } from "@/types";
+import type { Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
 const OPEN_PROJECT = "__open__";
@@ -44,17 +39,13 @@ export function TaskHeader({
   wait,
   sidePanelOpen,
   onToggleSidePanel,
-  ship,
-  onShip,
-  onOpenLink,
   repos,
+  showLabel = true,
 }: {
-  /** The repos' state for Ship (their PRs show here); null until read. */
-  ship?: ShipStatus | null;
-  onShip?: () => void;
-  /** Every repo the app knows (for the Repos button's Add repo). */
+  /** Show the label picker (left out while the sidebar, which shows the label, is open). */
+  showLabel?: boolean;
+  /** Every repo the app knows (to name the task's repos). */
   repos?: Repo[];
-  onOpenLink?: (url: string) => void;
   /** What the task's agents are waiting on you for, if anything. */
   wait?: WaitKind | null;
   sidePanelOpen?: boolean;
@@ -191,6 +182,7 @@ export function TaskHeader({
         />
       </span>
 
+      {showLabel && (
       <Select
         value={task.label ?? NO_LABEL}
         onValueChange={(v) =>
@@ -214,34 +206,11 @@ export function TaskHeader({
           ))}
         </SelectContent>
       </Select>
-      {repos && <ReposButton task={task} repos={repos} onError={onError} />}
+      )}
+      {repos && <ReposButton task={task} repos={repos} />}
 
       <div className="flex-1" />
 
-      {/* Each repo's pull request (named when there are several), then Ship. */}
-      {ship?.repos
-        .filter((r) => r.pr)
-        .map((r) => (
-          <PrBadge key={r.repoId} pr={r.pr!} label={ship.repos.filter((x) => x.pr).length > 1 ? r.name : undefined} onOpen={(url) => onOpenLink?.(url)} />
-        ))}
-      {onShip && task.repos.length > 0 && (
-        <button
-          onClick={onShip}
-          title={
-            ship && !ship.repos.some(hasWork)
-              ? "Everything is committed and pushed"
-              : "Commit, push and open a pull request for each repo with changes"
-          }
-          className={cn(
-            "flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] transition-colors hover:bg-sky-500/10 hover:text-sky-300",
-            ship?.repos.some(hasWork) ? "text-sky-400" : "text-muted-foreground",
-          )}
-        >
-          <Rocket className="size-3.5" />
-          Ship
-        </button>
-      )}
-      <EditorButton open={() => daemon.openInEditor(task.id, "")} label="VS Code" title="Open the task's folder (every repo in it) in VS Code" />
       {task.completedAt ? (
         <>
           <span
@@ -270,25 +239,6 @@ export function TaskHeader({
           Complete
         </button>
       )}
-      {task.branch ? (
-        <span
-          className="flex min-w-0 items-center gap-1 px-1 font-mono text-[11px] text-muted-foreground"
-          title={`Branch: ${task.branch} (the same name in every repo with changes)`}
-        >
-          <GitBranch className="size-3 shrink-0" />
-          <span className="truncate">{task.branch}</span>
-        </span>
-      ) : (
-        task.repos.length > 0 && (
-          <span
-            className="flex shrink-0 items-center gap-1 px-1 text-[11px] text-muted-foreground/60"
-            title="A branch named after this task is created automatically once a repo has changes."
-          >
-            <GitBranch className="size-3" />
-            no branch yet
-          </span>
-        )
-      )}
       <Button
         variant="ghost"
         size="icon"
@@ -304,7 +254,7 @@ export function TaskHeader({
           size="icon"
           className={cn("size-7 shrink-0 text-muted-foreground", sidePanelOpen && "bg-muted text-foreground")}
           onClick={onToggleSidePanel}
-          title={sidePanelOpen ? "Close the side panel (⌘;)" : "Side panel: side chat, changes, files (⌘;)"}
+          title={sidePanelOpen ? "Close the side panel (⌘;)" : "Side panel: side chat, changes, files, notes (⌘;)"}
         >
           <PanelRight className="size-3.5" />
         </Button>
@@ -314,74 +264,42 @@ export function TaskHeader({
 }
 
 /**
- * The task's repos, always in reach from the header (the card in an empty chat
- * goes once it has messages): their names, or "Add repo" with none; opens the
- * Repos card to add one.
+ * The repos this task works on, shown in the header once it has any (agents add
+ * them as they need them): their names; opens the list of the task's copies.
  */
-function ReposButton({ task, repos, onError }: { task: Task; repos: Repo[]; onError: (m: string) => void }) {
+function ReposButton({ task, repos }: { task: Task; repos: Repo[] }) {
   const names = task.repos.map((tr) => repos.find((r) => r.id === tr.repoId)?.name ?? "?");
+  if (!names.length) return null;
   return (
     <Popover>
       <PopoverTrigger asChild>
         <button
-          title={names.length ? `Repos in this task: ${names.join(", ")}` : "This task has no repos: add one so its agents work on a copy here"}
-          className={cn(
-            "flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-1.5 text-xs transition-colors hover:bg-muted hover:text-foreground",
-            names.length ? "text-muted-foreground" : "text-amber-400/90",
-          )}
+          title={`Repos in this task: ${names.join(", ")}`}
+          className="flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
         >
-          {names.length ? <FolderGit2 className="size-3.5 shrink-0" /> : <Plus className="size-3.5 shrink-0" />}
-          <span className="truncate">{names.length === 0 ? "Add repo" : names.length <= 2 ? names.join(", ") : `${names[0]} +${names.length - 1}`}</span>
+          <FolderGit2 className="size-3.5 shrink-0" />
+          <span className="truncate">{names.length <= 2 ? names.join(", ") : `${names[0]} +${names.length - 1}`}</span>
         </button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-[30rem] p-0">
-        <TaskRepos task={task} repos={repos} onError={onError} />
+        <TaskRepos task={task} repos={repos} />
       </PopoverContent>
     </Popover>
   );
 }
 
-export function TaskRepos({ task, repos, onError }: { task: Task; repos: Repo[]; onError: (m: string) => void }) {
-  const [adding, setAdding] = useState(false);
-  const available = repos.filter((r) => !task.repos.some((tr) => tr.repoId === r.id));
-
-  const add = async (repoId: string) => {
-    setAdding(true);
-    try {
-      await daemon.addRepoToTask(task.id, repoId);
-    } catch (err) {
-      onError(errorText(err));
-    } finally {
-      setAdding(false);
-    }
-  };
-
+export function TaskRepos({ task, repos }: { task: Task; repos: Repo[] }) {
   return (
     <div className="rounded-lg border">
       <div className="flex items-center justify-between border-b px-4 py-2">
         <span className="text-sm font-medium">
           Repos <span className="text-muted-foreground">· {task.repos.length}</span>
         </span>
-        {available.length > 0 && (
-          <Select value="" onValueChange={add} disabled={adding}>
-            <SelectTrigger size="sm" className="h-7 gap-1 text-xs">
-              <Plus className="size-3.5" />
-              <SelectValue placeholder={adding ? "Adding…" : "Add repo"} />
-            </SelectTrigger>
-            <SelectContent>
-              {available.map((r) => (
-                <SelectItem key={r.id} value={r.id}>
-                  {r.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        )}
       </div>
       {task.repos.length === 0 && (
         <p className="px-4 py-3 text-sm text-muted-foreground">
-          No repos yet, so this is a plain chat. Add a repo when the work needs code. Its worktree is created then,
-          and a branch (named from the title) once there are changes.
+          None yet. When the work needs a repo, the agent gets this task its own copy of it, and its changes show
+          in the side panel (⌘⇧G).
         </p>
       )}
       <ul className="divide-y">

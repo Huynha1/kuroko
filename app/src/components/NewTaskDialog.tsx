@@ -40,8 +40,6 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const projectDefaults = (id: string) => projects.find((p) => p.id === id)?.defaultRepoIds ?? [];
-
   useEffect(() => {
     if (!open) return;
     const pid = defaultProjectId && projects.some((p) => p.id === defaultProjectId) ? defaultProjectId : NO_PROJECT;
@@ -50,22 +48,20 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
     setIcon(null);
     setColor(null);
     setProjectId(pid);
-    const initial = defaultRepoIds ?? projectDefaults(pid);
-    setSelected(new Set(initial));
+    // Only a repo's own page starts with that repo ticked; otherwise agents add repos as they need them.
+    setSelected(new Set(defaultRepoIds ?? []));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const changeProject = (id: string) => {
-    setProjectId(id);
-    const defaults = projectDefaults(id);
-    if (defaults.length) setSelected(new Set(defaults));
-  };
+  const changeProject = (id: string) => setProjectId(id);
 
   const name = previewTaskName(title);
+  // Empty: the task is named from its first chat. Otherwise the title needs a letter or number.
+  const untitled = !title.trim();
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name) return;
+    if (!untitled && !name) return;
     setBusy(true);
     setError(null);
     try {
@@ -94,7 +90,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
           <DialogHeader>
             <DialogTitle>New task</DialogTitle>
             <DialogDescription>
-              A task gets its own folder, with a separate copy (worktree) of each repo you pick.
+              A task gets its own folder and branch. Its agents make the task's own copy of each repo they work on, so you don't have to pick any.
             </DialogDescription>
           </DialogHeader>
 
@@ -113,7 +109,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
               <Input
                 id="task-title"
                 autoFocus
-                placeholder="e.g. PROJ-123 Fix checkout total"
+                placeholder="e.g. PROJ-123 Fix checkout total (or leave it empty)"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -156,8 +152,8 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
             {repos.length > 0 && <RepoChecklist repos={repos} selected={selected} onChange={setSelected} />}
             <p className="text-xs text-muted-foreground">
               {selected.size === 0
-                ? "No repos: a plain task for research or planning. You can add repos later."
-                : "You can add more repos to the task later."}
+                ? "None picked: agents add the repos they need as they go (leave the name empty too, and the first message names the task)."
+                : "Copies of these are made now; agents add any others they need."}
             </p>
           </div>
 
@@ -167,7 +163,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
             <Button type="button" variant="ghost" onClick={() => onOpenChange(false)} disabled={busy}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!name || busy}>
+            <Button type="submit" disabled={(!untitled && !name) || busy}>
               {busy ? "Creating…" : "Create task"}
             </Button>
           </DialogFooter>

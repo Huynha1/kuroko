@@ -11,22 +11,19 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import { RepoChecklist } from "@/components/RepoChecklist";
 import { AppearanceButton } from "@/components/AppearanceDialog";
 import { daemon, errorText } from "@/lib/daemon";
-import type { Project, Repo } from "@/types";
+import type { Project } from "@/types";
 
 interface Props {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  repos: Repo[];
   onCreated: (project: Project) => void;
 }
 
-export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props) {
+export function NewProjectDialog({ open, onOpenChange, onCreated }: Props) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [selected, setSelected] = useState<Set<string>>(new Set());
   const [icon, setIcon] = useState<string | null>(null);
   const [color, setColor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -36,7 +33,6 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
     if (!open) return;
     setTitle("");
     setDescription("");
-    setSelected(new Set());
     setIcon(null);
     setColor(null);
     setError(null);
@@ -48,7 +44,7 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
     setBusy(true);
     setError(null);
     try {
-      const project = await daemon.createProject(title, description, repos.filter((r) => selected.has(r.id)).map((r) => r.id));
+      const project = await daemon.createProject(title, description, []);
       if (icon || color) {
         // Applied right after creating; if it fails the project still exists, so just report it.
         await daemon.setAppearance("project", project.id, icon, color).catch((err) => setError(errorText(err)));
@@ -105,12 +101,6 @@ export function NewProjectDialog({ open, onOpenChange, repos, onCreated }: Props
               className="max-h-48 min-h-24 resize-y"
             />
             <p className="text-xs text-muted-foreground">Optional. You can expand it later on the project page.</p>
-          </div>
-
-          <div className="space-y-2">
-            <Label>Default repos</Label>
-            <RepoChecklist repos={repos} selected={selected} onChange={setSelected} />
-            <p className="text-xs text-muted-foreground">Pre-ticked when you create a task in this project. Optional.</p>
           </div>
 
           {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}

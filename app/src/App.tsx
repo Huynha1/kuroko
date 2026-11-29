@@ -18,7 +18,7 @@ import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
 import type { ProjectFilter, Selection } from "@/types";
 import { daemon, errorText } from "@/lib/daemon";
-import { NO_PROJECT, isShown, loadFilter, saveFilter, singleProject } from "@/lib/projectFilter";
+import { NO_PROJECT, isShown, loadFilter, saveFilter } from "@/lib/projectFilter";
 
 const SIDEBAR_KEY = "sidebar:collapsed";
 const SIDEBAR_WIDTH_KEY = "sidebar:width";
@@ -114,12 +114,13 @@ export default function App() {
     return () => void unlisten.then((fn) => fn());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  /**
+   * The New task dialog, starting empty: no project or repos unless the place it was
+   * opened from says so (a project's + or page, a repo's page). The general New task
+   * (the sidebar's top +, ⌘N) doesn't guess from what happens to be selected.
+   */
   const openNewTask = (repoId?: string, projectId?: string) => {
-    const filterProject = singleProject(projectFilter);
-    setNewTask({
-      projectId: projectId ?? project?.id ?? task?.projectId ?? filterProject,
-      repoIds: repoId ? [repoId] : repo ? [repo.id] : undefined,
-    });
+    setNewTask({ projectId: projectId ?? null, repoIds: repoId ? [repoId] : undefined });
   };
 
 
@@ -296,6 +297,7 @@ export default function App() {
                 {task ? (
                   <TaskWorkspace
                     task={task}
+                    sidebarOpen={!sidebarCollapsed}
                     projects={projects}
                     repos={repos}
                     chats={chats}
@@ -314,7 +316,8 @@ export default function App() {
                     repos={repos}
                     tasks={tasks}
                     onOpenTask={(id) => setSelection({ kind: "task", id })}
-                    onNewTask={() => openNewTask()}
+                    onOpenRepo={(id) => setSelection({ kind: "repo", id })}
+                    onNewTask={() => openNewTask(undefined, project.id)}
                     onRemoved={() => setSelection(null)}
                     onEditAppearance={() => editAppearance("project", project.id)}
                     onError={setError}
@@ -324,7 +327,7 @@ export default function App() {
                     repo={repo}
                     tasks={tasks}
                     onOpenTask={(id) => setSelection({ kind: "task", id })}
-                    onNewTask={() => openNewTask()}
+                    onNewTask={() => openNewTask(repo.id)}
                     onRemoved={() => setSelection(null)}
                     onError={setError}
                   />
@@ -362,7 +365,6 @@ export default function App() {
       <NewProjectDialog
         open={newProjectOpen}
         onOpenChange={setNewProjectOpen}
-        repos={repos}
         onCreated={(p) => {
           reveal(p.id);
           setSelection({ kind: "project", id: p.id });

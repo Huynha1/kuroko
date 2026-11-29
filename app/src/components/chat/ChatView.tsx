@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { TaskDetails, TaskRepos } from "@/components/TaskParts";
+import { GitStrip } from "@/components/chat/GitStrip";
 import { Markdown } from "@/components/chat/Markdown";
 import { McpDialog } from "@/components/chat/McpDialog";
 import { SkillsDialog } from "@/components/chat/SkillsDialog";
@@ -288,10 +289,10 @@ export function ChatView({
             {error && <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">{error}</p>}
             {empty && (
               <div className="space-y-4 duration-300 animate-in fade-in-0">
-                <TaskRepos task={task} repos={repos} onError={onError} />
+                {task.repos.length > 0 && <TaskRepos task={task} repos={repos} />}
                 <TaskDetails task={task} />
                 <p className="pt-2 text-center text-sm text-muted-foreground">
-                  Claude works in the task folder, with every repo above. Ask it anything to begin.
+                  Ask anything to begin. When the work needs a repo, Claude gets this task its own copy of it.
                 </p>
               </div>
             )}
@@ -328,6 +329,10 @@ export function ChatView({
               {status === "queued" && <Working label="Waiting for a free slot…" />}
               {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
                 <Notice tone="error">{current.error}</Notice>
+              )}
+              {/* Where the task's work is (git), in the gap under the last reply. */}
+              {!empty && chat && task.repos.length > 0 && (
+                <GitStrip task={task} waiting={waiting.length > 0} working={status === "running" || status === "queued"} onSend={(text) => void daemon.sendMessage(chat.id, text, []).catch((err) => onError(errorText(err)))} />
               )}
             </div>
             </TaskPaths.Provider>
@@ -1019,7 +1024,7 @@ function Composer({
             // between the two pops in rather than jumping.
             <Button
               size="icon"
-              className="size-8 shrink-0 rounded-full bg-red-500 text-white duration-150 animate-in fade-in-0 zoom-in-75 hover:bg-red-400"
+              className="size-7.5 shrink-0 rounded-full bg-red-500 text-white duration-150 animate-in fade-in-0 zoom-in-75 hover:bg-red-400"
               onClick={onStop}
               title="Stop (Esc)"
             >
@@ -1029,7 +1034,7 @@ function Composer({
             <Button
               size="icon"
               // Fades between its "nothing to send" and ready looks as you type or clear the box.
-              className="size-8 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
+              className="size-7.5 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
               onClick={() => void submit()}
               disabled={(!draft.trim() && !files.length) || disabled}
               title="Send (↩)"

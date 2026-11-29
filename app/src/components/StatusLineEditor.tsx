@@ -21,7 +21,7 @@ import type { Chat, Task } from "@/types";
 
 // Sample figures: a chat part-way through, with limits in different colours, so
 // every format and colour shows whatever the user's own usage is.
-const SAMPLE_TASK = { id: "preview", name: "Preview", branch: "kuroko/fix-login", folderPath: "~/tasks/preview" } as unknown as Task;
+const SAMPLE_TASK = { id: "preview", name: "Preview", branch: "agent/fix-login", folderPath: "~/tasks/preview" } as unknown as Task;
 const SAMPLE_CHAT = {
   id: "preview",
   taskId: "preview",
@@ -54,6 +54,17 @@ const samplePreview = (): StatusLinePreview => ({
     { name: "vercel", status: "connected", error: null, scope: "plugin", target: null, tools: 9 },
   ],
   script: "\u001b[33mPK: 11d\u001b[0m",
+  git: {
+    changes: {
+      files: 4, additions: 128, deletions: 37,
+      uncommittedFiles: 2, uncommittedAdditions: 31, uncommittedDeletions: 6,
+      unpushed: 0, behind: 3, base: "main",
+      repos: [{ name: "web-app", files: 4, additions: 128, deletions: 37, uncommitted: 2, unpushed: 0, behind: 3, base: "main" }],
+    },
+    branches: [{ repo: "web-app", remote: "origin/agent/fix-login", pushed: true, local: "agent/fix-login", url: null }],
+    prs: [{ repo: "web-app", current: true, pr: { number: 128, url: "https://github.com/you/web-app/pull/128", state: "open", title: "Fix the login redirect", branch: "agent/fix-login" } }],
+    multiRepo: false,
+  },
 });
 
 const labelOf = (id: SegmentId) => SEGMENTS.find((x) => x.id === id)?.label ?? id;

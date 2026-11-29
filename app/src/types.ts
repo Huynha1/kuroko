@@ -39,6 +39,8 @@ export interface Task {
   projectId: string | null;
   status: TaskStatus;
   branch: string;
+  /** Every branch the task has worked on: `branch` first, then later ones (a second pull request). */
+  branches: string[];
   folderPath: string;
   tmuxSession: string;
   port: number;
@@ -216,10 +218,9 @@ export type DaemonEvent =
   | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
   | { event: "side"; sideId: string; kind: "done"; error: string | null }
   | { event: "side"; sideId: string; kind: "ended" }
-  | { event: "ship"; taskId: string; repoId: string; step: ShipStep }
   | { event: "disconnected" };
 
-// ── Ship (mirrors daemon/src/protocol.ts) ──
+// ── Repos' git state and pull requests (mirrors daemon/src/protocol.ts) ──
 
 export type GhState = "ready" | "missing" | "logged-out";
 export interface PullRequest {
@@ -227,50 +228,35 @@ export interface PullRequest {
   url: string;
   state: "open" | "draft" | "merged" | "closed";
   title: string;
+  branch: string;
 }
 export interface ShipRepo {
   repoId: string;
   name: string;
   folder: string;
   branch: string | null;
+  /** The GitHub branch it pushes to (e.g. "origin/agent/x"); null: not pushed yet. */
+  upstream: string | null;
   base: string;
   uncommitted: number;
   commits: number;
   unpushed: number;
+  uncommittedAdditions: number;
+  uncommittedDeletions: number;
+  /** Commits on the base branch (as last fetched) this branch doesn't have yet. */
+  behind: number;
   files: number;
   additions: number;
   deletions: number;
   remote: string | null;
   pr: PullRequest | null;
+  /** Every task branch's pull request in this repo (the current one too). */
+  prs: PullRequest[];
   error: string | null;
 }
 export interface ShipStatus {
   gh: GhState;
   repos: ShipRepo[];
-}
-export interface ShipDraft {
-  repoId: string;
-  commit: string;
-  title: string;
-  body: string;
-}
-export interface ShipItem {
-  repoId: string;
-  commitMessage: string | null;
-  title: string;
-  body: string;
-  base: string;
-  draft: boolean;
-}
-export type ShipStep = "commit" | "push" | "pr" | "done" | "failed";
-export interface ShipResult {
-  repoId: string;
-  ok: boolean;
-  committed: boolean;
-  pushed: boolean;
-  pr: PullRequest | null;
-  note: string | null;
-  error: string | null;
 }
 
 // ── Side panel (mirrors daemon/src/protocol.ts) ──
@@ -335,6 +321,7 @@ export interface AgentSettings {
   maxRunning: number | null;
   /** The side panel's chats use this model (null: Claude Code's default). */
   sideModel: string | null;
+  cloneDir: string | null;
 }
 
 /** An MCP server as a chat's Claude Code sees it (/mcp; mirrors daemon/src/protocol.ts). */

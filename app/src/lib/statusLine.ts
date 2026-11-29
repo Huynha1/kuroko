@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlanLimits } from "@/types";
 
-export type SegmentId = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "script" | "mcp";
+export type SegmentId = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "script" | "mcp";
 
 export const SEGMENTS: { id: SegmentId; label: string; description: string }[] = [
   { id: "context", label: "Context", description: "How full the context window is, with a small bar" },
@@ -16,7 +16,9 @@ export const SEGMENTS: { id: SegmentId; label: string; description: string }[] =
   { id: "cache", label: "Cache", description: "Cache reads and writes, this session" },
   { id: "time", label: "Time", description: "Time Claude spent working in this chat" },
   { id: "turns", label: "Turns", description: "Messages Claude has answered in this chat" },
-  { id: "branch", label: "Branch", description: "The task's git branch" },
+  { id: "branch", label: "Branch", description: "The branch being worked on now, in each of the task's repos" },
+  { id: "prs", label: "Pull requests", description: "The current branch's pull request and any others still open; click one to open it" },
+  { id: "changes", label: "Changes", description: "Files changed in the task's repos, with lines added and removed" },
   { id: "mcp", label: "MCP servers", description: "Whether this chat's MCP servers are working: names the one that's down or needs a login; click for /mcp" },
   { id: "script", label: "Custom command", description: "The first line your own command prints (set it up below), e.g. how long an API key has left" },
 ];
@@ -60,6 +62,8 @@ export interface ScriptSettings {
 
 export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   visible: true,
+  // The task's git state lives in the strip under the chat; Changes, Branch and Pull
+  // requests can still be switched on here.
   segments: ["context", "fiveHour", "weekly", "cost", "tokens", "time", "mcp"],
   contextFormat: "both",
   costFormat: "session",
@@ -85,12 +89,13 @@ function load(): StatusLineSettings {
     // New default segments go in after the context one.
     const added = DEFAULT_STATUS_LINE.segments.filter((s) => !seen.has(s) && !segments.includes(s));
     const at = segments[0] === "context" ? 1 : 0;
+    const merged = [...segments.slice(0, at), ...added, ...segments.slice(at)];
     return {
       ...DEFAULT_STATUS_LINE,
       ...saved,
       gauges: { ...DEFAULT_STATUS_LINE.gauges, ...saved.gauges },
       script: { ...DEFAULT_STATUS_LINE.script, ...saved.script },
-      segments: [...segments.slice(0, at), ...added, ...segments.slice(at)],
+      segments: merged,
     };
   } catch {
     return DEFAULT_STATUS_LINE;

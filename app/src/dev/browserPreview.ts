@@ -54,6 +54,7 @@ const task = (
     projectId,
     status,
     branch: repoIds.length ? `agent/${name}` : "",
+    branches: repoIds.length ? [`agent/${name}`] : [],
     folderPath: folder,
     tmuxSession: name,
     port: port++,
@@ -141,7 +142,7 @@ const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" 
   { name: "claude.ai Google Drive", status: "needs-auth", error: null, scope: "claudeai", target: "https://drivemcp.googleapis.com/mcp/v1", tools: 0 },
 ];
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
-const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet" };
+const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null };
 // Fresh copies each time, like the daemon's JSON: the app compares by identity.
 const snapshot = (): Snapshot => ({
   projects: projects.map((x) => ({ ...x })),
@@ -159,7 +160,13 @@ const changed = () => void emit("daemon-event", { event: "state", snapshot: snap
 // ── Side panel samples ──
 const sideStops = new Set<string>();
 // For trying unread marks: __preview.finish("PAY-398") ends that task's working chat's turn.
+// The first repo's git state in the samples: __preview.git("pushed") then refocus the window.
+let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" = "uncommitted";
 (window as unknown as { __preview: unknown }).__preview = {
+  git(state: typeof gitState) {
+    gitState = state;
+    return `git state: ${state} (refocus the window to read it)`;
+  },
   finish(titleStart: string) {
     const t = tasks.find((x) => x.title.startsWith(titleStart));
     const c = t && chats.find((x) => x.taskId === t.id && x.status === "running");
@@ -179,7 +186,7 @@ const sideStops = new Set<string>();
     return `started ${c.id}`;
   },
 };
-const shippedRepos = new Set<string>();
+const taskNotes = new Map<string, string>();
 const SAMPLE_DIFF = [
   {
     path: "src/cart/total.ts", oldPath: null, status: "modified", additions: 6, deletions: 3, binary: false, truncated: false,
@@ -337,44 +344,29 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         gh: "ready",
         repos: t.repos.map((r, i) => {
           const name = repos.find((x) => x.id === r.repoId)?.name ?? r.repoId;
-          const shipped = shippedRepos.has(`${t.id}:${r.repoId}`);
+          // The first repo: a pull request open from the current branch, and an earlier one merged.
+          const url = (n: number) => `https://github.com/you/${name}/pull/${n}`;
+          const current = i === 0 && t.branch ? { number: 131, url: url(131), state: "open" as const, title: "Round the checkout total once", branch: t.branch } : null;
+          const earlier = i === 0 && t.branch ? { number: 128, url: url(128), state: "merged" as const, title: "Show cents in the cart", branch: "agent/show-cents" } : null;
           return {
             repoId: r.repoId, name, folder: name, branch: t.branch || null, base: r.baseBranch,
-            uncommitted: i === 0 && !shipped ? 3 : 0, commits: i === 0 ? 2 : 0, unpushed: i === 0 && !shipped ? 2 : 0,
-            files: i === 0 ? 4 : 0, additions: i === 0 ? 11 : 0, deletions: i === 0 ? 5 : 0,
+            upstream: i === 0 && t.branch && gitState !== "uncommitted" && gitState !== "inMain" ? `origin/${t.branch}` : null,
+            uncommitted: i === 0 && gitState === "uncommitted" ? 3 : 0, commits: i === 0 ? 2 : 0,
+            unpushed: i === 0 && (gitState === "uncommitted" || gitState === "unpushed") ? 2 : 0,
+            uncommittedAdditions: i === 0 && gitState === "uncommitted" ? 7 : 0,
+            uncommittedDeletions: i === 0 && gitState === "uncommitted" ? 2 : 0,
+            behind: i === 0 && gitState === "behind" ? 3 : 0,
+            files: i === 0 && gitState !== "inMain" ? 4 : 0, additions: i === 0 && gitState !== "inMain" ? 11 : 0, deletions: i === 0 && gitState !== "inMain" ? 5 : 0,
             remote: "git@github.com:you/" + name + ".git",
-            pr: shipped ? { number: 128, url: "https://github.com/you/" + name + "/pull/128", state: "draft", title: "Round the checkout total once" } : null,
+            pr: current,
+            prs: [current, earlier].filter((x) => x !== null),
             error: null,
           };
         }),
       };
     }
-    case "ship.draft":
-      return new Promise((r) => setTimeout(r, 1200)).then(() => (p.repoIds as string[]).map((repoId) => ({
-        repoId,
-        commit: "Round the cart total once, at the end",
-        title: "Round the checkout total once",
-        body: "Rounding each line added up to a cent too much on some carts, so the total is now rounded once at the end.\n\n- `cartTotal` sums unrounded prices, then rounds\n- Test for the three-item case from PAY-412",
-      })));
-    case "ship.run": {
-      const t = findTask(p.taskId);
-      const items = p.items as { repoId: string; draft: boolean }[];
-      const ev = (repoId: string, step: string) => void emit("daemon-event", { event: "ship", taskId: t.id, repoId, step });
-      return (async () => {
-      const out = [];
-      for (const it of items) {
-        for (const step of ["commit", "push", "pr"]) {
-          ev(it.repoId, step);
-          await new Promise((r) => setTimeout(r, 700));
-        }
-        ev(it.repoId, "done");
-        shippedRepos.add(`${t.id}:${it.repoId}`);
-        const name = repos.find((x) => x.id === it.repoId)?.name ?? it.repoId;
-        out.push({ repoId: it.repoId, ok: true, committed: true, pushed: true, pr: { number: 128, url: "https://github.com/you/" + name + "/pull/128", state: it.draft ? "draft" : "open", title: "Round the checkout total once" }, note: null, error: null });
-      }
-      return out;
-      })();
-    }
+    case "tasks.removeCheck":
+      return findTask(p.taskId).branch ? [{ repo: "web-app", branch: findTask(p.taskId).branch, unpushed: 2 }] : [];
     case "editor.open":
       console.info("[preview] open in VS Code", JSON.stringify(p));
       return null;
@@ -490,6 +482,11 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     }
     case "projects.remove":
       projects.splice(projects.findIndex((x) => x.id === p.projectId), 1);
+      return null;
+    case "tasks.notes.get":
+      return taskNotes.get(String(p.taskId)) ?? "";
+    case "tasks.notes.set":
+      taskNotes.set(String(p.taskId), String(p.content ?? ""));
       return null;
     case "projects.getNotes":
       return "# Project notes\n\nShared instructions for every task in this project.\n";

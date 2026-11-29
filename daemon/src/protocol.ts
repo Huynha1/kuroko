@@ -24,7 +24,7 @@ export const TMUX_SOCKET = "agent-orchestrator";
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 25;
+export const PROTOCOL_VERSION = 33;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -91,6 +91,8 @@ export interface Task {
   projectId: string | null;
   status: TaskStatus;
   branch: string;
+  /** Every branch the task has worked on: `branch` first, then any later ones (a second pull request). */
+  branches: string[];
   /** Where the agent and terminal run. Contains one worktree per repo. */
   folderPath: string;
   tmuxSession: string;
@@ -231,6 +233,8 @@ export interface AgentSettings {
   maxRunning: number | null;
   /** The side panel's chats use this model (null: Claude Code's default). */
   sideModel: string | null;
+  /** Where repos Kuroko clones go (a folder of repos, one level). null = ~/Repositories. */
+  cloneDir: string | null;
 }
 
 /** An MCP server as a chat's Claude Code sees it (/mcp). */
@@ -364,11 +368,9 @@ export type Event =
   | { event: "side"; sideId: string; kind: "stream"; stream: unknown }
   | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
   | { event: "side"; sideId: string; kind: "done"; error: string | null }
-  | { event: "side"; sideId: string; kind: "ended" }
-  /** Ship (ship.ts): a repo's step starting, or it finishing. */
-  | { event: "ship"; taskId: string; repoId: string; step: ShipStep };
+  | { event: "side"; sideId: string; kind: "ended" };
 
-// ── Ship: commit, push, pull request (ship.ts) ──────────────────────────────
+// ── Repos' git state and pull requests, for the header (ship.ts) ──────────────────────────────
 
 /** gh: installed and logged in, not installed, or not logged in. */
 export type GhState = "ready" | "missing" | "logged-out";
@@ -378,6 +380,8 @@ export interface PullRequest {
   url: string;
   state: "open" | "draft" | "merged" | "closed";
   title: string;
+  /** The branch it is from. */
+  branch: string;
 }
 
 /** A repo of a task, as Ship sees it. */
@@ -388,55 +392,35 @@ export interface ShipRepo {
   folder: string;
   /** null: no branch yet (no changes). */
   branch: string | null;
+  /** The GitHub branch it pushes to (e.g. "origin/agent/x"); null: not pushed yet. */
+  upstream: string | null;
   base: string;
   /** Files with uncommitted changes (or new). */
   uncommitted: number;
   /** Commits on the branch since it left the base. */
   commits: number;
-  /** Commits not pushed yet. */
+  /** Commits not pushed yet (on no remote branch at all). */
   unpushed: number;
+  /** Lines added and removed in the changes not committed yet (new files count as files only). */
+  uncommittedAdditions: number;
+  uncommittedDeletions: number;
+  /** Commits on the base branch (on GitHub, as last fetched) that this branch doesn't have yet. */
+  behind: number;
+  /** Everything the branch changes compared with the base: files, lines added and removed. */
   files: number;
   additions: number;
   deletions: number;
   /** origin's URL; null: nowhere to push. */
   remote: string | null;
   pr: PullRequest | null;
+  /** The pull requests of every branch the task has worked on in this repo (the current one too). */
+  prs: PullRequest[];
   error: string | null;
 }
 
 export interface ShipStatus {
   gh: GhState;
   repos: ShipRepo[];
-}
-
-export interface ShipDraft {
-  repoId: string;
-  commit: string;
-  title: string;
-  body: string;
-}
-
-/** What to ship for one repo, as the user left it in the dialog. */
-export interface ShipItem {
-  repoId: string;
-  /** For uncommitted changes (ignored if there are none). */
-  commitMessage: string | null;
-  title: string;
-  body: string;
-  base: string;
-  draft: boolean;
-}
-
-export type ShipStep = "commit" | "push" | "pr" | "done" | "failed";
-
-export interface ShipResult {
-  repoId: string;
-  ok: boolean;
-  committed: boolean;
-  pushed: boolean;
-  pr: PullRequest | null;
-  note: string | null;
-  error: string | null;
 }
 
 // ── Side panel: changes and files (workspace.ts) ────────────────────────────

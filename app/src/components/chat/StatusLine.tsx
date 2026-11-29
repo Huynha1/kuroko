@@ -17,7 +17,10 @@ import { daemon, errorText } from "@/lib/daemon";
 import { mcpProblems } from "@/lib/mcp";
 import { MCP_STATUS } from "@/components/chat/McpDialog";
 import { useGlide } from "@/lib/glide";
-import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, Task } from "@/types";
+import { useTaskGit, type TaskChanges, type TaskGit } from "@/lib/taskChanges";
+import { useOpenLink } from "@/lib/links";
+import { GitBranch, GitPullRequest } from "lucide-react";
+import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PullRequest, Task } from "@/types";
 
 /** Opens Settings at the status line section (handled in App.tsx). */
 export function openStatusLineSettings() {
@@ -49,6 +52,8 @@ export function StatusLine({
   const settings = useStatusLine();
   const liveLimits = usePlanLimits();
   const limits = preview ? preview.limits : liveLimits;
+  const liveGit = useTaskGit(task.id);
+  const git = preview ? preview.git : liveGit;
   const line = useRef<HTMLDivElement>(null);
   useGlide(line, !!preview);
   const now = useMinuteClock();
@@ -68,7 +73,7 @@ export function StatusLine({
             <Script chat={chat} task={task} s={settings} onShowTerminal={onShowTerminal} />
           )
         ) : (
-          segment(id, chat.usage, limits, task, settings, now)
+          segment(id, chat.usage, limits, task, settings, now, git)
         ),
     }))
     .filter((s): s is { id: SegmentId; node: ReactNode } => s.node != null);
@@ -363,13 +368,40 @@ function segment(
   id: SegmentId,
   u: ChatUsage | null,
   limits: PlanLimits | null,
-  task: Task,
+  _task: Task,
   s: StatusLineSettings,
   now: number,
+  git: TaskGit,
 ): ReactNode {
+  const changes = git.changes;
   switch (id) {
-    case "branch":
-      return task.branch ? <span data-tip="The task's branch">{task.branch}</span> : null;
+    case "branch": {
+      // The GitHub branch being worked on: where it's pushed, or else the one it started from.
+      if (!git.branches.length) return null;
+      const shown = git.branches;
+      const same = new Set(shown.map((b) => b.remote)).size === 1;
+      const text = same ? shown[0].remote : shown.map((b) => `${b.repo}: ${b.remote}`).join(" · ");
+      return (
+        <span
+          className="flex max-w-80 min-w-0 items-center gap-1"
+          data-tip={[
+            ...shown.map((b) =>
+              b.pushed
+                ? `${b.repo}: pushed to ${b.remote}${b.local ? ` (local branch ${b.local})` : ""}`
+                : `${b.repo}: not on GitHub yet; started from ${b.remote}${b.local ? ` (local branch ${b.local})` : ""}`,
+            ),
+            "All of the task's chats share it. A chat can start another branch for a second pull request; Kuroko keeps track of them all.",
+          ].join("\n")}
+        >
+          <GitBranch className="size-3 shrink-0" />
+          <span className="truncate">{text}</span>
+        </span>
+      );
+    }
+    case "prs":
+      return git.prs.length ? <PullRequests prs={git.prs} multiRepo={git.multiRepo} /> : null;
+    case "changes":
+      return changes ? <ChangesFigure c={changes} /> : null;
     case "fiveHour":
       return limits?.fiveHour ? <Limit label="5h" name="5-hour limit" w={limits.fiveHour} plan={limits.plan} now={now} gauge={s.gauges.fiveHour} /> : null;
     case "weekly":
@@ -429,6 +461,80 @@ function segment(
         </span>
       );
   }
+}
+
+/**
+ * Where the task's work is: edits not committed (files, lines), commits not pushed,
+ * or all pushed (a tick); and, beside it, when the base branch has moved on.
+ */
+function ChangesFigure({ c }: { c: TaskChanges }) {
+  const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const details = [
+    c.uncommittedFiles
+      ? `Not committed: ${plural(c.uncommittedFiles, "file")}, +${c.uncommittedAdditions} −${c.uncommittedDeletions} lines.`
+      : c.unpushed
+        ? `${plural(c.unpushed, "commit")} not pushed yet.`
+        : "Up to date: everything is committed and on GitHub.",
+    ...(c.uncommittedFiles && c.unpushed ? [`Also ${plural(c.unpushed, "commit")} not pushed yet.`] : []),
+    ...(c.behind ? [`${c.base} has ${plural(c.behind, "new commit")} this branch doesn't have (as of the last check). Ask Claude to rebase on ${c.base}, or to merge it in, before the pull request.`] : []),
+    "",
+    `All the branch's changes compared with ${c.base}:`,
+    ...c.repos.map((r) => `  ${r.name}: ${plural(r.files, "file")}, +${r.additions} −${r.deletions}`),
+    "See them in the side panel: ⌘⇧G.",
+  ].join("\n");
+  return (
+    <span data-tip={details} className="flex items-center gap-1.5">
+      {c.uncommittedFiles > 0 ? (
+        <span>
+          {plural(c.uncommittedFiles, "file")} <span className="text-emerald-400">+{c.uncommittedAdditions}</span>{" "}
+          <span className="text-red-400">−{c.uncommittedDeletions}</span>
+        </span>
+      ) : c.unpushed > 0 ? (
+        <span className="text-amber-400">↑ {c.unpushed} to push</span>
+      ) : c.files > 0 ? (
+        <span className="text-emerald-400">✓ up to date</span>
+      ) : null}
+      {c.behind > 0 && <span className="text-amber-400">↓ {c.behind} behind {c.base}</span>}
+    </span>
+  );
+}
+
+const PR_COLOR: Record<PullRequest["state"], string> = {
+  open: "text-emerald-400",
+  draft: "text-muted-foreground",
+  merged: "text-violet-400",
+  closed: "text-red-400",
+};
+
+/**
+ * The task's pull requests: the current branch's, and any other still open. Each
+ * opens on click; a few at most, then "+N" (named on hover).
+ */
+function PullRequests({ prs, multiRepo }: { prs: TaskGit["prs"]; multiRepo: boolean }) {
+  const openLink = useOpenLink();
+  const shown = prs.slice(0, 3);
+  const rest = prs.slice(3);
+  const label = (p: TaskGit["prs"][number]) => `${p.pr.state === "draft" ? "Draft" : p.pr.state[0].toUpperCase() + p.pr.state.slice(1)} · ${p.pr.title} · ${p.pr.branch}`;
+  return (
+    <span className="flex items-center gap-0.5">
+      {shown.map((p) => (
+        <button
+          key={p.pr.url}
+          onClick={() => openLink(p.pr.url)}
+          title={`${label(p)}\nClick to open it`}
+          className={cn("flex items-center gap-1 rounded-md px-1.5 py-0.5 transition-colors hover:bg-muted active:scale-95", PR_COLOR[p.pr.state])}
+        >
+          <GitPullRequest className="size-3 shrink-0" />
+          {multiRepo && <span className="text-muted-foreground">{p.repo}</span>}#{p.pr.number}
+        </button>
+      ))}
+      {rest.length > 0 && (
+        <span className="px-1 text-muted-foreground" title={rest.map((p) => `#${p.pr.number} ${label(p)}`).join("\n")}>
+          +{rest.length}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** How full something is, as the user chose: a small bar, a ring, or nothing. Coloured by level. */
@@ -498,7 +604,7 @@ export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; cha
   const now = useMinuteClock();
   if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
   if (id === "script") return settings.script.command.trim() ? <Ansi text={preview.script} /> : null;
-  return <>{segment(id, chat.usage, preview.limits, task, settings, now)}</>;
+  return <>{segment(id, chat.usage, preview.limits, task, settings, now, preview.git)}</>;
 }
 
 export interface StatusLinePreview {
@@ -506,6 +612,7 @@ export interface StatusLinePreview {
   mcp: McpServer[];
   /** Stands in for the custom command's output. */
   script: string;
+  git: TaskGit;
 }
 
 /** What a figure's look depends on, so the preview can replay its fade when that changes. */

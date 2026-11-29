@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipDraft, ShipItem, ShipResult, ShipStatus, Snapshot, Task, TaskLabel } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -17,12 +17,10 @@ export const daemon = {
   taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
   listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
   readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),
-  /** Ship: each repo's changes, what's pushed, and its pull request. */
-  shipStatus: (taskId: string) => request<ShipStatus>("ship.status", { taskId }),
+  /** Each repo's branch, what isn't pushed, and its pull request (for the header). */
+  shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
   /** Commit message and PR title/description per repo, drafted by a small model. */
-  shipDraft: (taskId: string, repoIds: string[]) => request<ShipDraft[]>("ship.draft", { taskId, repoIds }),
   /** Commit, push and open (or update) the pull requests; steps arrive as `ship` events. */
-  shipRun: (taskId: string, items: ShipItem[]) => request<ShipResult[]>("ship.run", { taskId, items }),
   /** Opens a file of the task's folder (at a line) or a folder in VS Code. */
   openInEditor: (taskId: string, path: string, line?: number) => request<null>("editor.open", { taskId, path, line }),
   openRepoInEditor: (repoId: string) => request<null>("editor.open", { repoId }),
@@ -35,6 +33,10 @@ export const daemon = {
   updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[] }) =>
     request<Project>("projects.update", { projectId, ...changes }),
   removeProject: (projectId: string) => request<void>("projects.remove", { projectId }),
+  /** Where cloned repos go (the setting, with ~ expanded) and whether that folder exists yet. */
+  cloneDirInfo: () => request<{ path: string; exists: boolean }>("settings.cloneDir"),
+  getTaskNotes: (taskId: string) => request<string>("tasks.notes.get", { taskId }),
+  setTaskNotes: (taskId: string, content: string) => request<void>("tasks.notes.set", { taskId, content }),
   getProjectNotes: (projectId: string) => request<string>("projects.getNotes", { projectId }),
   setProjectNotes: (projectId: string, content: string) => request<void>("projects.setNotes", { projectId, content }),
   createTask: (title: string, repoIds: string[], projectId: string | null) =>
@@ -50,7 +52,8 @@ export const daemon = {
   setAppearance: (kind: "task" | "project", id: string, icon: string | null, color: string | null) =>
     request<void>("appearance.set", { kind, id, icon, color }),
   setTaskProject: (taskId: string, projectId: string | null) => request<Task>("tasks.setProject", { taskId, projectId }),
-  addRepoToTask: (taskId: string, repoId: string) => request<Task>("tasks.addRepo", { taskId, repoId }),
+  /** What deleting a task would lose: its branches' commits that aren't pushed. */
+  removeCheck: (taskId: string) => request<{ repo: string; branch: string; unpushed: number }[]>("tasks.removeCheck", { taskId }),
   removeTask: (taskId: string, opts: { force?: boolean; deleteBranches?: boolean } = {}) =>
     request<void>("tasks.remove", { taskId, ...opts }),
   createTerminal: (taskId: string) => request<string>("terminals.create", { taskId }),

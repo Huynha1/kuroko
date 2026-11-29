@@ -12,7 +12,7 @@ export type Connection = "connecting" | "connected" | "error";
  * connection drops.
  */
 export function useDaemonState() {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [], planLimits: null, account: null, settings: { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet" } });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [], planLimits: null, account: null, settings: { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null } });
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
 

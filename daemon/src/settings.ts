@@ -2,6 +2,7 @@
 // a small JSON file next to the database.
 
 import { readFileSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { CHAT_MODES, EFFORTS, STATE_DIR, type AgentSettings } from "./protocol.ts";
 
@@ -14,6 +15,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   defaultMode: "default",
   maxRunning: null,
   sideModel: "sonnet",
+  cloneDir: null,
 };
 
 let current: AgentSettings = load();
@@ -37,6 +39,7 @@ export function updateSettings(change: Partial<AgentSettings>): AgentSettings {
   }
   if (next.defaultModel !== null && (typeof next.defaultModel !== "string" || !next.defaultModel.trim())) throw new Error("invalid model");
   if (next.sideModel !== null && (typeof next.sideModel !== "string" || !next.sideModel.trim())) throw new Error("invalid model");
+  if (next.cloneDir !== null && (typeof next.cloneDir !== "string" || !next.cloneDir.trim())) throw new Error("Pick a folder for cloned repos.");
   if (next.defaultEffort !== null && !(EFFORTS as readonly string[]).includes(next.defaultEffort)) throw new Error("invalid effort");
   if (!(CHAT_MODES as readonly string[]).includes(next.defaultMode)) throw new Error("invalid mode");
   if (next.maxRunning !== null && !(Number.isInteger(next.maxRunning) && next.maxRunning >= 1 && next.maxRunning <= 50)) {
@@ -45,4 +48,10 @@ export function updateSettings(change: Partial<AgentSettings>): AgentSettings {
   current = next;
   writeFileSync(FILE, JSON.stringify(current, null, 2));
   return current;
+}
+
+/** The folder repos Kuroko clones go into (made when first needed). */
+export function cloneDir(): string {
+  const dir = current.cloneDir?.trim() || "~/Repositories";
+  return dir.startsWith("~") ? join(homedir(), dir.slice(1)) : dir;
 }

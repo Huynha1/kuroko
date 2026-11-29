@@ -51,7 +51,8 @@ const PAGE_SCRIPT: &str = r#"
     if (/^Digit[0-9]$/.test(c)) return !s && !a; // ⌘1…⌘9 tabs, ⌘0 reset zoom
     if (c === "Equal" || c === "Minus") return !a; // ⌘+ / ⌘− zoom (⌘+ is ⌘⇧=)
     if (c === "KeyT") return !a; // ⌘T new tab, ⌘⇧T reopen closed chat
-    if (["KeyW", "KeyJ", "KeyN", "KeyL", "KeyR"].includes(c)) return !s && !a;
+    if (["KeyW", "KeyJ", "KeyL", "KeyR"].includes(c)) return !s && !a;
+    if (c === "KeyN") return !a; // ⌘N new task, ⌘⇧N notes
     if (c === "Semicolon") return !a; // ⌘; side panel, ⌘⇧; side chat
     if (c === "KeyG" || c === "KeyF") return s && !a; // ⌘⇧G changes, ⌘⇧F files (⌘F stays the page's find)
     if (c === "KeyD") return !a;

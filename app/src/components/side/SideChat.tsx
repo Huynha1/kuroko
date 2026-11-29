@@ -218,7 +218,7 @@ export function SideChat({
             {state.busy ? (
               <Button
                 size="icon"
-                className="size-8 shrink-0 rounded-full bg-red-500 text-white duration-150 animate-in fade-in-0 zoom-in-75 hover:bg-red-400"
+                className="size-7.5 shrink-0 rounded-full bg-red-500 text-white duration-150 animate-in fade-in-0 zoom-in-75 hover:bg-red-400"
                 onClick={() => stopSide(id)}
                 title="Stop (Esc)"
               >
@@ -227,7 +227,7 @@ export function SideChat({
             ) : (
               <Button
                 size="icon"
-                className="size-8 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
+                className="size-7.5 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
                 onClick={send}
                 disabled={!draft.trim()}
                 title="Send (↩)"

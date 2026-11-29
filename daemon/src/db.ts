@@ -9,7 +9,7 @@ import { DB_PATH, type Chat, type ChatUsage, type ChatMode, type Effort, type Ch
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 12;
+const SCHEMA_VERSION = 13;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -140,6 +140,10 @@ const SCHEMA_V12 = `
   ALTER TABLE chats ADD COLUMN terminal_from INTEGER;
 `;
 
+// v13: every branch a task has worked on (a chat may open several pull requests in turn),
+// besides its first one in \`branch\`. Deleting the task deletes them all.
+const SCHEMA_V13 = `ALTER TABLE tasks ADD COLUMN other_branches TEXT NOT NULL DEFAULT '[]';`;
+
 migrate();
 
 function migrate() {
@@ -162,6 +166,7 @@ function migrate() {
       backfillUsage();
     }
     if (version < 12) db.exec(SCHEMA_V12);
+    if (version < 13) db.exec(SCHEMA_V13);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -210,6 +215,17 @@ const toTaskRepo = (r: Row): TaskRepo => ({
   branched: Number(r.branched ?? 1) === 1,
 });
 
+/** The task's first branch, then any others it has worked on. */
+function allBranches(r: Row): string[] {
+  let others: string[] = [];
+  try {
+    others = JSON.parse((r.other_branches as string | null) ?? "[]");
+  } catch {
+    // unreadable: just the first
+  }
+  return [...new Set([r.branch as string, ...others].filter(Boolean))];
+}
+
 function toTask(r: Row): Task {
   return {
     id: r.id as string,
@@ -219,6 +235,7 @@ function toTask(r: Row): Task {
     projectId: (r.project_id as string | null) ?? null,
     status: r.status as TaskStatus,
     branch: r.branch as string,
+    branches: allBranches(r),
     folderPath: r.folder_path as string,
     tmuxSession: r.tmux_session as string,
     port: r.port as number,
@@ -370,6 +387,22 @@ export function insertTaskRepo(taskId: string, r: TaskRepo) {
 
 export function deleteTask(id: string) {
   db.prepare("DELETE FROM tasks WHERE id = ?").run(id);
+}
+
+/** Remembers another branch the task worked on (a second pull request). */
+export function addTaskBranch(id: string, branch: string) {
+  const row = db.prepare("SELECT branch, other_branches FROM tasks WHERE id = ?").get(id) as Row | undefined;
+  if (!row || allBranches(row).includes(branch)) return;
+  const others = allBranches(row).filter((b) => b !== row.branch);
+  db.prepare("UPDATE tasks SET other_branches = ?, updated_at = ? WHERE id = ?").run(JSON.stringify([...others, branch]), new Date().toISOString(), id);
+}
+
+/** A branch renamed (or deleted): the task forgets the old name. */
+export function forgetTaskBranch(id: string, branch: string) {
+  const row = db.prepare("SELECT branch, other_branches FROM tasks WHERE id = ?").get(id) as Row | undefined;
+  if (!row) return;
+  const others = allBranches(row).filter((b) => b !== row.branch && b !== branch);
+  db.prepare("UPDATE tasks SET other_branches = ? WHERE id = ?").run(JSON.stringify(others), id);
 }
 
 export function setTaskBranch(id: string, branch: string) {

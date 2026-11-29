@@ -1,0 +1,385 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Check, ChevronDown, EyeOff, GitBranch, GitPullRequest, Loader2 } from "lucide-react";
+import { daemon, errorText } from "@/lib/daemon";
+import { useOpenLink } from "@/lib/links";
+import { openSideTab, showDiff } from "@/lib/sidePanel";
+import { useTaskGit, type TaskGit } from "@/lib/taskChanges";
+import { cn } from "@/lib/utils";
+import type { DiffFile, PullRequest, Task } from "@/types";
+
+const OPEN_KEY = "kuroko.gitStrip.open";
+const HIDDEN_KEY = "kuroko.gitStrip.hidden";
+
+const PR_COLOR: Record<PullRequest["state"], string> = {
+  open: "text-emerald-400 bg-emerald-500/10 hover:bg-emerald-500/20",
+  draft: "text-muted-foreground bg-muted hover:bg-muted/70",
+  merged: "text-violet-400 bg-violet-500/10 hover:bg-violet-500/20",
+  closed: "text-red-400 bg-red-500/10 hover:bg-red-500/20",
+};
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+
+/** A remembered yes/no (this browser; every task shares it). */
+function useRemembered(key: string): [boolean, (v: boolean) => void] {
+  const [value, setValue] = useState(() => {
+    try {
+      return localStorage.getItem(key) === "1";
+    } catch {
+      return false;
+    }
+  });
+  const set = (v: boolean) => {
+    setValue(v);
+    try {
+      localStorage.setItem(key, v ? "1" : "0");
+    } catch {
+      // not remembered
+    }
+  };
+  return [value, set];
+}
+
+/** Grows open and shrinks shut (its height and opacity), instead of jumping. */
+function Reveal({ shown, children, className }: { shown: boolean; children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={cn("grid transition-[grid-template-rows,opacity] duration-300 ease-out", shown ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] opacity-0", className)}
+      aria-hidden={!shown}
+      inert={!shown}
+    >
+      <div className="min-h-0 overflow-hidden">{children}</div>
+    </div>
+  );
+}
+
+/**
+ * The task's git state at the end of the chat: what's changed, where it is
+ * (not committed, to push, pushed), the GitHub branch, pull requests, and
+ * whether main has moved on. Its buttons send Claude a normal message
+ * ("Commit and push", "Push", "Rebase on main"); a file opens its diff in the
+ * side panel. One line by default; opened, every changed file (scrolling).
+ * It can be hidden down to a small button, and that's remembered.
+ */
+export function GitStrip({
+  task,
+  onSend,
+  waiting = false,
+  working = false,
+}: {
+  task: Task;
+  onSend: (text: string) => void;
+  /** Claude is waiting for an answer: answer that first. */
+  waiting?: boolean;
+  /** Claude is working (or queued): a button already pressed shows it's on it. */
+  working?: boolean;
+}) {
+  const git = useTaskGit(task.id);
+  const openLink = useOpenLink();
+  const [open, setOpen] = useRemembered(OPEN_KEY);
+  const [hidden, setHidden] = useRemembered(HIDDEN_KEY);
+  // The file list is read the first time the card opens, then kept (so closing animates).
+  const [listed, setListed] = useState(open);
+  // A button pressed: they all wait until Claude has finished that (so it isn't sent twice).
+  const [sent, setSent] = useState<string | null>(null);
+  const [sawWork, setSawWork] = useState(false);
+  useEffect(() => {
+    if (!sent) return;
+    if (working) setSawWork(true);
+    else if (sawWork) {
+      setSent(null);
+      setSawWork(false);
+    }
+  }, [working, sent, sawWork]);
+  // If the turn never starts (the message failed), the buttons come back after a while.
+  useEffect(() => {
+    if (!sent || sawWork) return;
+    const t = setTimeout(() => setSent(null), 8000);
+    return () => clearTimeout(t);
+  }, [sent, sawWork]);
+  const send = (text: string) => {
+    setSent(text);
+    setSawWork(false);
+    onSend(text);
+  };
+  useEffect(() => {
+    if (open) setListed(true);
+  }, [open]);
+
+  const c = git.changes;
+  const prs = git.prs;
+  if (!c && !prs.length) return null;
+
+  const uncommitted = (c?.uncommittedFiles ?? 0) > 0;
+  const unpushed = (c?.unpushed ?? 0) > 0;
+  // Nothing left to commit or push: on GitHub (its own branch, or already in main).
+  const pushed = !!c && !uncommitted && !unpushed;
+  const inBase = pushed && c!.files === 0;
+  const behind = c?.behind ?? 0;
+  const base = c?.base ?? "main";
+  const showChanges = () => openSideTab(task.id, "changes");
+
+  const primary = uncommitted
+    ? { label: "Commit and push", text: "Commit and push." }
+    : unpushed
+      ? { label: "Push", text: "Push." }
+      : null;
+  const rebase = behind > 0 ? { label: `Rebase on ${base}`, text: `Rebase this branch on the latest ${base}.` } : null;
+  // The dot on the hidden button: amber while there's something to do, green once pushed.
+  const dot = uncommitted || unpushed || behind > 0 ? "bg-amber-400" : pushed ? "bg-emerald-400" : "bg-muted-foreground";
+
+  const state = uncommitted ? (
+    <button onClick={showChanges} title="Show the changes in the side panel (⌘⇧G)" className="-my-1 flex items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-muted">
+      <span className="size-2 shrink-0 rounded-full bg-amber-400" />
+      <span className="font-medium text-foreground">{plural(c!.uncommittedFiles, "file")}</span>
+      <span className="font-mono text-xs">
+        <span className="text-emerald-400">+{c!.uncommittedAdditions}</span> <span className="text-red-400">−{c!.uncommittedDeletions}</span>
+      </span>
+    </button>
+  ) : unpushed ? (
+    <button onClick={showChanges} title="Show the changes in the side panel (⌘⇧G)" className="-my-1 rounded-md px-1.5 py-1 font-medium text-amber-400 transition-colors hover:bg-muted">
+      ↑ {plural(c!.unpushed, "commit")} to push
+    </button>
+  ) : pushed ? (
+    <button
+      onClick={showChanges}
+      title={inBase ? `Nothing to commit or push: the work is in ${base} on GitHub` : "Nothing to commit or push: everything is on GitHub"}
+      className="-my-1 flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-emerald-400 transition-colors hover:bg-muted">
+      <Check className="size-3.5" /> Up to date
+    </button>
+  ) : null;
+
+  return (
+    <div className="mt-4">
+      {/* Hidden: a small button in its place brings it back. */}
+      <Reveal shown={hidden}>
+        <div className="flex justify-end">
+          <button
+            onClick={() => setHidden(false)}
+            title="Show the git bar"
+            aria-label="Show the git bar"
+            className="flex items-center gap-1.5 rounded-full border border-input px-2.5 py-1 text-xs text-muted-foreground transition-[background-color,color,transform] hover:bg-muted hover:text-foreground active:scale-95 dark:bg-input/30"
+          >
+            <GitBranch className="size-3.5" />
+            <span className={cn("size-1.5 rounded-full", dot)} />
+          </button>
+        </div>
+      </Reveal>
+
+      <Reveal shown={!hidden}>
+        <div className="overflow-hidden rounded-xl border border-input text-[13px] text-muted-foreground dark:bg-input/30">
+          {/* The line: state · branch · (PR, behind) · buttons · hide · open */}
+          <div className="flex items-start gap-1 py-1.5 pr-1.5 pl-2">
+            {/* Wraps onto more lines when narrow; the hide and open buttons stay at the top right. */}
+            <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
+              {state}
+              {git.branches.length > 0 && <BranchLinks branches={git.branches} />}
+              {!open && behind > 0 && <span className="text-amber-400">↓ {behind} behind {base}</span>}
+              {!open &&
+                !primary &&
+                !rebase &&
+                prs.slice(0, 2).map((p) => (
+                  <button
+                    key={p.pr.url}
+                    onClick={() => openLink(p.pr.url)}
+                    title={`${p.pr.title} · ${p.pr.branch}`}
+                    className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors", PR_COLOR[p.pr.state])}
+                  >
+                    <GitPullRequest className="size-3" />
+                    {git.multiRepo && <span className="text-muted-foreground">{p.repo}</span>}#{p.pr.number}
+                  </button>
+                ))}
+              <span className="flex-1" />
+              {!open && (primary ?? rebase) && (
+                <ActionButton action={(primary ?? rebase)!} tone={primary ? "primary" : "warn"} onSend={send} disabled={waiting} working={working} sent={sent} />
+              )}
+            </div>
+            <button
+              onClick={() => setHidden(true)}
+              title="Hide the git bar (a small button stays to bring it back)"
+              aria-label="Hide the git bar"
+              className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <EyeOff className="size-3.5" />
+            </button>
+            <button
+              onClick={() => setOpen(!open)}
+              title={open ? "Collapse" : "Show every change"}
+              aria-label={open ? "Collapse the git bar" : "Open the git bar"}
+              className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <ChevronDown className={cn("size-4 transition-transform duration-300", open && "rotate-180")} />
+            </button>
+          </div>
+
+          <Reveal shown={open}>
+            <div className="border-t">
+              {listed && c && (
+                <FileList taskId={task.id} version={`${c?.files}:${c?.additions}:${c?.deletions}:${c?.uncommittedFiles}`} multiRepo={git.multiRepo} />
+              )}
+              {prs.length > 0 && (
+                <div className="flex flex-wrap gap-2 px-3 pb-3">
+                  {prs.map((p) => (
+                    <button
+                      key={p.pr.url}
+                      onClick={() => openLink(p.pr.url)}
+                      className={cn("flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors", PR_COLOR[p.pr.state])}
+                    >
+                      <GitPullRequest className="size-3.5 shrink-0" />
+                      <span className="shrink-0 font-medium whitespace-nowrap">
+                        {git.multiRepo ? `${p.repo} ` : ""}#{p.pr.number}
+                      </span>
+                      <span className="truncate text-muted-foreground">{p.pr.title}</span>
+                      <span className="shrink-0 capitalize">{p.pr.state}</span>
+                    </button>
+                  ))}
+                </div>
+              )}
+              {behind > 0 && (
+                <p className="mx-3 mb-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed">
+                  <span className="font-medium text-amber-400">↓ {plural(behind, "commit")} behind {base}.</span> Rebasing replays this branch on top of them,
+                  so the pull request merges cleanly.
+                </p>
+              )}
+              {(primary || rebase) && (
+                <div className="flex items-center justify-end gap-2 border-t px-2 py-2">
+                  {rebase && <ActionButton action={rebase} tone="warn" onSend={send} disabled={waiting} working={working} sent={sent} />}
+                  {primary && <ActionButton action={primary} tone="primary" onSend={send} disabled={waiting} working={working} sent={sent} />}
+                </div>
+              )}
+            </div>
+          </Reveal>
+        </div>
+      </Reveal>
+    </div>
+  );
+}
+
+/**
+ * The GitHub branch the work is on (or started from). Clicking opens its pull
+ * request if it has one, else the branch on GitHub (main, if that's where it is).
+ * Every repo on the same branch: shown once; otherwise one per repo.
+ */
+function BranchLinks({ branches }: { branches: TaskGit["branches"] }) {
+  const openLink = useOpenLink();
+  const same = new Set(branches.map((b) => b.remote)).size === 1;
+  const shown = same ? [branches[0]] : branches;
+  return (
+    <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+      {shown.map((b) => {
+        const label = same ? b.remote : `${b.repo}: ${b.remote}`;
+        const opensPr = !!b.url && b.url.includes("/pull/");
+        return b.url ? (
+          <button
+            key={b.repo}
+            onClick={() => openLink(b.url!)}
+            title={opensPr ? `Open its pull request (${b.remote})` : `Open ${b.remote.replace(/^[^/]+\//, "")} on GitHub`}
+            className="-my-1 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-xs transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <GitBranch className="size-3.5 shrink-0" />
+            <span className="truncate">{label}</span>
+          </button>
+        ) : (
+          <span key={b.repo} className="flex min-w-0 items-center gap-1.5 px-1.5 font-mono text-xs" title="The branch the work is on, or started from">
+            <GitBranch className="size-3.5 shrink-0" />
+            <span className="truncate">{label}</span>
+          </span>
+        );
+      })}
+    </span>
+  );
+}
+
+function ActionButton({
+  action,
+  tone,
+  onSend,
+  disabled,
+  working,
+  sent,
+}: {
+  action: { label: string; text: string };
+  tone: "primary" | "warn";
+  onSend: (text: string) => void;
+  disabled?: boolean;
+  /** Claude is busy: wait until it's free (a press would only queue another). */
+  working: boolean;
+  /** The text of a button already pressed (all wait for Claude to finish it), if any. */
+  sent: string | null;
+}) {
+  const mine = sent === action.text;
+  return (
+    <button
+      onClick={() => onSend(action.text)}
+      disabled={disabled || working || !!sent}
+      title={
+        disabled
+          ? "Answer Claude's request above first"
+          : sent
+            ? "Claude is on it"
+            : working
+              ? "Claude is working: this comes back when it's done"
+              : `Asks Claude: “${action.text}”`
+      }
+      className={cn(
+        "flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-[background-color,transform,opacity] active:scale-95 disabled:cursor-not-allowed disabled:active:scale-100",
+        mine ? "" : "disabled:opacity-40",
+        tone === "primary" ? "bg-sky-600 text-white hover:bg-sky-500 disabled:hover:bg-sky-600" : "border border-amber-500/35 bg-amber-500/10 text-amber-200 hover:bg-amber-500/20",
+      )}
+    >
+      {mine && <Loader2 className="size-3.5 animate-spin" />}
+      {action.label}
+    </button>
+  );
+}
+
+/**
+ * Every changed file, in the Changes panel's order, in a box that scrolls past
+ * a few rows. A file opens the side panel's Changes at its diff. Read again
+ * when the task's figures change (`version`).
+ */
+function FileList({ taskId, version, multiRepo }: { taskId: string; version: string; multiRepo: boolean }) {
+  const [repos, setRepos] = useState<{ repoId: string; name: string; files: DiffFile[] }[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    daemon
+      .taskChanges(taskId)
+      .then((r) => {
+        if (cancelled) return;
+        setRepos(r.map((x) => ({ repoId: x.repoId, name: x.name, files: x.files })));
+        setError(null);
+      })
+      .catch((err) => !cancelled && setError(errorText(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, [taskId, version]);
+  if (error) return <p className="px-3 py-2 text-xs text-red-400">{error}</p>;
+  if (!repos) return <p className="px-3 py-2 text-xs">Reading the changes…</p>;
+  const withFiles = repos.filter((r) => r.files.length);
+  if (!withFiles.length) return <p className="px-3 py-2.5 text-xs">Nothing differs from the base branch: the changes are in it.</p>;
+  return (
+    <div className="max-h-56 overflow-y-auto overscroll-contain p-1.5 font-mono text-xs">
+      {withFiles.map((r) => (
+        <div key={r.repoId}>
+          {multiRepo && <div className="px-2 pt-1.5 pb-1 font-sans text-[11px] font-medium text-muted-foreground">{r.name}</div>}
+          {r.files.map((f) => (
+            <button
+              key={f.path}
+              onClick={() => showDiff(taskId, `${r.repoId}:${f.path}`)}
+              title={`${f.path}: open its diff in the side panel`}
+              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+            >
+              <span className={cn("w-3 shrink-0 text-center", f.status === "added" || f.status === "untracked" ? "text-emerald-400" : f.status === "deleted" ? "text-red-400" : f.status === "renamed" ? "text-sky-400" : "text-amber-400")}>
+                {f.status === "added" ? "A" : f.status === "untracked" ? "U" : f.status === "deleted" ? "D" : f.status === "renamed" ? "R" : "M"}
+              </span>
+              <span className="min-w-0 flex-1 truncate text-foreground/90">{f.path}</span>
+              {f.additions > 0 && <span className="text-emerald-400">+{f.additions}</span>}
+              {f.deletions > 0 && <span className="text-red-400">−{f.deletions}</span>}
+            </button>
+          ))}
+        </div>
+      ))}
+    </div>
+  );
+}

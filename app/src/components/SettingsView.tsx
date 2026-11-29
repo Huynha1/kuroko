@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { ChoiceRow, Toggle } from "@/components/SettingsList";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, Bot, FolderOpen, Gauge, Globe, Plug, Info, Keyboard, Palette, Search, Settings } from "lucide-react";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -64,10 +65,11 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘⇧D", "Split down"],
       ["⌘⇧↩", "Maximize or restore the pane"],
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
-      ["⌘;", "Open or close the side panel (in it, ⌘T adds a tab and ⌘W closes one)"],
+      ["⌘;", "Open or close the side panel (in it, ⌘T adds a tab, ⌘W closes one, ⌘⇧[ ⌘⇧] move between them)"],
       ["⌘⇧;", "Side chat in the side panel (again: close it)"],
       ["⌘⇧G", "Changes in the side panel (again: close it)"],
       ["⌘⇧F", "Files in the side panel (again: close it)"],
+      ["⌘⇧N", "Notes in the side panel (again: close it)"],
       ["⌘+  ⌘−", "Zoom the focused tab in or out (chat, terminal or web page)"],
       ["⌘0", "Reset the zoom to 100%"],
     ],
@@ -467,6 +469,44 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
           For quick questions in the side panel (⌘;) while the task's chats keep working. It knows what those chats are
           doing and can read the task's files, but can't change anything, and nothing is saved. A smaller model answers
           sooner and uses less of your plan; each side chat can switch model too.
+        </p>
+      </div>
+
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Repositories</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <div className="flex items-center gap-4 px-3 py-2.5">
+          <span className="w-32 shrink-0 text-muted-foreground">Clone into</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={agentSettings.cloneDir ?? "~/Repositories"}>
+            {agentSettings.cloneDir ?? "~/Repositories"}
+          </span>
+          <button
+            onClick={async () => {
+              // Opens at the current folder (or the home folder, if it isn't made yet).
+              const where = await daemon.cloneDirInfo().catch(() => null);
+              const home = await homeDir().catch(() => "");
+              const dir = await openDialog({
+                directory: true,
+                title: "Where should Kuroko clone repositories?",
+                defaultPath: where?.exists ? where.path : home || undefined,
+              }).catch(() => null);
+              if (typeof dir === "string") save({ cloneDir: dir });
+            }}
+            className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted"
+          >
+            <FolderOpen className="size-3.5" /> Change…
+          </button>
+        </div>
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          When a task needs a repository that isn't on this Mac, Kuroko clones it here. Each one is an ordinary repository
+          of yours, one folder per repository. Tasks never work in it directly: each task gets its own copy.
+          {agentSettings.cloneDir && (
+            <>
+              {" "}
+              <button className="underline underline-offset-2 hover:text-foreground" onClick={() => save({ cloneDir: null })}>
+                Use ~/Repositories
+              </button>
+            </>
+          )}
         </p>
       </div>
 

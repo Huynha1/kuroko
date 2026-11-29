@@ -14,8 +14,11 @@ import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import * as db from "./db.ts";
-import { errorMessage, tmuxHasSession, tmuxIsIdle } from "./exec.ts";
+import { errorMessage, git, tmuxHasSession, tmuxIsIdle } from "./exec.ts";
+import { dirname, join, relative } from "node:path";
+import { homedir } from "node:os";
 import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminalTools.ts";
+import { REPO_SERVER, REPO_TOOLS, repoServer } from "./repoTools.ts";
 import { retryLogins } from "./mcp.ts";
 import { generateTitle } from "./titles.ts";
 import { getSettings } from "./settings.ts";
@@ -23,7 +26,7 @@ import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
-import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Task, type TaskStatus } from "./protocol.ts";
+import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
 /** Close a chat's SDK process after this long without activity (resumed on the next message). */
 const IDLE_CLOSE_MS = 15 * 60_000;
@@ -664,11 +667,21 @@ function start(chat: Chat, task: Task): Live {
       permissionMode: chat.permissionMode,
       effort: chat.effort ?? undefined,
       // The task's terminals: reading them is allowed, running commands asks first.
-      mcpServers: { [TERMINAL_SERVER]: terminalServer(task.id) },
-      allowedTools: TERMINAL_READ_TOOLS,
+      // A line about repos on top of Claude Code's own prompt (CLAUDE.md alone wasn't enough:
+      // agents went searching the disk with find). Small, and cached with the rest.
+      systemPrompt: { type: "preset", preset: "claude_code", append: REPO_PROMPT },
+      // The app's own tools: the task's terminals, and use_repo (a working copy of a repo for this task).
+      mcpServers: { [TERMINAL_SERVER]: terminalServer(task.id), [REPO_SERVER]: repoServer(task.id) },
+      allowedTools: [...TERMINAL_READ_TOOLS, ...REPO_TOOLS],
       env: { ...process.env, PORT: String(task.port) },
-      canUseTool: (toolName, input, opts) =>
-        new Promise<PermissionResult>((resolve) => {
+      canUseTool: async (toolName, input, opts) => {
+        // An edit to the user's own checkout of a repo: turned back, pointing to the task's copy.
+        const elsewhere = await redirectEdit(chatId, task.id, toolName, input);
+        if (elsewhere) return { behavior: "deny", message: elsewhere };
+        // Reading code in a repo outside the task (e.g. the user's checkout, to see how it's
+        // done there): allowed without asking. Other files outside still ask (keys, dotfiles…).
+        if (await readsRepoCode(toolName, input)) return { behavior: "allow", updatedInput: input };
+        return new Promise<PermissionResult>((resolve) => {
           const request: ApprovalRequest = {
             requestId: randomUUID(),
             chatId,
@@ -690,7 +703,8 @@ function start(chat: Chat, task: Task): Live {
           });
           record(chatId, "approval", request);
           setStatus(chatId, "needs_approval");
-        }),
+        });
+      },
     },
   });
 
@@ -853,6 +867,75 @@ function syncTaskStatus(task: Task) {
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+// ── The safety net: edits belong in the task's copies ───────────────────────
+
+const EDIT_TOOLS = new Set(["Edit", "Write", "MultiEdit", "NotebookEdit"]);
+
+const REPO_PROMPT =
+  "You are running in Kuroko, where each task works on its own copies of repos. Whenever the work involves a repo " +
+  "(the user names a repo, project or app, or you'd otherwise look for one on disk), call the use_repo tool first " +
+  "with that name: it finds the repo (cloning it if needed), gives this task its own copy, and returns the folder to " +
+  "work in. Don't search the disk for repos, and never edit the user's own checkout.";
+
+/**
+ * An agent editing a file in a git repo outside the task (usually the user's own
+ * checkout, found in ~/projects): the repo is attached to the task (its own copy,
+ * registered with the app if new), and the edit is turned back with the same path in
+ * that copy, so the agent redoes it there. Null: not that case (the normal approval
+ * rules apply).
+ */
+async function redirectEdit(chatId: string, taskId: string, toolName: string, input: Record<string, unknown>): Promise<string | null> {
+  if (!EDIT_TOOLS.has(toolName)) return null;
+  const path = (input.file_path ?? input.notebook_path) as string | undefined;
+  if (typeof path !== "string" || !path.startsWith("/")) return null;
+  const task = db.getTask(taskId);
+  if (!task) return null;
+  const inside = (dir: string) => path === dir || path.startsWith(dir + "/");
+  const project = task.projectId ? db.getProject(task.projectId) : undefined;
+  if (inside(task.folderPath) || (project && inside(project.folderPath))) return null;
+  // The repo the file is in (for a new file, the nearest folder that exists).
+  let dir = dirname(path);
+  while (dir !== "/" && !existsSync(dir)) dir = dirname(dir);
+  const root = await git(dir, "rev-parse", "--show-toplevel").catch(() => "");
+  if (!root || root === task.folderPath || root.startsWith(task.folderPath + "/")) return null;
+  try {
+    const { repo, tr, added } = await useRepoFor(taskId, root);
+    const there = join(tr.worktreePath, relative(root, path));
+    record(chatId, "notice", {
+      message: `${added ? `Added ${repo.name} to this task` : `${repo.name} is already in this task`}: its edits go to the task's own copy, not your checkout at ${repo.repoPath}.`,
+    });
+    return (
+      `Not there: ${root} is the user's own checkout of ${repo.name}, which agents don't edit. ` +
+      `This task ${added ? "now has" : "has"} its own copy at ${tr.worktreePath}. Make the same change to ${there} instead, ` +
+      `and do all your work on ${repo.name} in ${tr.worktreePath} from now on (builds and commits too).`
+    );
+  } catch (err) {
+    console.error("[repos] couldn't attach", root, errorMessage(err));
+    return null; // fall back to asking the user
+  }
+}
+
+const READ_TOOLS = new Set(["Read", "Grep", "Glob", "LS"]);
+
+/** A read-only tool looking inside a git repository (code, not the user's private files). */
+async function readsRepoCode(toolName: string, input: Record<string, unknown>): Promise<boolean> {
+  if (!READ_TOOLS.has(toolName)) return false;
+  const path = (input.file_path ?? input.path) as string | undefined;
+  if (typeof path !== "string" || !path.startsWith("/")) return false;
+  let dir = existsSync(path) && !path.endsWith("/") ? dirname(path) : path;
+  while (dir !== "/" && !existsSync(dir)) dir = dirname(dir);
+  const root = await git(dir, "rev-parse", "--show-toplevel").catch(() => "");
+  // A repo at the home folder itself (dotfiles managed with git) doesn't count.
+  return !!root && root !== homedir() && root !== "/";
+}
+
+/** Set by main.ts (attaching a repo changes the task: it runs in the task queue and refreshes the app). */
+let useRepoFor: (taskId: string, spec: string) => Promise<{ repo: Repo; tr: TaskRepo; added: boolean }> = () =>
+  Promise.reject(new Error("Not ready"));
+export function setUseRepoFor(fn: typeof useRepoFor) {
+  useRepoFor = fn;
+}
 
 function record(chatId: string, kind: ChatEntryKind, data: unknown) {
   listener.entry(chatId, db.appendChatEntry(chatId, kind, data));

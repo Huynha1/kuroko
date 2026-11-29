@@ -1,5 +1,5 @@
 // The side panel beside a task's workspace (⌘;): which of it is open per task,
-// and the side chats' conversations. Changes and Files tabs are remembered
+// and the side chats' conversations. Changes, Files and Notes tabs are remembered
 // across restarts; side chats aren't saved anywhere, so they last until closed
 // or the app restarts (the daemon ends an unused one after 30 minutes).
 
@@ -9,7 +9,7 @@ import { daemon, errorText } from "@/lib/daemon";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files";
+export type SideKind = "chat" | "changes" | "files" | "notes";
 export interface SideTab {
   id: string;
   kind: SideKind;
@@ -33,8 +33,8 @@ function load(taskId: string): PanelState {
   try {
     const s = JSON.parse(localStorage.getItem(KEY(taskId)) ?? "null") as PanelState | null;
     if (s && Array.isArray(s.tabs)) {
-      // Side chats don't outlive the app: only Changes and Files come back.
-      const tabs = s.tabs.filter((t) => t.kind === "changes" || t.kind === "files");
+      // Side chats don't outlive the app: only Changes, Files and Notes come back.
+      const tabs = s.tabs.filter((t) => t.kind === "changes" || t.kind === "files" || t.kind === "notes");
       return { open: !!s.open, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null) };
     }
   } catch {
@@ -72,7 +72,7 @@ export function usePanel(taskId: string): PanelState {
   );
 }
 
-/** Opens a tab of this kind: Changes and Files are one each (shown again if open); side chats can be several. */
+/** Opens a tab of this kind: Changes, Files and Notes are one each (shown again if open); side chats can be several. */
 export function openSideTab(taskId: string, kind: SideKind, newChat = false): string {
   const p = panelOf(taskId);
   const existing = kind !== "chat" || !newChat ? p.tabs.find((t) => t.kind === kind) : undefined;
@@ -83,6 +83,26 @@ export function openSideTab(taskId: string, kind: SideKind, newChat = false): st
   const tab: SideTab = { id: `${kind}-${crypto.randomUUID().slice(0, 8)}`, kind };
   setPanel(taskId, { open: true, tabs: [...p.tabs, tab], active: tab.id });
   return tab.id;
+}
+
+/** A diff asked for from outside the panel (the git strip), waiting for Changes to show it. */
+const pendingDiff = new Map<string, string>();
+
+/**
+ * Opens Changes in the side panel at one file (its key: "<repoId>:<path>"), with
+ * its diff expanded and scrolled into view.
+ */
+export function showDiff(taskId: string, key: string) {
+  pendingDiff.set(taskId, key);
+  openSideTab(taskId, "changes");
+  window.dispatchEvent(new CustomEvent("ao:show-diff", { detail: { taskId } }));
+}
+
+/** The file Changes should open next for this task, if any (taken: asked once). */
+export function takePendingDiff(taskId: string): string | undefined {
+  const key = pendingDiff.get(taskId);
+  pendingDiff.delete(taskId);
+  return key;
 }
 
 export function selectSideTab(taskId: string, id: string) {
@@ -102,7 +122,7 @@ export function closeSideTab(taskId: string, id: string) {
 }
 
 /**
- * A kind's shortcut (⌘⇧; side chat, ⌘⇧G Changes, ⌘⇧F Files): shows its tab, opening
+ * A kind's shortcut (⌘⇧; side chat, ⌘⇧G Changes, ⌘⇧F Files, ⌘⇧N Notes): shows its tab, opening
  * the panel; pressed again while it's showing, closes the panel.
  */
 export function toggleSideKind(taskId: string, kind: SideKind): boolean {
