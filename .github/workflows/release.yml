@@ -28,6 +28,24 @@ jobs:
             echo "::error::tag $GITHUB_REF_NAME but the app says $app (run scripts/version.mjs)"; exit 1
           fi
 
+      # The release page shows this version's section of CHANGELOG.md, then how to install.
+      - name: Release notes from the changelog
+        id: notes
+        run: |
+          notes=$(awk -v v="## $GITHUB_REF_NAME " 'index($0, v) == 1 { found = 1; next } found && /^## / { exit } found' CHANGELOG.md)
+          if [ -z "$(echo "$notes" | tr -d '[:space:]')" ]; then
+            echo "::error::CHANGELOG.md has no notes for $GITHUB_REF_NAME (run scripts/version.mjs)"; exit 1
+          fi
+          {
+            echo "body<<__KUROKO_NOTES__"
+            echo "$notes"
+            echo
+            echo "---"
+            echo
+            cat .github/release-install.md
+            echo "__KUROKO_NOTES__"
+          } >> "$GITHUB_OUTPUT"
+
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -67,10 +85,4 @@ jobs:
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
-          releaseBody: |
-            **Install:** download `Kuroko_*_aarch64.dmg` below, open it and drag Kuroko into Applications.
-            The first time only, macOS blocks it (Kuroko isn't notarised by Apple): run `xattr -cr /Applications/Kuroko.app`, or click **Open Anyway** in System Settings → Privacy & Security.
-
-            **Already installed?** Kuroko updates itself and offers to restart once this version has downloaded.
-
-            Needs Claude Code signed in, Node 22.18+, git and tmux. See the [README](https://github.com/Huynha1/kuroko#install-apple-silicon-mac).
+          releaseBody: ${{ steps.notes.outputs.body }}

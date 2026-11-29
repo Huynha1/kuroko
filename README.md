@@ -83,11 +83,17 @@ Chrome. Terminals don't run there. It's never part of the real app or a producti
 
 ## Releasing
 
-1. Bump the version everywhere: `node scripts/version.mjs 0.2.0`, then commit.
-2. Tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
-3. The **Release** workflow builds the app on GitHub, signs the update and opens a
-   **draft** release with the `.dmg` and the update files.
-4. Check it, then **Publish** it. Only published releases (not drafts or
+Versions follow [semantic versioning](https://semver.org): **major** (1.0.0) for
+changes that break how you use it, **minor** (0.2.0) for new features, **patch**
+(0.1.1) for fixes.
+
+1. As you make changes, note them under **Unreleased** in [CHANGELOG.md](CHANGELOG.md).
+2. Make the version: `node scripts/version.mjs 0.2.0`. That section becomes the
+   version's notes (dated), and the version number is set everywhere. Commit.
+3. Tag and push: `git tag v0.2.0 && git push origin main v0.2.0`.
+4. The **Release** workflow builds the app on GitHub, signs the update and opens a
+   **draft** release, with the changelog notes, the `.dmg` and the update files.
+5. Check it, then **Publish** it. Only published releases (not drafts or
    pre-releases) reach installed apps.
 
 Updates are signed with a key that only the release workflow has
