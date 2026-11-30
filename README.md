@@ -1,8 +1,14 @@
-# <img src="app/src-tauri/icons/128x128@2x.png" alt="" width="44" height="44" align="middle"> Kuroko
+<img src="docs/icon.png" alt="Kuroko icon" width="88" height="88" align="left">
 
-A Mac app for running several Claude Code agents side by side, each in its own git
-worktree and tmux session, with a chat built from the Agent SDK's event stream and
-a real terminal for each task. **[Download for Apple Silicon](https://github.com/Huynha1/kuroko/releases/latest)**
+# Kuroko
+
+Run several Claude Code agents side by side on your Mac.<br>
+**[Download for Apple Silicon](https://github.com/Huynha1/kuroko/releases/latest)**
+
+<br clear="left">
+
+Each task gets its own git worktree and tmux session, a chat built from the Agent
+SDK's event stream, and a real terminal.
 
 Named after the kuroko of kabuki theatre: the stagehands in black who help the
 performance along unseen. (Formerly "Agent Orchestrator".)
