@@ -91,6 +91,8 @@ export interface Chat {
   terminalOwned?: boolean;
   /** Background subagents (or other background work) still running after its turn. */
   backgroundTasks?: number;
+  /** When it was last sent a message (since the daemon started): the current turn's start. */
+  lastMessageAt?: string;
 }
 
 /** A chat's tokens, cost and time (mirrors daemon/src/protocol.ts, which documents each field). */

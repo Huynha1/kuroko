@@ -79,7 +79,12 @@ export function SidePanel({
   }, [zoom]);
 
   return (
-    <div ref={root} tabIndex={-1} data-side-panel className={cn("group/tabset flex h-full min-w-0 flex-col bg-background outline-none", focused && "is-focused")}>
+    <div ref={root} tabIndex={-1} data-side-panel className={cn(
+        "group/tabset relative flex h-full min-w-0 flex-col bg-background outline-none",
+        // The same outline flash as a pane in the workspace gaining focus (index.css).
+        "pane-focus-flash after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0",
+        focused && "is-focused",
+      )}>
       {/* The tab bar, like a pane's. */}
       <div ref={bar} className="flex h-8 shrink-0 items-stretch border-b bg-sidebar">
         <div className="flex min-w-0 flex-initial items-stretch overflow-hidden">

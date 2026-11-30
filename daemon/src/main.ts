@@ -17,7 +17,7 @@ import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
 import * as storage from "./storage.ts";
 import { setUseRepo } from "./repoTools.ts";
-import { type AgentSettings, type AttachmentInput, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
+import { type AgentSettings, type AttachmentInput, type Chat, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -488,7 +488,9 @@ function snapshot(): Snapshot {
     tasks: db.listTasks().map((t) => ({ ...t, ...tasks.copyState(t.id) })),
     chats: db.listChats().map((c) => {
       const background = chats.backgroundCount(c.id);
-      const chat = c.terminal && chats.ownsTerminal(c.id) ? { ...c, terminalOwned: true } : c;
+      const sent = chats.lastMessageAt(c.id);
+      let chat: Chat = c.terminal && chats.ownsTerminal(c.id) ? { ...c, terminalOwned: true } : c;
+      if (sent) chat = { ...chat, lastMessageAt: sent };
       return background ? { ...chat, backgroundTasks: background } : chat;
     }),
     approvals: chats.approvals(),

@@ -7,6 +7,24 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Long messages fold up:** a message of yours that's very long (a pasted log, a big
+  prompt) shows its start, faded, with "Show full message" to ease it open ("Show less" folds it again).
+- **"Working for 3m" in the sidebar:** a working task says how long its current turn has
+  been going, counted from your last message, as the chat itself does.
+- **Resize the Files tab:** drag the line between the file tree and the file to resize
+  the tree (remembered); double-click it to reset.
+- **Removed tasks animate out** of the sidebar (fade, then close up) instead of vanishing.
+- **The side panel flashes its outline** when it gains focus, as panes do.
+
+### Changed
+- **A friendlier first screen:** with nothing open it offers to start a task (New task,
+  ⌘N) instead of saying "Add a repo to get started"; tasks don't need a repo.
+- **Files tab:** long lines in a file wrap instead of running off the edge.
+
+### Fixed
+- The settings button and "Daemon connected" sat a few pixels high in the sidebar's footer.
+
 ## v0.1.1 (2026-11-30)
 
 ### Added

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, File, Folder, FolderOpen, FolderTree, Loader2, RefreshCw } from "lucide-react";
 import { CopyText } from "@/components/chat/CopyFeedback";
 import { daemon, errorText } from "@/lib/daemon";
@@ -9,6 +9,20 @@ import type { FileContent, FileEntry } from "@/types";
 
 /** Lines of a file drawn at most (a long file shows its start). */
 const MAX_LINES = 5000;
+
+/** The tree's width, once dragged (px), kept on this Mac. Until then it's 38% of the panel. */
+const TREE_WIDTH_KEY = "kuroko.filesTreeWidth";
+const TREE_MIN = 140;
+/** Room always left for the file. */
+const FILE_MIN = 200;
+const savedTreeWidth = (): number | null => {
+  try {
+    const n = Number(localStorage.getItem(TREE_WIDTH_KEY));
+    return n >= TREE_MIN ? n : null;
+  } catch {
+    return null;
+  }
+};
 
 /**
  * Files: the task's folder (its repos' worktrees and anything else in it) as a
@@ -25,6 +39,49 @@ export function FilesView({ taskId, active }: { taskId: string; active: boolean 
   const [treeError, setTreeError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const rootRef = useRef<HTMLDivElement>(null);
+  const treeRef = useRef<HTMLDivElement>(null);
+  const [treeWidth, setTreeWidth] = useState<number | null>(savedTreeWidth);
+  const [resizing, setResizing] = useState(false);
+
+  /** Dragging the line between the tree and the file resizes the tree. Double-click resets it. */
+  const startResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0 || !rootRef.current || !treeRef.current) return;
+    e.preventDefault();
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const startX = e.clientX;
+    const start = treeRef.current.getBoundingClientRect().width;
+    const max = Math.max(TREE_MIN, rootRef.current.getBoundingClientRect().width - FILE_MIN);
+    let width = start;
+    setResizing(true);
+    const move = (ev: PointerEvent) => {
+      width = Math.round(Math.min(max, Math.max(TREE_MIN, start + ev.clientX - startX)));
+      setTreeWidth(width);
+    };
+    const end = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", end);
+      handle.removeEventListener("pointercancel", end);
+      setResizing(false);
+      try {
+        localStorage.setItem(TREE_WIDTH_KEY, String(width));
+      } catch {
+        // kept for this session only
+      }
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", end);
+    handle.addEventListener("pointercancel", end);
+  };
+  const resetWidth = () => {
+    setTreeWidth(null);
+    try {
+      localStorage.removeItem(TREE_WIDTH_KEY);
+    } catch {
+      // nothing saved
+    }
+  };
 
   const loadDir = useCallback(
     (path: string) =>
@@ -94,9 +151,23 @@ export function FilesView({ taskId, active }: { taskId: string; active: boolean 
   walk("", 0);
 
   return (
-    <div className="flex h-full min-h-0">
+    <div ref={rootRef} className={cn("relative flex h-full min-h-0", resizing && "cursor-col-resize select-none")}>
       {/* The tree */}
-      <div className="flex w-[38%] max-w-80 min-w-44 shrink-0 flex-col border-r">
+      <div
+        ref={treeRef}
+        style={treeWidth != null ? { width: treeWidth } : undefined}
+        className={cn("relative flex shrink-0 flex-col border-r", treeWidth == null ? "w-[38%] max-w-80 min-w-44" : "max-w-[calc(100%-200px)]")}
+      >
+        {/* The line on the right: drag to resize the tree, double-click to reset it. */}
+        <div
+          onPointerDown={startResize}
+          onDoubleClick={resetWidth}
+          title="Drag to resize · double-click to reset"
+          className={cn(
+            "absolute inset-y-0 -right-[3px] z-10 w-[5px] cursor-col-resize transition-colors hover:bg-sky-500/50",
+            resizing && "bg-sky-500/60",
+          )}
+        />
         <div className="flex h-9 shrink-0 items-center gap-1 border-b px-3 text-xs text-muted-foreground">
           <span className="min-w-0 flex-1 truncate">Task folder</span>
           <EditorButton open={() => daemon.openInEditor(taskId, "")} title="Open the task's folder in VS Code" errorSide="left" />
@@ -194,12 +265,13 @@ function Lines({ text, cut }: { text: string; cut: boolean }) {
   const lines = all.slice(0, MAX_LINES);
   return (
     <div className="font-mono text-[11px] leading-[18px] duration-150 animate-in fade-in-0">
-      <table className="border-collapse">
+      {/* Long lines wrap (the pane is narrow), each under its own text, not under the numbers. */}
+      <table className="w-full table-fixed border-collapse">
         <tbody>
           {lines.map((l, i) => (
             <tr key={i}>
               <td className="w-12 pr-3 pl-2 text-right align-top text-muted-foreground/50 select-none">{i + 1}</td>
-              <td className="pr-4 whitespace-pre">{l || " "}</td>
+              <td className="pr-3 break-words whitespace-pre-wrap [overflow-wrap:anywhere]">{l || " "}</td>
             </tr>
           ))}
         </tbody>

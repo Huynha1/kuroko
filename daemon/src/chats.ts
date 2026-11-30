@@ -190,6 +190,10 @@ export function history(chatId: string, afterSeq = 0): ChatEntry[] {
 }
 
 /** Sends a message: starts (or resumes) the agent, or queues it as a follow-up if it's busy. */
+/** When each chat was last sent a message (this run only): its current turn's start, for "Working for 3m". */
+const lastSent = new Map<string, string>();
+export const lastMessageAt = (chatId: string): string | undefined => lastSent.get(chatId);
+
 export function send(chatId: string, text: string, files: AttachmentInput[] = []) {
   const chat = requireChat(chatId);
   const task = db.getTask(chat.taskId);
@@ -205,6 +209,7 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
   }
   const { saved, bytes } = files.length ? saveAttachments(task.folderPath, files) : { saved: [], bytes: [] };
   record(chatId, "user", saved.length ? { text, attachments: saved } : { text });
+  lastSent.set(chatId, new Date().toISOString());
   if (!chat.title && !chat.titleByUser && !chat.sessionId) {
     void autoTitle(chat, text.trim() || `(sent ${files.length} file${files.length === 1 ? "" : "s"})`);
   }

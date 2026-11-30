@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
-import { X } from "lucide-react";
+import { MessageSquarePlus, Plus, X } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { Sidebar, SidebarRail } from "@/components/Sidebar";
@@ -357,8 +358,22 @@ export default function App() {
                     onError={setError}
                   />
                 ) : (
-                  <div className="flex h-full items-center justify-center text-sm text-muted-foreground">
-                    {connection === "connected" ? "Add a repo to get started" : "Connecting to the daemon…"}
+                  <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center duration-300 animate-in fade-in-0">
+                    {connection === "connected" ? (
+                      <>
+                        <MessageSquarePlus className="size-7 text-muted-foreground/60" />
+                        <p className="text-sm font-medium">{tasks.length ? "Pick a task, or start a new one" : "Start a task to get going"}</p>
+                        <p className="max-w-72 text-xs leading-relaxed text-muted-foreground">
+                          A task is a chat with Claude, with its own copy of any repos you give it.
+                        </p>
+                        <Button size="sm" onClick={() => openNewTask()} className="mt-1 gap-1.5">
+                          <Plus className="size-3.5" /> New task
+                          <kbd className="ml-1 font-sans text-[11px] opacity-60">⌘N</kbd>
+                        </Button>
+                      </>
+                    ) : (
+                      <p className="text-sm text-muted-foreground">Connecting to the daemon…</p>
+                    )}
                   </div>
                 )}
           </ResizablePanel>

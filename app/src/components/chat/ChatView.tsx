@@ -539,9 +539,54 @@ export function UserBubble({ text, children }: { text: string; children: ReactNo
         <CopyButton text={text} label="Copy message" onCopied={copy.onCopied} className="opacity-0 transition-opacity group-hover/msg:opacity-100" />
       </span>
       <div className={cn("max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", copy.edge)}>
-        {children}
+        <Clamped>{children}</Clamped>
       </div>
     </div>
+  );
+}
+
+/** A long message's height while folded (px). Only clamped if it's a good deal taller. */
+const CLAMP_HEIGHT = 220;
+
+/**
+ * Long messages (a pasted log, a big prompt) fold to their start, faded at the
+ * bottom, with "Show full message" to open them: the height eases open and shut.
+ */
+function Clamped({ children }: { children: ReactNode }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    setHeight(el.offsetHeight);
+    const ro = new ResizeObserver(() => setHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const long = height > CLAMP_HEIGHT + 80;
+  return (
+    <>
+      <div
+        style={long ? { maxHeight: open ? height : CLAMP_HEIGHT } : undefined}
+        className={cn(
+          long && "overflow-hidden transition-[max-height] duration-300 ease-in-out motion-reduce:transition-none",
+          long && !open && "[mask-image:linear-gradient(to_bottom,black_55%,transparent)]",
+        )}
+      >
+        <div ref={inner}>{children}</div>
+      </div>
+      {long && (
+        <div className="mt-1.5 flex justify-end">
+          <button
+            onClick={() => setOpen((o) => !o)}
+            className="rounded-md bg-background/40 px-2 py-0.5 text-xs font-medium whitespace-nowrap text-muted-foreground transition-colors hover:bg-background/70 hover:text-foreground"
+          >
+            {open ? "Show less" : "Show full message"}
+          </button>
+        </div>
+      )}
+    </>
   );
 }
 

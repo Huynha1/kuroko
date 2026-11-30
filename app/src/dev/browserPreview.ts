@@ -183,6 +183,12 @@ const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" 
 ];
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
 const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null };
+// localhost:1420/?empty: a first launch, with no repos, projects or tasks yet.
+if (new URLSearchParams(location.search).has("empty")) {
+  repos.length = 0;
+  projects.length = 0;
+  tasks.length = 0;
+}
 // Fresh copies each time, like the daemon's JSON: the app compares by identity.
 const snapshot = (): Snapshot => ({
   projects: projects.map((x) => ({ ...x })),
@@ -233,6 +239,7 @@ let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" = "unc
     const c = t && chats.find((x) => x.taskId === t.id && (!tabKey || x.tabKey === tabKey));
     if (!t || !c) return "no chat";
     c.status = "running";
+    c.updatedAt = new Date().toISOString();
     t.status = "running";
     changed();
     return `started ${c.id}`;
@@ -460,7 +467,9 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       (w.__sends ??= []).push(String(p.text));
       const c = chats.find((x) => x.id === p.chatId);
       if (c) {
+        // As the daemon does: the turn starts at the message (for "Working for 3m").
         c.status = "running";
+        c.lastMessageAt = c.updatedAt = new Date().toISOString();
         changed();
         // The message, then a reply streamed a word or two at a time (as the SDK sends
         // it), then its stored copy: to see how a reply appears as it's written.

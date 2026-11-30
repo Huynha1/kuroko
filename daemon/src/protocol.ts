@@ -156,6 +156,8 @@ export interface Chat {
   terminalOwned?: boolean;
   /** Background subagents (or other background work) still running after its turn (snapshot only). */
   backgroundTasks?: number;
+  /** When it was last sent a message, since the daemon started: the current turn's start (snapshot only). */
+  lastMessageAt?: string;
   createdAt: string;
   updatedAt: string;
 }

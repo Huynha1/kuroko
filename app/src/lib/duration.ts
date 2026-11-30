@@ -64,3 +64,37 @@ export function formatWhen(iso: string, now = new Date()): string {
   if (daysAgo > 0 && daysAgo < 7) return `${d.toLocaleDateString(undefined, { weekday: "short" })} ${time}`;
   return `${d.toLocaleDateString(undefined, { day: "numeric", month: "short", ...(d.getFullYear() !== now.getFullYear() ? { year: "numeric" } : {}) })}, ${time}`;
 }
+
+/** A short running time for small spaces: "12s", then "3m", then "1h 5m". */
+export function formatShort(ms: number): string {
+  const total = Math.max(0, Math.floor(ms / 1_000));
+  if (total < 60) return `${total}s`;
+  const m = Math.floor(total / 60);
+  if (m < 60) return `${m}m`;
+  return `${Math.floor(m / 60)}h ${m % 60}m`;
+}
+
+/**
+ * When a working chat's current turn began, for "Working for 3m" in the sidebar: the
+ * last message sent to it, as the chat's own "Working for" counts. A follow-up sent
+ * while it works starts a new turn without the chat ever stopping, so this follows
+ * that. Failing that (a turn started before the daemon did), the status change: the
+ * daemon stamps updatedAt then, and later stamps (a title set mid-turn) don't move it.
+ */
+const workingSince = new Map<string, number>();
+export function chatWorkingSince(chat: { id: string; status: string; updatedAt: string; lastMessageAt?: string }): number | null {
+  const active = chat.status === "running" || chat.status === "needs_approval";
+  if (!active) {
+    workingSince.delete(chat.id);
+    return null;
+  }
+  const sent = chat.lastMessageAt ? Date.parse(chat.lastMessageAt) : NaN;
+  if (Number.isFinite(sent)) return Math.min(sent, Date.now());
+  let at = workingSince.get(chat.id);
+  if (at == null) {
+    const stamped = Date.parse(chat.updatedAt);
+    at = Number.isFinite(stamped) ? Math.min(stamped, Date.now()) : Date.now();
+    workingSince.set(chat.id, at);
+  }
+  return at;
+}

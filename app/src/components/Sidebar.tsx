@@ -13,6 +13,8 @@ import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
+import { leaveAnimation, useLeaving } from "@/lib/leaving";
+import { chatWorkingSince, formatShort, useElapsed } from "@/lib/duration";
 import { WAIT, WaitIcon, waitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
@@ -53,7 +55,7 @@ interface Props {
 export function Sidebar({
   projects,
   repos,
-  tasks: allTasks,
+  tasks: liveTasks,
   projectFilter,
   onProjectFilter,
   connection,
@@ -75,6 +77,8 @@ export function Sidebar({
   chats = [],
   approvals = [],
 }: Props) {
+  // Removed tasks linger a moment to animate out (lib/leaving.ts).
+  const { items: allTasks, leaving } = useLeaving(liveTasks);
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
   const activeProject = projects.find((p) => p.id === singleProject(projectFilter));
@@ -310,10 +314,12 @@ export function Sidebar({
     return (
     <li
       key={task.id}
+      ref={leaving.has(task.id) ? leaveAnimation : undefined}
       // Only while the sidebar shows projects: drop it on one to move the task there.
       onPointerDown={(e) => startDrag(e, task)}
       className={cn(
         "group/task relative",
+        leaving.has(task.id) && "pointer-events-none",
         done && "opacity-60 transition-opacity hover:opacity-100",
         dragged?.id === task.id && "opacity-40",
       )}
@@ -356,7 +362,7 @@ export function Sidebar({
             </span>
             {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
-            {task.status === "running" && <span className="shimmer-text mt-0.5 block text-[11px]">Working…</span>}
+            {task.status === "running" && <WorkingFor chats={chats.filter((c) => c.taskId === task.id)} />}
             {task.status === "queued" && <span className="mt-0.5 block text-[11px] text-muted-foreground">Waiting for a free slot</span>}
             {(task.label || task.repos.length > 0) && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
@@ -403,7 +409,7 @@ export function Sidebar({
         <div className="flex h-8 min-w-0 flex-1 items-center rounded-md border border-input shadow-xs transition-colors focus-within:border-sky-500/70 dark:bg-input/30">
           <ProjectPicker
             projects={projects}
-            tasks={allTasks}
+            tasks={liveTasks}
             value={projectFilter}
             onChange={onProjectFilter}
             onOpenProject={(id) => onSelect({ kind: "project", id })}
@@ -529,7 +535,7 @@ export function Sidebar({
                   >
                     <ProjectMenu
                       project={project}
-                      taskCount={allTasks.filter((t) => t.projectId === project.id).length}
+                      taskCount={liveTasks.filter((t) => t.projectId === project.id).length}
                       onOpen={() => onSelect({ kind: "project", id: project.id })}
                       onFilter={() => onProjectFilter([project.id])}
                       onAppearance={() => onEditAppearance("project", project.id)}
@@ -639,12 +645,12 @@ export function Sidebar({
             )}
             <ul className="space-y-0.5">
               {visibleRepos.map((repo) => {
-                const count = allTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length;
+                const count = liveTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length;
                 return (
                   <li key={repo.id}>
                     <RepoMenu
                       repo={repo}
-                      taskCount={allTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length}
+                      taskCount={liveTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length}
                       onOpen={() => onSelect({ kind: "repo", id: repo.id })}
                       onNewTask={() => onNewTaskWithRepo(repo.id)}
                       onRemoved={() => selection?.kind === "repo" && selection.id === repo.id && onSelect(null)}
@@ -672,8 +678,8 @@ export function Sidebar({
         </div>
       </ScrollArea>
 
-      {/* Footer: settings, and the daemon's status. Extra room at the bottom clears the window's rounded corner. */}
-      <div className="flex h-[46px] shrink-0 items-center gap-2 border-t pr-3 pb-1.5 pl-1.5 text-xs text-muted-foreground">
+      {/* Footer: settings, and the daemon's status, centred in the bar. */}
+      <div className="flex h-[46px] shrink-0 items-center gap-2 border-t pr-3 pl-1.5 text-xs text-muted-foreground">
         <button
           onClick={onOpenSettings}
           title="Settings (⌘,)"
@@ -794,6 +800,18 @@ function RailButton({ title, onClick, children }: { title: string; onClick: () =
     >
       {children}
     </button>
+  );
+}
+
+/** "Working for 3m": since the task's first chat still working started. */
+function WorkingFor({ chats }: { chats: Chat[] }) {
+  const starts = chats.map(chatWorkingSince).filter((t): t is number => t != null);
+  const since = starts.length ? Math.min(...starts) : null;
+  const elapsed = useElapsed(since);
+  return (
+    <span className="shimmer-text mt-0.5 block text-[11px] tabular-nums">
+      {since == null ? "Working…" : `Working for ${formatShort(elapsed)}`}
+    </span>
   );
 }
 
