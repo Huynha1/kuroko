@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestrator-daemon",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "ping": "node src/client.ts ping",

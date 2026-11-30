@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.5 (2026-11-30)
+
 ### Added
 - **More icons, and a search for them:** 39 new icons for projects and tasks (a dollar
   sign, house, piggy bank, briefcase, plane, laptop, bot…). The picker's search finds
