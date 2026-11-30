@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.1 (2026-11-30)
+
 ### Added
 - **Copy a quote:** quote blocks in Claude's replies have a copy button (on hover), so a
   drafted message copies without the lines around it. Code blocks already had one.
