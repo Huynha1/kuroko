@@ -1,7 +1,17 @@
-# Kuroko
+<p align="center">
+  <img src="app/src-tauri/icons/128x128@2x.png" alt="Kuroko" width="128" height="128">
+</p>
 
-Formerly "Agent Orchestrator". Named after the kuroko of kabuki theatre: the
-stagehands in black who help the performance along unseen.
+<h1 align="center">Kuroko</h1>
+
+<p align="center">
+  Run several Claude Code agents side by side on your Mac, each in its own git worktree.
+  <br>
+  <a href="https://github.com/Huynha1/kuroko/releases/latest"><strong>Download for Apple Silicon</strong></a>
+</p>
+
+Named after the kuroko of kabuki theatre: the stagehands in black who help the
+performance along unseen. (Formerly "Agent Orchestrator".)
 
 A local macOS app for running several Claude Code agents in parallel, each in its
 own git worktree and tmux session. It has a chat view built from the Agent SDK's event stream
