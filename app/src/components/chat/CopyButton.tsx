@@ -8,11 +8,14 @@ export function CopyButton({
   getText,
   label = "Copy",
   className,
+  onCopied,
 }: {
   text?: string;
   getText?: () => string;
   label?: string;
   className?: string;
+  /** After the text is on the clipboard. */
+  onCopied?: () => void;
 }) {
   const [copied, setCopied] = useState(false);
   return (
@@ -24,6 +27,7 @@ export function CopyButton({
         const value = text ?? getText?.() ?? "";
         void navigator.clipboard.writeText(value).then(() => {
           setCopied(true);
+          onCopied?.();
           setTimeout(() => setCopied(false), 1500);
         });
       }}

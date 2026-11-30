@@ -30,7 +30,7 @@ export type Item =
   /** Output of a built-in command such as /context or /usage. */
   | { kind: "output"; key: string; text: string }
   | { kind: "notice"; key: string; text: string; tone: "info" | "error" }
-  | { kind: "turn"; key: string; durationMs: number; error?: string };
+  | { kind: "turn"; key: string; durationMs: number; error?: string; stopped?: boolean; at: string };
 
 export type ToolItem = Extract<Item, { kind: "tool" }>;
 
@@ -222,7 +222,7 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
         const prev = items[items.length - 1];
         const stopped = m.ao_interrupted || (prev?.kind === "notice" && prev.text === "Stopped.");
         const error = m.is_error && !stopped ? (m.errors?.join("\n") || m.result || `Ended with "${m.subtype}"`) : undefined;
-        items.push({ kind: "turn", key, durationMs: m.duration_ms ?? 0, error });
+        items.push({ kind: "turn", key, durationMs: m.duration_ms ?? 0, error, stopped: !!stopped, at: e.at });
       } else if (m.type === "system" && m.subtype === "local_command_output") {
         items.push({ kind: "output", key, text: m.content ?? "" });
       } else if (m.type === "system" && m.subtype === "compact_boundary") {

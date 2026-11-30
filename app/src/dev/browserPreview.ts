@@ -207,6 +207,18 @@ let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" = "unc
     gitState = state;
     return `git state: ${state} (refocus the window to read it)`;
   },
+  // A reply that arrives whole (no streaming), in that task's first chat: __preview.reply("PAY-377", "Hi")
+  reply(titleStart: string, text: string) {
+    const t = tasks.find((x) => x.title.startsWith(titleStart));
+    const c = t && chats.find((x) => x.taskId === t.id);
+    if (!c) return "no chat";
+    const log = histories.get(c.id) ?? [];
+    histories.set(c.id, log);
+    const entry = { seq: (log[log.length - 1]?.seq ?? 0) + 1, at: new Date().toISOString(), kind: "sdk", data: { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text }] } } } as ChatEntry;
+    log.push(entry);
+    void emit("daemon-event", { event: "chat", chatId: c.id, entry });
+    return `replied in ${c.id}`;
+  },
   finish(titleStart: string) {
     const t = tasks.find((x) => x.title.startsWith(titleStart));
     const c = t && chats.find((x) => x.taskId === t.id && x.status === "running");
@@ -450,10 +462,57 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       if (c) {
         c.status = "running";
         changed();
+        // The message, then a reply streamed a word or two at a time (as the SDK sends
+        // it), then its stored copy: to see how a reply appears as it's written.
+        const chatId = c.id;
+        const log = histories.get(chatId) ?? [];
+        histories.set(chatId, log);
+        const add = (kind: ChatEntry["kind"], data: unknown) => {
+          const entry = { seq: (log[log.length - 1]?.seq ?? 0) + 1, at: new Date().toISOString(), kind, data } as ChatEntry;
+          log.push(entry);
+          void emit("daemon-event", { event: "chat", chatId, entry });
+        };
+        const stream = (e: Record<string, unknown>) => void emit("daemon-event", { event: "chatStream", chatId, stream: e });
+        add("user", { text: String(p.text) });
+        const reply =
+          "Here's what changed, and why it fixes the total.\n\n" +
+          "The basket added up each line's **price**, but never multiplied it by the quantity, so two of the same item counted once. " +
+          "I changed `checkout.ts` to multiply first, then round once at the end, which also stops a cent going missing on big baskets.\n\n" +
+          "What I checked:\n\n- one item, quantity 3: total is 3 × the price\n- a mix of items with discounts\n- an empty basket still shows $0.00\n\n" +
+          "The fix:\n\n```ts\nconst total = items.reduce((s, i) => s + i.price * i.quantity, 0);\nreturn Math.round(total * 100) / 100;\n```\n\n" +
+          "Run the tests:\n\n```bash\nnpm test -- checkout   # 12 passed\n```\n\nOr check it in Python:\n\n```python\ndef total(items):\n    return round(sum(i[\"price\"] * i[\"qty\"] for i in items), 2)\n```\n\n" +
+          "Here's a note you could send the team:\n\n" +
+          "> The checkout total now counts quantities properly. Two of the same item used to be charged once; that's fixed and rounding happens once at the end.\n\n" +
+          "Want me to add a test for the quantity case so it can't come back?";
+        const pieces = reply.match(/\S+\s*/g) ?? [];
+        const thought = "The user wants to know why the total was off. Checking how the basket sums each line, then whether rounding happens per line or once.";
+        const started = Date.now();
+        let t = 600;
+        // First a thought (about 3 s), then the reply.
         setTimeout(() => {
+          stream({ type: "message_start" });
+          stream({ type: "content_block_start", index: 0, content_block: { type: "thinking" } });
+        }, t);
+        for (const w of thought.match(/\S+\s*/g) ?? []) {
+          t += 120;
+          setTimeout(() => stream({ type: "content_block_delta", index: 0, delta: { type: "thinking_delta", thinking: w } }), t);
+        }
+        t += 300;
+        setTimeout(() => {
+          stream({ type: "content_block_stop", index: 0 });
+          stream({ type: "content_block_start", index: 1, content_block: { type: "text" } });
+        }, t);
+        for (const w of pieces) {
+          t += 25 + Math.random() * 40;
+          setTimeout(() => stream({ type: "content_block_delta", index: 1, delta: { type: "text_delta", text: w } }), t);
+        }
+        setTimeout(() => {
+          stream({ type: "content_block_stop", index: 1 });
+          add("sdk", { type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "thinking", thinking: thought }, { type: "text", text: reply }] } });
+          add("sdk", { type: "result", subtype: "success", is_error: false, duration_ms: Date.now() - started });
           c.status = "idle";
           changed();
-        }, 4000);
+        }, t + 200);
       }
       return null;
     }

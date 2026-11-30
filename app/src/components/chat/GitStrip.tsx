@@ -155,7 +155,8 @@ export function GitStrip({
   ) : null;
 
   return (
-    <div className="mt-4">
+    // Appears (fading and rising into place) once the task has something in git.
+    <div className="mt-4 duration-300 ease-out animate-in fade-in-0 slide-in-from-bottom-2">
       {/* Hidden: a small button in its place brings it back. */}
       <Reveal shown={hidden}>
         <div className="flex justify-end">

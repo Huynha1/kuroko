@@ -49,6 +49,8 @@ import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
+import { useCopyFeedback } from "@/components/chat/CopyFeedback";
+import { formatDuration, formatElapsed, formatWhen, rememberThought, thoughtTime, useElapsed } from "@/lib/duration";
 import type { ApprovalDecision, ApprovalRequest, Chat, ChatCommand, Repo, Task } from "@/types";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -89,6 +91,19 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // Replies that arrive while the chat is open fade in (ones there on opening don't).
+  // A reply that streamed in live was already showing, so its stored copy doesn't.
+  const seen = useRef<{ chatId: string; keys: Set<string>; fresh: Set<string> } | null>(null);
+  const hadLiveText = useRef(false);
+  if (chat && loaded && seen.current?.chatId !== chat.id) seen.current = { chatId: chat.id, keys: new Set(items.map((i) => i.key)), fresh: new Set() };
+  if (seen.current?.chatId === chat?.id) {
+    for (const i of items) {
+      if (seen.current!.keys.has(i.key)) continue;
+      seen.current!.keys.add(i.key);
+      if (i.kind === "text" && !hadLiveText.current) seen.current!.fresh.add(i.key);
+    }
+  }
+  hadLiveText.current = live.some((b) => b.type === "text" && !!b.text);
   // Shared with every card below; kept stable so streaming doesn't redraw them.
   const backgroundActive = (current?.backgroundTasks ?? 0) > 0;
   const subagents = useMemo(
@@ -287,6 +302,11 @@ export function ChatView({
 
   const empty = loaded && entries.length === 0;
   const streamingText = live.some((b) => b.type === "text" && !b.done && b.text);
+  // When the current turn began: your last message (for "Working for 12s").
+  const turnStart = useMemo(() => {
+    for (let i = entries.length - 1; i >= 0; i--) if (entries[i].kind === "user") return Date.parse(entries[i].at);
+    return null;
+  }, [entries]);
 
   return (
     <div ref={root} className="relative flex h-full flex-col bg-background">
@@ -321,6 +341,7 @@ export function ChatView({
                   key={item.key}
                   chatId={chat?.id ?? ""}
                   item={item}
+                  appear={!!seen.current?.fresh.has(item.key)}
                   root={task.folderPath}
                   busy={busy}
                   pending={item.kind === "tool" ? waiting.find((w) => w.toolUseId === item.toolUseId) : undefined}
@@ -343,7 +364,7 @@ export function ChatView({
               {live.map((b) => (
                 <LivePart key={b.index} block={b} />
               ))}
-              {status === "running" && !streamingText && <Working />}
+              {status === "running" && !streamingText && <Working since={turnStart} />}
               {status !== "running" && status !== "queued" && (current?.backgroundTasks ?? 0) > 0 && (
                 <Working label={`${current!.backgroundTasks} ${current!.backgroundTasks === 1 ? "subagent" : "subagents"} still working: Claude picks up their reports when they finish`} />
               )}
@@ -410,6 +431,7 @@ export function ChatView({
 const TimelineItem = memo(function TimelineItem({
   chatId,
   item,
+  appear,
   root,
   busy,
   pending,
@@ -417,6 +439,8 @@ const TimelineItem = memo(function TimelineItem({
 }: {
   chatId: string;
   item: Item;
+  /** New since the chat opened (and not streamed in live): fades in. */
+  appear?: boolean;
   root: string;
   busy: boolean;
   pending?: ApprovalRequest;
@@ -429,23 +453,15 @@ const TimelineItem = memo(function TimelineItem({
           {/* Files the text doesn't point to show above it; tagged ones show inline. */}
           <MessageFiles chatId={chatId} files={item.attachments.filter((a) => !a.label || !item.text.includes(`[${a.label}]`))} />
           {item.text.trim() && (
-            <div className="group/msg flex w-full items-center justify-end gap-1">
-              <CopyButton text={item.text} label="Copy message" className="opacity-0 transition-opacity group-hover/msg:opacity-100" />
-              <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                <TextWithRefs chatId={chatId} text={item.text} files={item.attachments} />
-              </div>
-            </div>
+            <UserBubble text={item.text}>
+              <TextWithRefs chatId={chatId} text={item.text} files={item.attachments} />
+            </UserBubble>
           )}
         </div>
       );
     case "text":
       return (
-        <div className="group/msg">
-          <Markdown text={item.text} />
-          <div className="mt-1 flex h-6 transform-gpu opacity-0 transition-opacity group-hover/msg:opacity-100">
-            <CopyButton text={item.text} label="Copy reply (Markdown)" className="-ml-1.5" />
-          </div>
-        </div>
+        <Reply text={item.text} appear={appear} />
       );
     case "thinking":
       return <Thinking text={item.text} />;
@@ -469,7 +485,18 @@ const TimelineItem = memo(function TimelineItem({
     case "notice":
       return <Notice tone={item.tone}>{item.text}</Notice>;
     case "turn":
-      return item.error ? <Notice tone="error">{item.error}</Notice> : null;
+      // How long the turn took (the SDK's own timing) and when it ended: "1m 3s · 12:41 pm".
+      return (
+        <>
+          {item.error && <Notice tone="error">{item.error}</Notice>}
+          {item.durationMs > 0 && (
+            <div className="text-xs text-muted-foreground/80 tabular-nums" title={new Date(item.at).toLocaleString()}>
+              {item.stopped ? `Stopped after ${formatDuration(item.durationMs)}` : formatDuration(item.durationMs)}
+              {formatWhen(item.at) && <span className="text-muted-foreground/60"> · {formatWhen(item.at)}</span>}
+            </div>
+          )}
+        </>
+      );
   }
 });
 
@@ -486,29 +513,137 @@ function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNod
   );
 }
 
-function Working({ label = "Working…" }: { label?: string }) {
+/** Claude is busy. With `since` (when the turn began): "Working for 12s", counting up. */
+function Working({ label, since }: { label?: string; since?: number | null }) {
+  const elapsed = useElapsed(since ?? null);
   return (
-    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground duration-300 animate-in fade-in-0">
+    <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground tabular-nums duration-300 animate-in fade-in-0">
       <Loader2 className="size-3.5 animate-spin" />
-      {label}
+      {label ?? (since != null ? `Working for ${formatElapsed(elapsed)}` : "Working…")}
     </div>
   );
 }
 
 function LivePart({ block }: { block: LiveBlock }) {
-  if (block.type === "text") return block.text ? <Markdown text={block.text} /> : null;
-  if (block.type === "thinking") return <Thinking text={block.text} live />;
+  if (block.type === "text") return block.text ? <LiveText text={block.text} done={block.done} /> : null;
+  if (block.type === "thinking") return <LiveThinking text={block.text} done={block.done} />;
   return null; // a tool call being written: its card appears once it's complete
 }
 
-function Thinking({ text, live }: { text: string; live?: boolean }) {
+/** Your message, in its bubble, with a copy button beside it (copying shows what it took). */
+export function UserBubble({ text, children }: { text: string; children: ReactNode }) {
+  const copy = useCopyFeedback();
+  return (
+    <div className="group/msg flex w-full items-center justify-end gap-1">
+      <span {...copy.aimProps} className="flex">
+        <CopyButton text={text} label="Copy message" onCopied={copy.onCopied} className="opacity-0 transition-opacity group-hover/msg:opacity-100" />
+      </span>
+      <div className={cn("max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]", copy.edge)}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+/** A tool's output in its card, with a copy button in the corner. */
+function ToolOutput({ text, isError }: { text: string; isError?: boolean }) {
+  const copy = useCopyFeedback();
+  return (
+    <div className="group/out relative">
+      <pre
+        className={cn(
+          "max-h-64 overflow-auto rounded border bg-background/60 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words transition-colors duration-200",
+          isError && "border-destructive/40 text-red-300",
+          copy.aiming && "border-sky-500/70",
+          copy.pulse,
+        )}
+      >
+        {clip(text, 6000) || "(no output)"}
+      </pre>
+      <div {...copy.aimProps} className="absolute top-1 right-1">
+        <CopyButton
+          text={text}
+          label="Copy output"
+          onCopied={copy.onCopied}
+          className="bg-background/80 opacity-0 backdrop-blur transition-opacity group-hover/out:opacity-100"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** A finished reply, with its copy button below (copying shows what it took, like quotes and code). */
+export function Reply({ text, appear, children, copyable = true }: { text: string; appear?: boolean; children?: ReactNode; copyable?: boolean }) {
+  const copy = useCopyFeedback("-inset-x-3 -inset-y-2");
+  return (
+    <div className={cn("group/msg", appear && "duration-300 ease-out animate-in fade-in-0 slide-in-from-bottom-1")}>
+      <div className="relative">
+        {children ? (
+          <div className={cn("space-y-3", copy.aiming && "copy-aim")}>{children}</div>
+        ) : (
+          <Markdown text={text} className={cn("transition-colors duration-200", copy.aiming && "text-foreground")} />
+        )}
+        {copy.flash}
+      </div>
+      {copyable && (
+        <div className="mt-1 flex h-6 transform-gpu opacity-0 transition-opacity group-hover/msg:opacity-100">
+          <span {...copy.aimProps} className="-ml-1.5 flex">
+            <CopyButton text={text} label="Copy reply (Markdown)" onCopied={copy.onCopied} />
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A reply being written. Rather than word by word as it streams, its text is revealed
+ * in small chunks a few times a second (always ending on a whole word), and each chunk
+ * fades softly in. Text already showing never changes.
+ */
+function LiveText({ text, done }: { text: string; done: boolean }) {
+  const [view, setView] = useState<{ upto: number; bounds: number[] }>(() => ({ upto: wordEnd(text, done), bounds: [0] }));
+  const latest = useRef({ text, done });
+  latest.current = { text, done };
+  useEffect(() => {
+    const id = setInterval(() => {
+      setView((v) => {
+        const upto = wordEnd(latest.current.text, latest.current.done);
+        return upto > v.upto ? { upto, bounds: [...v.bounds, v.upto] } : v;
+      });
+    }, 250);
+    return () => clearInterval(id);
+  }, []);
+  return <Markdown text={text.slice(0, view.upto)} chunks={view.bounds} />;
+}
+
+/** Where the text's last whole word ends (all of it once the block is finished). */
+function wordEnd(text: string, done: boolean): number {
+  if (done) return text.length;
+  const m = /\s\S*$/.exec(text);
+  return m ? m.index : 0;
+}
+
+/** A thought being written: "Thinking 6s", counting up; its time is kept for "Thought for 6s". */
+function LiveThinking({ text, done }: { text: string; done: boolean }) {
+  const [start] = useState(() => Date.now());
+  const elapsed = useElapsed(done ? null : start);
+  useEffect(() => {
+    if (done && text.trim()) rememberThought(text, Date.now() - start);
+  }, [done, text, start]);
+  return <Thinking text={text} live={!done} label={done ? undefined : `Thinking ${formatElapsed(elapsed)}`} />;
+}
+
+function Thinking({ text, live, label: liveLabel }: { text: string; live?: boolean; label?: string }) {
   const [open, setOpen] = useState(false);
+  const took = live ? undefined : thoughtTime(text);
+  const label = liveLabel ?? (live ? "Thinking…" : took != null ? `Thought for ${formatDuration(took)}` : "Thought");
   // No text to show (the model's thinking came without it): a label, not a dropdown.
   if (!text.trim()) {
     return (
       <div className="flex items-center gap-1.5 py-0.5 pl-5 text-xs text-muted-foreground" title="Claude thought here; the thinking itself wasn't sent">
         <Brain className="size-3.5" />
-        {live ? "Thinking…" : "Thought"}
+        <span className="tabular-nums">{label}</span>
       </div>
     );
   }
@@ -517,7 +652,7 @@ function Thinking({ text, live }: { text: string; live?: boolean }) {
       <button onClick={() => setOpen(!open)} className="flex items-center gap-1.5 py-0.5 hover:text-foreground">
         <ChevronRight className={cn("size-3.5 transition-transform duration-150", open && "rotate-90")} />
         <Brain className="size-3.5" />
-        {live ? "Thinking…" : "Thought"}
+        <span className="tabular-nums">{label}</span>
       </button>
       {/* Under the arrow, lined up with the label; trimmed so the line ends with the text. */}
       {open && <div className="mt-1 ml-[7px] border-l border-border/70 pl-[19px] leading-relaxed whitespace-pre-wrap duration-150 animate-in fade-in-0">{text.trim()}</div>}
@@ -613,21 +748,7 @@ function ToolCard({
         <div className="space-y-2 border-t px-3 py-2.5 duration-150 animate-in fade-in-0">
           <ToolInput name={item.name} input={item.input} />
           {item.result && (
-            <div className="group/out relative">
-            <CopyButton
-              text={item.result.text}
-              label="Copy output"
-              className="absolute top-1 right-1 bg-background/80 opacity-0 backdrop-blur transition-opacity group-hover/out:opacity-100"
-            />
-            <pre
-              className={cn(
-                "max-h-64 overflow-auto rounded border bg-background/60 p-2 font-mono text-[11px] leading-relaxed whitespace-pre-wrap break-words",
-                item.result.isError && "border-destructive/40 text-red-300",
-              )}
-            >
-              {clip(item.result.text, 6000) || "(no output)"}
-            </pre>
-            </div>
+            <ToolOutput text={item.result.text} isError={item.result.isError} />
           )}
           {denied && item.approval?.message && <p className="text-muted-foreground">Declined: {item.approval.message}</p>}
         </div>

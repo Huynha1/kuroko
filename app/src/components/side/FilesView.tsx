@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { ChevronRight, File, Folder, FolderOpen, FolderTree, Loader2, RefreshCw } from "lucide-react";
-import { CopyButton } from "@/components/chat/CopyButton";
+import { CopyText } from "@/components/chat/CopyFeedback";
 import { daemon, errorText } from "@/lib/daemon";
 import { EditorButton } from "@/components/EditorButton";
 import { TOOLBAR_BUTTON } from "@/lib/tabStyle";
@@ -153,11 +153,12 @@ export function FilesView({ taskId, active }: { taskId: string; active: boolean 
         {selected ? (
           <>
             <div className="group/path flex h-9 shrink-0 items-center gap-2 border-b px-3 text-xs">
-              <span className="min-w-0 flex-1 truncate font-mono" title={selected}>
-                {selected}
+              <span className="flex min-w-0 flex-1">
+                <CopyText text={selected} label="Copy path" className="font-mono">
+                  <span title={selected}>{selected}</span>
+                </CopyText>
               </span>
               {content && <span className="shrink-0 text-muted-foreground tabular-nums">{formatSize(content.size)}</span>}
-              <CopyButton text={selected} label="Copy path" className="shrink-0" />
               <EditorButton open={() => daemon.openInEditor(taskId, selected)} />
             </div>
             <div className="min-h-0 flex-1 overflow-auto overscroll-contain bg-[#09090b]">

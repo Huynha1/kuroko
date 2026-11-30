@@ -15,6 +15,7 @@ import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { RemoveTaskDialog } from "@/components/RemoveTaskDialog";
 import { CompleteTaskDialog } from "@/components/CompleteTaskDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
+import { useOrderedProjects } from "@/lib/projectOrder";
 import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
@@ -44,11 +45,33 @@ function animateSidebar() {
   sidebarAnimationTimer = setTimeout(() => root.classList.remove("sidebar-animating"), 260);
 }
 
+const SELECTION_KEY = "kuroko.selection";
+
+/** The task, repo or project open last time (checked against what still exists once loaded). */
+function loadSelection(): Selection {
+  try {
+    const v = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "null");
+    return v && (v.kind === "task" || v.kind === "repo" || v.kind === "project") && typeof v.id === "string" ? v : null;
+  } catch {
+    return null;
+  }
+}
+
 export default function App() {
-  const { projects, repos, tasks, chats, approvals, naming, connection, error: connectionError, settings: agentSettings, account } = useDaemonState();
+  const { projects: unordered, repos, tasks, chats, approvals, naming, connection, error: connectionError, settings: agentSettings, account } = useDaemonState();
+  // In the user's order (dragged in the sidebar) or A to Z, everywhere they're listed.
+  const projects = useOrderedProjects(unordered);
   // A chat that replies while you're elsewhere is marked unread, with a chime.
   useUnreadWatcher(chats);
-  const [selection, setSelection] = useState<Selection>(null);
+  // What's open survives reloading the interface (⌘⇧R) and restarting the app.
+  const [selection, setSelection] = useState<Selection>(loadSelection);
+  useEffect(() => {
+    try {
+      localStorage.setItem(SELECTION_KEY, JSON.stringify(selection));
+    } catch {
+      // only remembered until the next reload
+    }
+  }, [selection]);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);
   const [newProjectOpen, setNewProjectOpen] = useState(false);

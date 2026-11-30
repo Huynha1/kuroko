@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
 import { NO_PROJECT, isShown, singleProject } from "@/lib/projectFilter";
+import { moveProject, useProjectSort } from "@/lib/projectOrder";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ProjectPicker } from "@/components/ProjectPicker";
@@ -170,6 +171,57 @@ export function Sidebar({
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   };
+  // Dragging a project's heading moves the project (its order is kept on this Mac).
+  // Off while projects are sorted A to Z, and while searching (not every group shows).
+  const projectSort = useProjectSort();
+  const [movingProject, setMovingProject] = useState<Project | null>(null);
+  /** Where it would land: before the shown group with this index (the count: after the last). */
+  const [projectSlot, setProjectSlot] = useState<number | null>(null);
+  const startProjectDrag = (e: React.PointerEvent, project: Project, groups: Project[]) => {
+    if (e.button !== 0 || projectSort === "alphabetical" || q) return;
+    const from = { x: e.clientX, y: e.clientY };
+    const at = groups.findIndex((p) => p.id === project.id);
+    let moving = false;
+    let slot: number | null = null;
+    const move = (ev: PointerEvent) => {
+      if (!moving && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 5) return;
+      if (!moving) {
+        moving = true;
+        setMovingProject(project);
+        document.documentElement.classList.add("no-select");
+      }
+      setDragAt({ x: ev.clientX, y: ev.clientY });
+      const rects = [...document.querySelectorAll<HTMLElement>("[data-project-group]")].map((el) => el.getBoundingClientRect());
+      // Above the middle of a group's heading: before that group.
+      let i = rects.findIndex((r) => ev.clientY < r.top + 14);
+      if (i === -1) i = rects.length;
+      // Before or just after itself changes nothing: no line.
+      slot = i === at || i === at + 1 ? null : i;
+      setProjectSlot(slot);
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      if (!moving) return;
+      document.documentElement.classList.remove("no-select");
+      const swallow = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      setMovingProject(null);
+      setProjectSlot(null);
+      setDragAt(null);
+      if (slot == null) return;
+      // Place it among all projects (some may be filtered out): before the group it was
+      // dropped above, or just after the last shown one.
+      const rest = projects.filter((p) => p.id !== project.id);
+      const index = slot < groups.length ? rest.findIndex((p) => p.id === groups[slot!].id) : rest.findIndex((p) => p.id === groups[groups.length - 1].id) + 1;
+      moveProject(projects, project.id, index);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
+  const slotLine = <div className="pointer-events-none -my-1 h-0.5 rounded-full bg-sky-500 duration-100 animate-in fade-in-0" />;
+
   const dropZone = (projectId: string | null) => {
     const key = projectId ?? "none";
     return {
@@ -210,8 +262,22 @@ export function Sidebar({
   };
 
   // Urgent tasks first, then by what needs attention.
+  // Tasks that notified you (a reply you haven't seen) go to the top of their group.
+  // Opening one marks it read: it keeps its place while it's open, so it doesn't jump
+  // away under the pointer, and settles back once you move to another task.
+  const unread = useUnread();
+  const unreadTasks = new Set(chats.filter((c) => unread.has(c.id)).map((c) => c.taskId));
+  const openTaskId = selection?.kind === "task" ? selection.id : null;
+  // Decided on the render the task opens, before anything marks it read.
+  const held = useRef<{ open: string | null; top: boolean }>({ open: null, top: false });
+  if (held.current.open !== openTaskId) held.current = { open: openTaskId, top: !!openTaskId && unreadTasks.has(openTaskId) };
+  const notified = (t: Task) => unreadTasks.has(t.id) || (held.current.top && held.current.open === t.id);
+
+  // Then urgent tasks, then by what needs attention.
   const byStatus = (a: Task, b: Task) =>
-    Number(b.urgent) - Number(a.urgent) || STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
+    Number(notified(b)) - Number(notified(a)) ||
+    Number(b.urgent) - Number(a.urgent) ||
+    STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
 
   // Several projects shown: one group per project (then tasks without one), most
   // urgent first. Just one project, or only "No project": grouped by status.
@@ -229,7 +295,6 @@ export function Sidebar({
         (g) => g.tasks.length > 0,
       );
 
-  const unread = useUnread();
 
   /** What a task waiting on you is waiting for: a question, a plan, or an approval. */
   const waitOf = (task: Task) =>
@@ -432,6 +497,15 @@ export function Sidebar({
             )}
 
             {/* The task being dragged, following the pointer. */}
+            {movingProject && dragAt && (
+              <div
+                className="pointer-events-none fixed z-50 flex max-w-56 items-center gap-1.5 truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
+                style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
+              >
+                <ItemIcon icon={movingProject.icon} color={movingProject.color} className="size-3" />
+                <span className="truncate">{movingProject.title}</span>
+              </div>
+            )}
             {dragged && dragAt && (
               <div
                 className="pointer-events-none fixed z-50 max-w-56 truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
@@ -443,10 +517,16 @@ export function Sidebar({
 
             {/* All tasks: grouped by project */}
             <div className="space-y-2">
-              {projectGroups.map(({ project, tasks: groupTasks }) => {
+              {projectGroups.map(({ project, tasks: groupTasks }, groupIndex) => {
                 const isCollapsed = collapsed.has(project.id) && !q; // searching shows every match
                 return (
-                  <div key={project.id} {...dropZone(project.id)}>
+                  <Fragment key={project.id}>
+                  {projectSlot === groupIndex && slotLine}
+                  <div
+                    data-project-group
+                    {...dropZone(project.id)}
+                    className={cn(movingProject?.id === project.id && "opacity-40")}
+                  >
                     <ProjectMenu
                       project={project}
                       taskCount={allTasks.filter((t) => t.projectId === project.id).length}
@@ -458,6 +538,7 @@ export function Sidebar({
                       onError={onError}
                     >
                       <div
+                        onPointerDown={(e) => startProjectDrag(e, project, projectGroups.map((g) => g.project))}
                         className={cn(
                           "group flex h-7 items-center gap-1 rounded-md pr-1 pl-1 text-xs font-medium text-muted-foreground transition-colors hover:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
                           selection?.kind === "project" && selection.id === project.id && "bg-sidebar-accent text-foreground",
@@ -499,8 +580,10 @@ export function Sidebar({
                       </ul>
                     )}
                   </div>
+                  </Fragment>
                 );
               })}
+              {projectSlot === projectGroups.length && slotLine}
 
               {/* While a task in a project is dragged, this is where it goes to leave it. */}
               {(looseTasks.length > 0 || (dragged?.projectId && projectGroups.length > 0)) && (

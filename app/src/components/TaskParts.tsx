@@ -1,11 +1,9 @@
+import { CopyText } from "@/components/chat/CopyFeedback";
 import { useEffect, useState } from "react";
 import {
-  Check,
   CircleAlert,
-  Clock,
   Loader2,
   CircleCheck,
-  Copy,
   FolderGit2,
   Layers,
   MessageSquare,
@@ -133,18 +131,11 @@ export function TaskHeader({
       </Select>
       <span className="shrink-0 text-muted-foreground/50">/</span>
 
-      {/* Only while something's happening (the same icons as the tabs and sidebar); nothing when idle. */}
+      {/* Only when it needs you: waiting on you, or an error. Working shows on the chat
+          tab and in the sidebar already. */}
       {wait ? (
         <span title={WAIT[wait].label} className="flex shrink-0 items-center pl-1">
           <WaitIcon kind={wait} />
-        </span>
-      ) : task.status === "running" ? (
-        <span title="Working" className="flex shrink-0 items-center pl-1">
-          <Loader2 className="size-3.5 animate-spin text-sky-400" />
-        </span>
-      ) : task.status === "queued" ? (
-        <span title="Waiting for a free slot" className="flex shrink-0 items-center pl-1">
-          <Clock className="size-3.5 text-sky-400/70" />
         </span>
       ) : task.status === "error" ? (
         <span title="An agent hit an error" className="flex shrink-0 items-center pl-1">
@@ -368,28 +359,12 @@ export function TaskDetails({ task }: { task: Task }) {
         ))}
         <dt className="text-muted-foreground">Attach</dt>
         <dd className="flex min-w-0 items-center gap-2">
-          <code className="truncate font-mono text-xs">{attachCommand(task)}</code>
-          <CopyButton text={attachCommand(task)} />
+          <CopyText text={attachCommand(task)} label="Copy command" className="font-mono text-xs">
+            <code>{attachCommand(task)}</code>
+          </CopyText>
         </dd>
       </dl>
     </div>
   );
 }
 
-function CopyButton({ text }: { text: string }) {
-  const [copied, setCopied] = useState(false);
-  return (
-    <button
-      className="shrink-0 text-muted-foreground hover:text-foreground"
-      title="Copy"
-      onClick={() => {
-        navigator.clipboard.writeText(text).then(() => {
-          setCopied(true);
-          setTimeout(() => setCopied(false), 1500);
-        });
-      }}
-    >
-      {copied ? <Check className="size-3.5 text-emerald-500" /> : <Copy className="size-3.5" />}
-    </button>
-  );
-}

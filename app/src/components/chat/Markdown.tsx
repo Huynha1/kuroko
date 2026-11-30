@@ -1,5 +1,9 @@
 import { memo, useRef, type ReactNode } from "react";
 import { CopyButton } from "@/components/chat/CopyButton";
+import { useCopyFeedback } from "@/components/chat/CopyFeedback";
+import { Code2 } from "lucide-react";
+import { languageName, resolveLang, useHighlighted } from "@/lib/highlight";
+import { iconColor, languageIcon } from "@/lib/languageIcons";
 import ReactMarkdown, { type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -46,16 +50,17 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
 // Styled by hand (no typography plugin): compact, readable in a narrow pane.
 const COMPONENTS: Components = {
   p: ({ children }) => <p className="my-2 leading-relaxed first:mt-0 last:mb-0">{children}</p>,
-  h1: ({ children }) => <h1 className="mt-4 mb-2 text-base font-semibold first:mt-0">{children}</h1>,
-  h2: ({ children }) => <h2 className="mt-4 mb-2 text-[15px] font-semibold first:mt-0">{children}</h2>,
-  h3: ({ children }) => <h3 className="mt-3 mb-1.5 text-sm font-semibold first:mt-0">{children}</h3>,
+  h1: ({ children }) => <h1 className="mt-4 mb-2 text-base font-semibold text-foreground first:mt-0">{children}</h1>,
+  h2: ({ children }) => <h2 className="mt-4 mb-2 text-[15px] font-semibold text-foreground first:mt-0">{children}</h2>,
+  h3: ({ children }) => <h3 className="mt-3 mb-1.5 text-sm font-semibold text-foreground first:mt-0">{children}</h3>,
+  strong: ({ children }) => <strong className="font-semibold text-foreground">{children}</strong>,
   ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-5">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 pl-5">{children}</ol>,
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-  blockquote: ({ children }) => <blockquote className="my-2 border-l-2 pl-3 text-muted-foreground">{children}</blockquote>,
+  blockquote: ({ children }) => <Quote>{children}</Quote>,
   hr: () => <hr className="my-4 border-border" />,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
-  pre: ({ children }) => <CodeBlock>{children}</CodeBlock>,
+  pre: ({ node }) => <CodeBlock node={node as HastNode | undefined} />,
   code: ({ className, children }) =>
     // Fenced blocks get a language class and sit inside <pre>; inline code doesn't.
     className ? (
@@ -76,27 +81,152 @@ const COMPONENTS: Components = {
   td: ({ children }) => <td className="border-b border-border/50 px-3 py-2 align-top leading-relaxed">{children}</td>,
 };
 
-/** A fenced code block, with a copy button in its corner. */
-function CodeBlock({ children }: { children?: ReactNode }) {
-  const ref = useRef<HTMLPreElement>(null);
+/**
+ * A quote block, with a copy button in its corner. Claude puts a draft the user will
+ * send (a message, an email, a description) in one, so the button copies just that
+ * text, without the lines around it.
+ */
+function Quote({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLQuoteElement>(null);
+  const copy = useCopyFeedback();
   return (
-    <div className="group/code relative my-2">
-      <pre ref={ref} className="overflow-x-auto rounded-md border bg-muted/40 p-3 pr-10 font-mono text-xs leading-relaxed">
+    <div className="group/quote relative my-2">
+      <blockquote
+        ref={ref}
+        className={cn(
+          "border-l-2 pr-9 pl-3 text-muted-foreground transition-colors duration-200",
+          copy.aiming && "border-sky-500/70 text-foreground/90",
+        )}
+      >
         {children}
-      </pre>
-      <CopyButton
-        getText={() => ref.current?.innerText.replace(/\n$/, "") ?? ""}
-        label="Copy code"
-        className="absolute top-1.5 right-1.5 bg-background/80 opacity-0 backdrop-blur transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100"
-      />
+      </blockquote>
+      {copy.flash}
+      <div {...copy.aimProps} className="absolute top-0 right-0">
+        <CopyButton
+          getText={() => quoteText(ref.current)}
+          label="Copy quote"
+          onCopied={copy.onCopied}
+          className="bg-background/80 opacity-0 backdrop-blur transition-opacity group-hover/quote:opacity-100 focus-visible:opacity-100"
+        />
+      </div>
     </div>
   );
 }
 
-export const Markdown = memo(function Markdown({ text, className }: { text: string; className?: string }) {
+/** A quote's text as the user would paste it: paragraphs a blank line apart, nothing trailing. */
+function quoteText(el: HTMLElement | null): string {
+  if (!el) return "";
+  return el.innerText.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** A fenced code block, with a copy button in its corner. */
+type HastNode = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] };
+
+/** A node's text, all of it (a streaming reply's chunks are spans inside it). */
+const nodeText = (n: HastNode | undefined): string => (!n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(nodeText).join(""));
+
+/**
+ * A fenced code block: a header with its language (logo and name) and a copy button,
+ * then the code in its language's colours (lib/highlight.ts). Plain until the grammar
+ * has loaded, and for languages it has none for.
+ */
+function CodeBlock({ node }: { node?: HastNode }) {
+  const codeNode = node?.children?.find((c) => c.tagName === "code");
+  const fence = ((codeNode?.properties?.className as string[] | undefined) ?? []).find((c) => c.startsWith("language-"))?.slice(9) ?? null;
+  const code = nodeText(codeNode).replace(/\n$/, "");
+  const lang = resolveLang(fence);
+  const tokens = useHighlighted(code, lang);
+  const icon = languageIcon(lang);
+  // Pointing at the copy button turns the block's border blue; copying makes that border
+  // pulse brighter and bolder, then fade back (no second outline round it).
+  const copy = useCopyFeedback();
   return (
-    <div className={cn("text-sm [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} components={COMPONENTS}>
+    <div
+      className={cn(
+        "group/code my-2 overflow-hidden rounded-md border bg-muted/40 transition-colors duration-200",
+        copy.aiming && "border-sky-500/70 bg-muted/60",
+        copy.pulse,
+      )}
+    >
+      <div className="flex h-7 items-center gap-1.5 border-b border-border/60 pr-1 pl-3 text-[11px] text-muted-foreground">
+        {icon ? (
+          <svg viewBox="0 0 24 24" className="size-3 shrink-0" fill={iconColor(icon) ?? "currentColor"} aria-hidden>
+            <path d={icon.path} />
+          </svg>
+        ) : (
+          fence && <Code2 className="size-3 shrink-0" />
+        )}
+        <span className="min-w-0 flex-1 truncate">{fence ? languageName(fence) : ""}</span>
+        <span {...copy.aimProps} className="flex">
+          <CopyButton
+            text={code}
+            label="Copy code"
+            onCopied={copy.onCopied}
+            className="size-5 opacity-0 transition-opacity group-hover/code:opacity-100 focus-visible:opacity-100"
+          />
+        </span>
+      </div>
+      <pre className="overflow-x-auto p-3 font-mono text-xs leading-relaxed">
+        <code>
+          {tokens
+            ? tokens.map((line, i) => (
+                <span key={i}>
+                  {line.map((t, j) => (
+                    <span key={j} style={{ color: t.color, fontStyle: t.fontStyle === 1 ? "italic" : undefined }}>
+                      {t.content}
+                    </span>
+                  ))}
+                  {i < tokens.length - 1 ? "\n" : null}
+                </span>
+              ))
+            : code}
+        </code>
+      </pre>
+    </div>
+  );
+}
+
+/**
+ * For a reply being written: wraps the text in pieces, one per revealed chunk, each in
+ * a span that fades in once when it appears (index.css, .reply-fresh). `bounds` are
+ * where each chunk starts in the Markdown source; earlier pieces keep their place, so
+ * only the newest one animates.
+ */
+function rehypeChunks(bounds: number[]) {
+  type Node = { type: string; value?: string; children?: Node[]; position?: { start: { offset?: number }; end: { offset?: number } }; tagName?: string; properties?: Record<string, unknown> };
+  const piece = (value: string): Node => ({ type: "element", tagName: "span", properties: { className: ["reply-fresh"] }, children: [{ type: "text", value }] });
+  return () => (tree: Node) => {
+    const walk = (node: Node) => {
+      if (!node.children) return;
+      const out: Node[] = [];
+      for (const child of node.children) {
+        const start = child.position?.start.offset;
+        if (child.type !== "text" || start == null || !child.value) {
+          walk(child);
+          out.push(child);
+          continue;
+        }
+        // Cut this text where chunks begin inside it.
+        const value = child.value;
+        const cuts = bounds.map((b) => b - start).filter((c) => c > 0 && c < value.length);
+        let from = 0;
+        for (const c of [...cuts, value.length]) {
+          out.push(piece(value.slice(from, c)));
+          from = c;
+        }
+      }
+      node.children = out;
+    };
+    walk(tree);
+  };
+}
+
+export const Markdown = memo(function Markdown({ text, className, chunks }: { text: string; className?: string; chunks?: number[] }) {
+  return (
+    // Body text a touch softer than white (as T3 Code does): long replies are easier on
+    // the eyes, and headings and bold, at full white, stand out from it.
+    <div className={cn("md-body text-sm text-foreground/90 transition-colors duration-200 [overflow-wrap:anywhere]", className)}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={chunks ? [rehypeChunks(chunks)] : undefined} components={COMPONENTS}>
         {text}
       </ReactMarkdown>
     </div>

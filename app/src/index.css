@@ -123,6 +123,10 @@
     }
   body {
     @apply bg-background text-foreground;
+    /* macOS draws light text on a dark background heavier without this (subpixel
+       smoothing): thinner strokes read cleaner, as in native Mac apps. */
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
     }
   html {
     @apply font-sans;
@@ -178,6 +182,12 @@
   to { background-position: -50% 0; }
 }
 
+/* The conversation is set in the Mac's own font (San Francisco), lighter and more open
+   for long replies than the interface's Geist. Code stays monospace. */
+.chat-items {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif;
+}
+
 /* WebKit fills a selection's "gaps" (the empty space beside the lines) out to
    the nearest selection root, which was the whole scrolling pane. A positioned
    element is a selection root, so each message stops the fill at its own edges. */
@@ -207,6 +217,46 @@
 @keyframes pane-focus-flash {
   0%, 35% { opacity: 1; }
   100% { opacity: 0; }
+}
+
+/* A reply being written: each newly revealed chunk of text fades softly in, once
+   (ChatView's LiveText; Markdown's rehypeChunks wraps each chunk in one of these). */
+.reply-fresh {
+  animation: reply-fresh-in 400ms ease-out both;
+}
+@keyframes reply-fresh-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .reply-fresh { animation: none; }
+}
+
+/* A quote that was just copied: the same outline as a pane gaining focus, fading away. */
+.copied-flash {
+  animation: pane-focus-flash 900ms ease-out forwards;
+}
+
+/* A reply whose copy button is pointed at: its text goes full white (side chat replies,
+   made of several blocks; a main chat reply sets the class on its Markdown directly). */
+.copy-aim .md-body {
+  color: var(--color-foreground);
+}
+
+/* A code block that was just copied: its own border goes bright and bold, then fades
+   back (two names, alternated, so each copy restarts it). */
+.copied-pulse-a { animation: copied-pulse-a 900ms ease-out; }
+.copied-pulse-b { animation: copied-pulse-b 900ms ease-out; }
+@keyframes copied-pulse-a {
+  0%, 30% { border-color: var(--color-sky-400); box-shadow: 0 0 0 1px var(--color-sky-400); }
+  100% { box-shadow: 0 0 0 1px transparent; }
+}
+@keyframes copied-pulse-b {
+  0%, 30% { border-color: var(--color-sky-400); box-shadow: 0 0 0 1px var(--color-sky-400); }
+  100% { box-shadow: 0 0 0 1px transparent; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .copied-pulse-a, .copied-pulse-b { animation: none; }
 }
 
 /* Tabs scrolled out of view: the tab list fades out at that end, so it's clear there's more to scroll to. */

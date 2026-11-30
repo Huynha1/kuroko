@@ -7,6 +7,40 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Copy a quote:** quote blocks in Claude's replies have a copy button (on hover), so a
+  drafted message copies without the lines around it. Code blocks already had one.
+- **Arrange projects:** drag a project's name in the sidebar to move it; the order is
+  remembered and used everywhere projects are listed. Settings → Appearance → "Sort
+  projects A to Z" sorts them by name instead.
+- **How long things take**, as T3 Code shows it: "Working for 12s" counts up while
+  Claude works, "Thinking 6s" while it thinks (then "Thought for 6s"), and each turn
+  ends with how long it took and when ("1m 3s · 12:41 pm"; "Stopped after …" if you stopped it).
+- **Coloured code:** code blocks in replies are coloured for their language (with
+  Shiki, VS Code's grammars), with the language's logo and name in a header above the
+  code. Each language loads the first time it's needed.
+- **Tasks that notify you go to the top** of their project in the sidebar. One you
+  open keeps its place until you move to another task.
+
+### Changed
+- **Easier-to-read chats:** the conversation uses the Mac's own font (San Francisco),
+  body text is a softer off-white with headings and bold at full white, and text
+  everywhere is drawn thinner, as in native Mac apps.
+- **Copy feedback, everywhere:** pointing at any copy button highlights what it copies,
+  and copying makes it pulse (or, for a quote or a reply, flashes an outline round it).
+  That's quotes, code blocks, replies, your own messages, tool output, the side chat,
+  the Attach command, file paths and note links.
+- The task header no longer shows a spinner while Claude works (the chat tab and the
+  sidebar already do); it still shows when a task needs you or hit an error.
+- The git bar fades in when a task first has something in git.
+- **Smoother replies:** a reply being written appears a few words at a time, about four
+  times a second, each chunk fading softly in, instead of word by word. A reply that
+  arrives whole fades in too.
+
+### Fixed
+- Reloading the interface (⌘⇧R) or restarting the app reopens the task, repo or
+  project you had open, instead of always the newest task.
+
 ## v0.1.0 (2026-11-30)
 
 The first release.

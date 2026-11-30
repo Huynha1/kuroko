@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Link2, Loader2 } from "lucide-react";
 import { CopyButton } from "@/components/chat/CopyButton";
+import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { daemon, errorText } from "@/lib/daemon";
 import { findLinks, useOpenLink } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -160,17 +161,7 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
                 Links <span className="text-muted-foreground/60">· {unique.length}</span>
               </div>
               {unique.map((url) => (
-                <div key={url} className="group/link flex items-center gap-1 pr-2 pl-3 hover:bg-muted/50">
-                  <button
-                    onClick={() => openLink(url)}
-                    title={`Open ${url}`}
-                    className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-xs text-sky-400 hover:underline"
-                  >
-                    <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
-                    <span className="truncate">{url.replace(/^https?:\/\//, "")}</span>
-                  </button>
-                  <CopyButton text={url} label="Copy link" className="shrink-0 opacity-50 transition-opacity group-hover/link:opacity-100" />
-                </div>
+                <NoteLink key={url} url={url} onOpen={() => openLink(url)} />
               ))}
             </div>
           )}
@@ -194,4 +185,24 @@ function segments(text: string, links: { start: number; end: number }[]): { text
   }
   if (at < text.length) out.push({ text: text.slice(at), link: false });
   return out;
+}
+
+/** A link in the notes: click to open, with a copy button that shows what it took. */
+function NoteLink({ url, onOpen }: { url: string; onOpen: () => void }) {
+  const copy = useCopyFeedback();
+  return (
+    <div className="group/link flex items-center gap-1 pr-2 pl-3 hover:bg-muted/50">
+      <button
+        onClick={onOpen}
+        title={`Open ${url}`}
+        className="flex min-w-0 flex-1 items-center gap-2 py-1 text-left text-xs text-sky-400 hover:underline"
+      >
+        <Link2 className="size-3.5 shrink-0 text-muted-foreground" />
+        <span className={cn("truncate rounded px-1 -mx-1", copy.edge)}>{url.replace(/^https?:\/\//, "")}</span>
+      </button>
+      <span {...copy.aimProps} className="flex shrink-0">
+        <CopyButton text={url} label="Copy link" onCopied={copy.onCopied} className="opacity-50 transition-opacity group-hover/link:opacity-100" />
+      </span>
+    </div>
+  );
 }

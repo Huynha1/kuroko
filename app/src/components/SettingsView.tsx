@@ -6,6 +6,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, Settings } from "lucide-react";
 import { checkForUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
+import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { setStatusLine, useStatusLine } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
@@ -295,6 +296,7 @@ function Keys({ combo }: { combo: string }) {
 
 function AppearanceSection() {
   const sound = useSoundOn();
+  const projectSort = useProjectSort();
   return (
     <>
       <SectionTitle title="Appearance" />
@@ -305,6 +307,19 @@ function AppearanceSection() {
           value="On"
           note="Short, and never in your way. They turn off when macOS Reduce Motion is on (System Settings → Accessibility → Display)."
         />
+      </div>
+
+      <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Sidebar</h3>
+      <div className="rounded-lg border text-sm">
+        <div className="flex items-center gap-3 px-3 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div>Sort projects A to Z</div>
+            <p className="text-xs text-muted-foreground">
+              Off: projects stay in the order you drag them to (drag a project's name in the sidebar). New projects go at the end.
+            </p>
+          </div>
+          <Toggle on={projectSort === "alphabetical"} onChange={(on) => setProjectSort(on ? "alphabetical" : "manual")} label="Sort projects A to Z" />
+        </div>
       </div>
 
       <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Replies you haven't seen</h3>

@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ArrowUp, Eye, FileText, Globe, MessagesSquare, Search, Square, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/chat/Markdown";
-import { CopyButton } from "@/components/chat/CopyButton";
+import { Reply, UserBubble } from "@/components/chat/ChatView";
 import { ModelPicker, modelName } from "@/components/chat/ChatControls";
 import { askSide, setSideModel, stopSide, useSideChat, type SideBlock } from "@/lib/sidePanel";
 import { usePickerModels } from "@/lib/modelList";
@@ -127,28 +127,18 @@ export function SideChat({
             {state.messages.map((m, i) =>
               m.role === "user" ? (
                 <div key={i} className="flex flex-col items-end gap-1.5 pt-2 duration-200 animate-in fade-in-0 slide-in-from-bottom-1">
-                  <div className="group/msg flex w-full items-center justify-end gap-1">
-                    <CopyButton text={m.text} label="Copy message" className="opacity-0 transition-opacity group-hover/msg:opacity-100" />
-                    <div className="max-w-[85%] rounded-2xl rounded-br-md bg-muted px-3.5 py-2 text-sm whitespace-pre-wrap [overflow-wrap:anywhere]">
-                      {m.text}
-                    </div>
-                  </div>
+                  <UserBubble text={m.text}>{m.text}</UserBubble>
                 </div>
               ) : m.role === "assistant" ? (
-                <div key={i} className="group/msg space-y-3">
+                <Reply
+                  key={i}
+                  text={m.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n\n")}
+                  copyable={!(state.busy && i === state.messages.length - 1) && m.blocks.some((b) => b.type === "text")}
+                >
                   {m.blocks.map((b, j) => (
                     <Block key={j} block={b} root={task.folderPath} />
                   ))}
-                  {!(state.busy && i === state.messages.length - 1) && m.blocks.some((b) => b.type === "text") && (
-                    <div className="-mt-2 flex h-6 transform-gpu opacity-0 transition-opacity group-hover/msg:opacity-100">
-                      <CopyButton
-                        text={m.blocks.flatMap((b) => (b.type === "text" ? [b.text] : [])).join("\n\n")}
-                        label="Copy reply (Markdown)"
-                        className="-ml-1.5"
-                      />
-                    </div>
-                  )}
-                </div>
+                </Reply>
               ) : (
                 <p key={i} className={cn("text-center text-xs", m.error ? "text-red-400" : "text-muted-foreground")}>
                   {m.text}
