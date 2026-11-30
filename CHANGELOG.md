@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.2 (2026-11-30)
+
 ### Added
 - **Long messages fold up:** a message of yours that's very long (a pasted log, a big
   prompt) shows its start, faded, with "Show full message" to ease it open ("Show less" folds it again).
