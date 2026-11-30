@@ -279,3 +279,19 @@
   40% { transform: scale(1.45) rotate(-12deg); }
   100% { transform: scale(1) rotate(0); }
 }
+
+/* The message box floats over the bottom of the chat (ChatView's dock): replies
+   scroll under it and show faintly through, blurred, as in T3 Code. Below the box
+   (the status line) the background turns solid, so text never runs under it. */
+.chat-dock {
+  background: linear-gradient(to bottom, transparent 0, transparent 24px, var(--background) 70%);
+}
+.chat-box {
+  background-color: color-mix(in oklab, var(--background) 78%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+}
+.dark .chat-box {
+  /* The same faint lift as other inputs (input at 30%), over the see-through base. */
+  background-image: linear-gradient(oklch(1 0 0 / 4.5%), oklch(1 0 0 / 4.5%));
+}

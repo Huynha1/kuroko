@@ -24,7 +24,7 @@ export const TMUX_SOCKET = "agent-orchestrator";
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 38;
+export const PROTOCOL_VERSION = 39;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -338,6 +338,14 @@ export interface Attachment {
 }
 
 /** A model the chat can use, as Claude Code lists them. */
+/** The models the gateway Claude Code goes through offers (claude.gatewayModels). */
+export interface GatewayModels {
+  /** The gateway's host, or null when Claude Code talks to Anthropic directly. */
+  gateway: string | null;
+  /** As the gateway lists them: its ID, and its own name for it if it has one. */
+  models: { id: string; name: string | null }[];
+}
+
 export interface ChatModel {
   value: string;
   displayName: string;

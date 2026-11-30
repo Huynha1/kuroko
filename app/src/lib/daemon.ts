@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -101,6 +101,7 @@ export const daemon = {
   mcpToggle: (chatId: string, name: string, enabled: boolean) => request<void>("chats.mcpToggle", { chatId, name, enabled }),
   /** The models Claude Code offers, for the default in Settings. */
   claudeModels: () => request<ChatModel[]>("claude.models"),
+  gatewayModels: () => request<GatewayModels>("claude.gatewayModels"),
   chatModels: (chatId: string) => request<ChatModel[]>("chats.models", { chatId }),
   /** null: Claude Code's default. */
   setChatModel: (chatId: string, model: string | null) => request<void>("chats.setModel", { chatId, model }),

@@ -1,0 +1,98 @@
+// The models a gateway offers (Portkey on the work Mac), for Settings → Models.
+// Claude Code itself only lists its aliases (Default, Opus, Sonnet, Haiku), each
+// mapped to one gateway model; the gateway may have more. Its address and key are
+// wherever Claude Code finds them: the "env" of ~/.claude/settings.json, else the
+// environment. Kuroko keeps no copy of the key.
+//
+// The request runs in a short-lived Node process with that same env, so a work
+// certificate (NODE_EXTRA_CA_CERTS, read only as Node starts) applies as it does
+// for Claude Code.
+
+import { execFile } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import type { GatewayModels } from "./protocol.ts";
+
+const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+
+/** Claude Code's env: the settings file's "env" over this process's environment. */
+export function claudeEnv(): Record<string, string> {
+  const env: Record<string, string> = {};
+  for (const [k, v] of Object.entries(process.env)) if (typeof v === "string") env[k] = v;
+  try {
+    const s = JSON.parse(readFileSync(join(CLAUDE_DIR, "settings.json"), "utf8")) as { env?: Record<string, unknown> };
+    for (const [k, v] of Object.entries(s.env ?? {})) if (typeof v === "string") env[k] = v;
+  } catch {
+    // no settings file: the environment alone
+  }
+  return env;
+}
+
+/** "Name: value" lines (ANTHROPIC_CUSTOM_HEADERS) as headers. */
+function parseHeaders(raw: string | undefined): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const line of (raw ?? "").split(/\r?\n/)) {
+    const i = line.indexOf(":");
+    if (i > 0) out[line.slice(0, i).trim()] = line.slice(i + 1).trim();
+  }
+  return out;
+}
+
+// Run as `node -e`: fetches the list and prints it as JSON (or the error).
+const FETCH = `
+const [url, headers] = [process.argv[1], JSON.parse(process.argv[2])];
+fetch(url, { headers, signal: AbortSignal.timeout(15000) })
+  .then(async (r) => {
+    const body = await r.text();
+    if (!r.ok) throw new Error("The gateway answered " + r.status + ": " + body.slice(0, 200));
+    process.stdout.write(body);
+  })
+  .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
+`;
+
+export async function gatewayModels(): Promise<GatewayModels> {
+  const env = claudeEnv();
+  const base = env.ANTHROPIC_BASE_URL?.trim();
+  if (!base) return { gateway: null, models: [] };
+  const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
+  const headers: Record<string, string> = { ...parseHeaders(env.ANTHROPIC_CUSTOM_HEADERS), "anthropic-version": "2023-06-01" };
+  if (key) {
+    headers.authorization = `Bearer ${key}`;
+    headers["x-api-key"] = key;
+    // Portkey's own header, in case the gateway wants it rather than the bearer.
+    if (/portkey/i.test(base) && !Object.keys(headers).some((h) => h.toLowerCase() === "x-portkey-api-key")) headers["x-portkey-api-key"] = key;
+  }
+  const url = `${base.replace(/\/+$/, "").replace(/\/v1$/, "")}/v1/models`;
+  const host = (() => {
+    try {
+      return new URL(base).host;
+    } catch {
+      return base;
+    }
+  })();
+
+  const body = await new Promise<string>((resolve, reject) =>
+    execFile(process.execPath, ["-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
+      err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout),
+    ),
+  );
+  let json: unknown;
+  try {
+    json = JSON.parse(body);
+  } catch {
+    throw new Error("The gateway's model list wasn't JSON.");
+  }
+  // Anthropic's shape ({data: [{id, display_name}]}) or OpenAI's ({data: [{id}]}).
+  const data = (json as { data?: unknown }).data;
+  const list = Array.isArray(data) ? data : Array.isArray(json) ? json : [];
+  const models = list
+    .map((m) => {
+      const o = m as { id?: unknown; slug?: unknown; display_name?: unknown; name?: unknown };
+      const id = typeof o.id === "string" ? o.id : typeof o.slug === "string" ? o.slug : null;
+      const name = typeof o.display_name === "string" ? o.display_name : typeof o.name === "string" ? o.name : null;
+      return id ? { id, name: name && name !== id ? name : null } : null;
+    })
+    .filter((m): m is { id: string; name: string | null } => !!m);
+  return { gateway: host, models };
+}

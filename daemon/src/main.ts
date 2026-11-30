@@ -6,6 +6,7 @@
 // Phase 4: agent chats (chats.ts): one SDK session per chat tab, approvals
 //          through canUseTool, history and live output pushed to the app.
 
+import { gatewayModels } from "./gateway.ts";
 import { createServer, createConnection, type Socket } from "node:net";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -318,6 +319,9 @@ async function handle(req: Request): Promise<unknown> {
 
     case "claude.models":
       return limits.models(chats.anyOpenQuery);
+
+    case "claude.gatewayModels":
+      return gatewayModels();
 
     case "mcp.list":
       return mcp.list();

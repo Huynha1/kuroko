@@ -6,6 +6,7 @@
 // session starts with. Nothing is saved as a session.
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { claudeEnv } from "./gateway.ts";
 
 const SYSTEM = [
   "You name conversations between a developer and a coding agent.",
@@ -22,7 +23,11 @@ export async function generateTitle(conversation: string, cwd: string): Promise<
       model: "haiku",
       systemPrompt: SYSTEM,
       tools: [],
+      // No settings files (for a lean, cheap call), but their "env" still: a gateway
+      // (Portkey at work) lives there, with its key and what "haiku" maps to. Without
+      // it the title request goes straight to Anthropic, unauthenticated, and fails.
       settingSources: [],
+      env: claudeEnv(),
       strictMcpConfig: true,
       mcpServers: {},
       maxTurns: 1,

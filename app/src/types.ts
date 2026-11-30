@@ -195,6 +195,13 @@ export type ChatMode = "auto" | "default" | "acceptEdits" | "plan";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /** A model the chat can use, as Claude Code lists them (the first is its default). */
+/** The models the gateway Claude Code goes through offers (mirrors daemon/src/protocol.ts). */
+export interface GatewayModels {
+  /** The gateway's host, or null when Claude Code talks to Anthropic directly. */
+  gateway: string | null;
+  models: { id: string; name: string | null }[];
+}
+
 export interface ChatModel {
   value: string;
   displayName: string;

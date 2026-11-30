@@ -127,6 +127,18 @@ export function ChatView({
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
   const [showJump, setShowJump] = useState(false);
+  // The message box floats over the bottom of the timeline (which scrolls under it,
+  // showing faintly through, as in T3 Code): the timeline keeps room for it.
+  const dock = useRef<HTMLDivElement>(null);
+  const [dockHeight, setDockHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = dock.current;
+    if (!el) return;
+    setDockHeight(el.offsetHeight);
+    const ro = new ResizeObserver(() => setDockHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Follow new output while scrolled to the bottom; leave the view alone otherwise.
   useLayoutEffect(() => {
@@ -322,7 +334,10 @@ export function ChatView({
       <div className="relative min-h-0 flex-1">
         <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none]">
           {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
-          <div className={cn("mx-auto max-w-3xl px-6 py-6 transition-opacity duration-300", current?.terminal && "opacity-45")} style={zoom !== 1 ? { zoom } : undefined}>
+          <div
+            className={cn("mx-auto max-w-3xl px-6 pt-6 transition-opacity duration-300", current?.terminal && "opacity-45")}
+            style={{ ...(zoom !== 1 ? { zoom } : {}), paddingBottom: (dockHeight + 24) / zoom }}
+          >
             {error && <p className="mb-4 rounded-md border border-destructive/40 bg-destructive/10 p-3 text-sm">{error}</p>}
             {empty && (
               <div className="space-y-4 duration-300 animate-in fade-in-0">
@@ -385,13 +400,15 @@ export function ChatView({
           <button
             onClick={jumpDown}
             title="Jump to the latest"
-            className="absolute bottom-3 left-1/2 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-background/90 text-muted-foreground shadow-md backdrop-blur duration-150 animate-in fade-in-0 zoom-in-90 hover:text-foreground"
+            style={{ bottom: dockHeight + 12 }}
+            className="absolute left-1/2 z-30 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border bg-background/90 text-muted-foreground shadow-md backdrop-blur duration-150 animate-in fade-in-0 zoom-in-90 hover:text-foreground"
           >
             <ArrowDown className="size-4" />
           </button>
         )}
       </div>
 
+      <div ref={dock} className="chat-dock absolute inset-x-0 bottom-0 z-20">
       {current?.terminal ? (
         <TerminalHandoff
           chat={current}
@@ -423,6 +440,7 @@ export function ChatView({
         onStop={stop}
       />
       )}
+      </div>
     </div>
   );
 }
@@ -1144,8 +1162,8 @@ function TerminalHandoff({
   const n = chat.terminal?.split("__")[1];
   // Same place and shape as the message box it stands in for.
   return (
-    <div className="shrink-0 border-t px-3 pt-3 pb-3" style={zoom !== 1 ? { zoom } : undefined}>
-      <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-xl border border-input py-2 pr-2 pl-3 text-sm duration-200 animate-in fade-in-0 dark:bg-input/30">
+    <div className="shrink-0 px-3 pt-3 pb-3" style={zoom !== 1 ? { zoom } : undefined}>
+      <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-xl border border-input py-2 pr-2 pl-3 text-sm duration-200 animate-in fade-in-0 chat-box">
         <SquareTerminal className="size-4 shrink-0 text-sky-400" />
         <div className="min-w-0 flex-1">
           <div className="truncate">Continuing in Claude Code · Terminal{n ? ` ${n}` : ""}</div>
@@ -1271,11 +1289,12 @@ function Composer({
       ? "Add a follow-up (sent when Claude is ready)…"
       : "Message Claude… (/ for commands, ⇧↩ for a new line)";
   return (
-    <div className="shrink-0 border-t px-3 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
+    <div className="shrink-0 px-3 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
       {/* One box, like Claude's apps: files on top, the text, then a row with attach, the chat's settings and send. */}
       <div
         className={cn(
-          "relative mx-auto max-w-3xl rounded-xl border border-input bg-transparent transition-colors focus-within:border-sky-500/70 dark:bg-input/30",
+          // Ever so slightly see-through, with what's behind blurred (index.css, .chat-box).
+          "chat-box relative mx-auto max-w-3xl rounded-xl border border-input transition-colors focus-within:border-sky-500/70",
           disabled && "opacity-50",
         )}
       >

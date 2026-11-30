@@ -7,6 +7,20 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Rename any model:** Settings → Claude → Models has a pencil on every model, so a long
+  gateway ID (`@bedrock-eus2/us.anthropic.claude-opus-5-5`) can show as a name you choose.
+- **Your gateway's models:** when Claude Code goes through a gateway (Portkey), Settings →
+  Models lists the models it offers, to add to the picker one by one or all at once.
+
+### Changed
+- **The message box floats over the chat**, slightly see-through and blurred, as in T3
+  Code: replies scroll under it.
+
+### Fixed
+- **Tasks and tabs weren't named through a gateway (Portkey):** the naming request skipped
+  Claude Code's settings, and with them the gateway, so it failed. It now uses the gateway.
+
 ## v0.1.2 (2026-11-30)
 
 ### Added

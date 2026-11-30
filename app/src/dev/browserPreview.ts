@@ -311,6 +311,20 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       Object.assign(previewSettings, p);
       changed();
       return previewSettings;
+    case "claude.gatewayModels":
+      // As Portkey lists Bedrock models on the work Mac (localhost:1420/?empty has none).
+      return new URLSearchParams(location.search).has("empty")
+        ? { gateway: null, models: [] }
+        : {
+            gateway: "api.portkey.ai",
+            models: [
+              { id: "@bedrock-eus2/us.anthropic.claude-opus-5-5", name: null },
+              { id: "@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]", name: null },
+              { id: "@bedrock-eus2/us.anthropic.claude-sonnet-5-5", name: null },
+              { id: "@bedrock-eus2/us.anthropic.claude-haiku-5-5", name: null },
+              { id: "@bedrock-eus2/us.anthropic.claude-opus-4-1", name: null },
+            ],
+          };
     case "claude.models":
     case "chats.models":
       return [

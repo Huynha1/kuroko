@@ -3,7 +3,7 @@ import { Check, ChevronDown, ChevronRight, Loader2, Settings2, SquareTerminal, S
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
-import { usePickerModels } from "@/lib/modelList";
+import { modelLabel, usePickerModels } from "@/lib/modelList";
 import type { Chat, ChatMode, ChatModel, Effort } from "@/types";
 
 /** The modes in Claude's order, with what each means. */
@@ -16,8 +16,14 @@ export const MODES: { value: ChatMode; label: string; description: string }[] = 
 
 export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medium", high: "High", xhigh: "Extra high", max: "Max" };
 
-/** "claude-opus-5-5" → "Opus 5.5"; "claude-haiku-4-5-20251001" → "Haiku 4.5"; aliases capitalised. */
+/**
+ * A model's name for labels: yours (Settings → Models), else "claude-opus-5-5" →
+ * "Opus 5.5", "claude-haiku-4-5-20251001" → "Haiku 4.5", aliases capitalised, and
+ * any other ID (a gateway's) as it is.
+ */
 export function modelName(id: string): string {
+  const yours = modelLabel(id);
+  if (yours !== id) return yours;
   const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?/.exec(id);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
   if (m) return `${cap(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
@@ -59,7 +65,7 @@ export function ChatControls({
 
   const fail = (err: unknown) => onError(errorText(err));
   // Custom models (Settings → Claude → Models) are only in the picker's list.
-  const current = [...(models ?? []), ...(pickerModels ?? [])].find((m) => m.value === (chat.model ?? "default"));
+  const current = [...(pickerModels ?? []), ...(models ?? [])].find((m) => m.value === (chat.model ?? "default"));
   const modelLabel = chat.model
     ? (current?.displayName ?? modelName(chat.model))
     : activeModel

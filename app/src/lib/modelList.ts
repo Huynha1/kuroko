@@ -25,6 +25,8 @@ interface Saved {
   /** Every model there was when last saved: a model not in it is new. */
   known: string[];
   custom: CustomModel[];
+  /** Names you gave models (any model, by ID), shown instead of their own. */
+  names?: Record<string, string>;
 }
 
 /** Families in the order they're listed; others follow, A–Z. */
@@ -92,6 +94,7 @@ function load(): Saved | null {
       favorites: Array.isArray(s.favorites) ? s.favorites : [],
       known: s.known,
       custom: Array.isArray(s.custom) ? s.custom : [],
+      names: s.names && typeof s.names === "object" ? s.names : {},
     };
   } catch {
     return null;
@@ -119,6 +122,23 @@ function useSaved(): Saved | null {
   );
 }
 
+// ── Names ───────────────────────────────────────────────────────────────────
+
+/** What a model is called: your name for it (Settings → Models), else its own. */
+export function modelLabel(value: string, own?: string): string {
+  return saved?.names?.[value] || own || value;
+}
+
+/** Your name for a model; empty puts its own name back. */
+export function renameModel(models: ChatModel[], value: string, name: string) {
+  change(models, (s) => {
+    const names = { ...(s.names ?? {}) };
+    if (name.trim()) names[value] = name.trim();
+    else delete names[value];
+    s.names = names;
+  });
+}
+
 // ── The list ────────────────────────────────────────────────────────────────
 
 /** A custom model as a picker entry; effort levels borrowed from the family its ID names (Opus, Sonnet…). */
@@ -137,7 +157,7 @@ function customEntry(c: CustomModel, builtIn: ChatModel[]): ChatModel {
 
 export interface ModelState {
   /** Every model (Claude Code's and custom), in the chosen order. */
-  list: (ChatModel & { custom?: boolean })[];
+  list: (ChatModel & { custom?: boolean; renamed?: boolean })[];
   shown: Set<string>;
   favorites: Set<string>;
   customised: boolean;
@@ -147,7 +167,12 @@ function stateOf(models: ChatModel[], s: Saved | null): ModelState {
   const all = [...models, ...(s?.custom ?? []).filter((c) => !models.some((m) => m.value === c.value)).map((c) => customEntry(c, models))];
   const sorted = sortModels(all);
   const pos = new Map((s?.order ?? []).map((v, i) => [v, i]));
-  const list = [...sorted].sort((a, b) => (pos.get(a.value) ?? Infinity) - (pos.get(b.value) ?? Infinity) || sorted.indexOf(a) - sorted.indexOf(b));
+  const list = [...sorted]
+    .sort((a, b) => (pos.get(a.value) ?? Infinity) - (pos.get(b.value) ?? Infinity) || sorted.indexOf(a) - sorted.indexOf(b))
+    .map((m) => {
+      const yours = s?.names?.[m.value];
+      return yours ? { ...m, displayName: yours, renamed: true } : m;
+    });
   const newest = newestPerFamily(models);
   let shown: Set<string>;
   if (!s) shown = new Set(["default", ...newest]);
@@ -169,6 +194,7 @@ function change(models: ChatModel[], edit: (s: Saved, state: ModelState) => void
     favorites: [...state.favorites],
     known: models.map((m) => m.value),
     custom: [...(saved?.custom ?? [])],
+    names: { ...(saved?.names ?? {}) },
   };
   edit(next, state);
   save(next);
@@ -260,7 +286,13 @@ export function removeCustomModel(models: ChatModel[], value: string) {
 /** Back to the newest of each family, sorted, no favourites. Custom models are kept. */
 export function resetModels() {
   const custom = saved?.custom ?? [];
-  save(custom.length ? { v: 2, order: [], shown: custom.map((c) => c.value), favorites: [], known: saved?.known ?? [], custom } : null);
+  // Your names for models are kept too.
+  const names = saved?.names ?? {};
+  save(
+    custom.length || Object.keys(names).length
+      ? { v: 2, order: [], shown: custom.map((c) => c.value), favorites: [], known: [], custom, names }
+      : null,
+  );
 }
 
 /**

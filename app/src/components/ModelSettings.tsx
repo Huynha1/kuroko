@@ -1,10 +1,12 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useGlide } from "@/lib/glide";
 import { ListGroupLabel, TinyButton as Tiny, Toggle } from "@/components/SettingsList";
-import { ArrowDown, ArrowUp, Pencil, Plus, Star, X } from "lucide-react";
+import { ArrowDown, ArrowUp, Loader2, Pencil, Plus, Star, X } from "lucide-react";
+import { daemon, errorText } from "@/lib/daemon";
 import {
   moveModel,
   removeCustomModel,
+  renameModel,
   resetModels,
   saveCustomModel,
   sectionOf,
@@ -15,7 +17,7 @@ import {
   type ModelState,
 } from "@/lib/modelList";
 import { cn } from "@/lib/utils";
-import type { ChatModel } from "@/types";
+import type { ChatModel, GatewayModels } from "@/types";
 
 /**
  * Settings → Claude → Models (like T3 Code's): star favourites, switch models on
@@ -75,7 +77,11 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
             <ListGroupLabel>{section === "favorites" ? "Favourites" : section === "on" ? "Shown" : "Hidden from picker"}</ListGroupLabel>
             {list.map((m, i) =>
               editing === m.value ? (
-                <CustomForm key={m.value} models={models} existing={m} onDone={() => setEditing(null)} />
+                m.custom ? (
+                  <CustomForm key={m.value} models={models} existing={m} onDone={() => setEditing(null)} />
+                ) : (
+                  <RenameForm key={m.value} models={models} model={m} onDone={() => setEditing(null)} />
+                )
               ) : (
                 <ModelRow
                   key={m.value}
@@ -97,6 +103,8 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
           </div>
         ),
       )}
+
+      <GatewayList models={models} known={state.list.map((m) => m.value)} />
 
       <p className="border-t px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
         The chat's model picker shows favourites first, then the other models that are switched on, in this order. A chat
@@ -122,7 +130,7 @@ function ModelRow({
   pop,
   onStar,
 }: {
-  model: ChatModel & { custom?: boolean };
+  model: ChatModel & { custom?: boolean; renamed?: boolean };
   state: ModelState;
   models: ChatModel[];
   first: boolean;
@@ -158,6 +166,7 @@ function ModelRow({
         </span>
       )}
       {m.custom && <span className="shrink-0 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">custom</span>}
+      {m.renamed && !m.custom && <span className="shrink-0 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">renamed</span>}
       <span className="ml-auto flex shrink-0 items-center gap-0.5">
         {reorder && (
           <>
@@ -169,15 +178,13 @@ function ModelRow({
             </Tiny>
           </>
         )}
+        <Tiny title={m.custom ? "Edit" : "Rename"} onClick={onEdit}>
+          <Pencil className="size-3.5" />
+        </Tiny>
         {m.custom && (
-          <>
-            <Tiny title="Edit" onClick={onEdit}>
-              <Pencil className="size-3.5" />
-            </Tiny>
-            <Tiny title="Remove" onClick={() => removeCustomModel(models, m.value)}>
-              <X className="size-3.5" />
-            </Tiny>
-          </>
+          <Tiny title="Remove" onClick={() => removeCustomModel(models, m.value)}>
+            <X className="size-3.5" />
+          </Tiny>
         )}
         <Toggle
           on={on}
@@ -240,3 +247,110 @@ function CustomForm({ models, existing, onDone }: { models: ChatModel[]; existin
   );
 }
 
+
+/** Renaming one of Claude Code's models (for the pickers only; the ID stays). Empty puts its own name back. */
+function RenameForm({ models, model, onDone }: { models: ChatModel[]; model: ChatModel & { renamed?: boolean }; onDone: () => void }) {
+  const own = models.find((m) => m.value === model.value);
+  const [name, setName] = useState(model.renamed ? model.displayName : "");
+  const save = () => {
+    renameModel(models, model.value, name);
+    onDone();
+  };
+  return (
+    <div className="m-2 flex flex-wrap items-center gap-2 rounded-md border p-2.5">
+      <input
+        autoFocus
+        value={name}
+        onChange={(e) => setName(e.target.value)}
+        onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" && onDone())}
+        placeholder={own?.displayName ?? model.value}
+        className="h-7 min-w-40 flex-1 rounded-md border bg-transparent px-2 text-sm outline-none focus:border-sky-500/70"
+      />
+      <span className="min-w-0 basis-full truncate font-mono text-[11px] text-muted-foreground" title={model.value}>
+        {model.value} · leave empty for its own name
+      </span>
+      <div className="ml-auto flex gap-2">
+        <button onClick={onDone} className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">
+          Cancel
+        </button>
+        <button onClick={save} className="rounded-md bg-sky-500/90 px-2.5 py-1 text-xs text-white hover:bg-sky-500">
+          Save
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The gateway's own models (Portkey at work), when Claude Code goes through one:
+ * Claude Code lists only its aliases, each mapped to one of them. Any can be added
+ * as a custom model, then renamed with its pencil.
+ */
+function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }) {
+  const [result, setResult] = useState<GatewayModels | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const load = () => {
+    setLoading(true);
+    setError(null);
+    daemon
+      .gatewayModels()
+      .then(setResult)
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setLoading(false));
+  };
+  useEffect(load, []);
+  if (!loading && !error && !result?.gateway) return null;
+
+  const missing = (result?.models ?? []).filter((m) => !known.includes(m.id));
+  const add = (list: { id: string; name: string | null }[]) => {
+    for (const m of list) {
+      try {
+        saveCustomModel(models, { value: m.id, displayName: m.name ?? "" });
+      } catch {
+        // already there
+      }
+    }
+  };
+  return (
+    <div className="border-t px-3 py-2.5 text-xs">
+      <div className="flex items-center gap-2">
+        <span className="font-medium text-foreground">
+          {result?.gateway ? `Models on ${result.gateway}` : "Your gateway's models"}
+        </span>
+        {loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+        <span className="flex-1" />
+        {missing.length > 1 && (
+          <button onClick={() => add(missing)} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+            Add all
+          </button>
+        )}
+        <button onClick={load} disabled={loading} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+          Refresh
+        </button>
+      </div>
+      {error && <p className="mt-1.5 text-red-400">Couldn't list the gateway's models: {error}</p>}
+      {result?.gateway && !error && (
+        missing.length === 0 ? (
+          <p className="mt-1.5 text-muted-foreground">
+            {result.models.length ? "All of them are in the list above." : "The gateway didn't list any models."}
+          </p>
+        ) : (
+          <ul className="mt-1.5 space-y-0.5">
+            {missing.map((m) => (
+              <li key={m.id} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-muted/50">
+                {m.name && <span className="shrink-0 text-sm">{m.name}</span>}
+                <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px]", m.name && "text-muted-foreground")} title={m.id}>
+                  {m.id}
+                </span>
+                <button onClick={() => add([m])} className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted">
+                  <Plus className="size-3" /> Add
+                </button>
+              </li>
+            ))}
+          </ul>
+        )
+      )}
+    </div>
+  );
+}
