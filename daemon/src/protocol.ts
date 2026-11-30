@@ -344,6 +344,8 @@ export interface GatewayModels {
   gateway: string | null;
   /** As the gateway lists them: its ID, and its own name for it if it has one. */
   models: { id: string; name: string | null }[];
+  /** The gateway wouldn't list its models (then `models` are only those Claude Code's settings name). */
+  error?: string;
 }
 
 export interface ChatModel {

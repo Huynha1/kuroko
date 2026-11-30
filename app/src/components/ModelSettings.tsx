@@ -330,6 +330,11 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
         </button>
       </div>
       {error && <p className="mt-1.5 text-red-400">Couldn't list the gateway's models: {error}</p>}
+      {result?.error && (
+        <p className="mt-1.5 text-muted-foreground" title={result.error}>
+          The gateway wouldn't list its models, so these are the ones your Claude Code settings name.
+        </p>
+      )}
       {result?.gateway && !error && (
         missing.length === 0 ? (
           <p className="mt-1.5 text-muted-foreground">

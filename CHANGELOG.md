@@ -7,6 +7,16 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- **New chats start in Auto** (Claude decides what needs asking) instead of Manual.
+  Settings → Claude → default mode changes it; a choice you saved there still wins.
+
+### Fixed
+- **Naming through a gateway that refuses Haiku:** titles fall back to Sonnet, then
+  Opus (and remember which worked). At work, Portkey's key isn't allowed Bedrock's Haiku.
+- **Your gateway's models:** Portkey can't list Bedrock models, so Settings → Models now
+  offers the models Claude Code's settings point Opus, Sonnet and Haiku at, with a note.
+
 ## v0.1.3 (2026-11-30)
 
 ### Added

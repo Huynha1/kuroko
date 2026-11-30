@@ -51,12 +51,27 @@ fetch(url, { headers, signal: AbortSignal.timeout(15000) })
   .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
 `;
 
+/** The models Claude Code's settings map its aliases to (ANTHROPIC_DEFAULT_OPUS_MODEL…). */
+function mappedModels(env: Record<string, string>): { id: string; name: string | null }[] {
+  const keys = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"];
+  const ids = keys.map((k) => env[k]?.trim()).filter((v): v is string => !!v);
+  return [...new Set(ids)].map((id) => ({ id, name: null }));
+}
+
 export async function gatewayModels(): Promise<GatewayModels> {
   const env = claudeEnv();
   const base = env.ANTHROPIC_BASE_URL?.trim();
   if (!base) return { gateway: null, models: [] };
+  const mapped = mappedModels(env);
   const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
-  const headers: Record<string, string> = { ...parseHeaders(env.ANTHROPIC_CUSTOM_HEADERS), "anthropic-version": "2023-06-01" };
+  // Portkey's routing headers (which provider, config or virtual key) would send the
+  // request on to that provider, and Bedrock has no model list (it answers 500).
+  // Without them Portkey lists the models in its own catalog.
+  const routing = /^x-portkey-(provider|config|virtual-key)$/i;
+  const headers: Record<string, string> = Object.fromEntries(
+    Object.entries(parseHeaders(env.ANTHROPIC_CUSTOM_HEADERS)).filter(([h]) => !routing.test(h)),
+  );
+  headers["anthropic-version"] = "2023-06-01";
   if (key) {
     headers.authorization = `Bearer ${key}`;
     headers["x-api-key"] = key;
@@ -72,11 +87,18 @@ export async function gatewayModels(): Promise<GatewayModels> {
     }
   })();
 
-  const body = await new Promise<string>((resolve, reject) =>
+  let body: string;
+  try {
+    body = await new Promise<string>((resolve, reject) =>
     execFile(process.execPath, ["-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
       err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout),
     ),
-  );
+    );
+  } catch (err) {
+    // The gateway won't list its models: still offer the ones the settings name.
+    if (mapped.length) return { gateway: host, models: mapped, error: err instanceof Error ? err.message : String(err) };
+    throw err;
+  }
   let json: unknown;
   try {
     json = JSON.parse(body);
@@ -94,5 +116,6 @@ export async function gatewayModels(): Promise<GatewayModels> {
       return id ? { id, name: name && name !== id ? name : null } : null;
     })
     .filter((m): m is { id: string; name: string | null } => !!m);
-  return { gateway: host, models };
+  // Plus any the settings name that the gateway didn't list.
+  return { gateway: host, models: [...models, ...mapped.filter((m) => !models.some((x) => x.id === m.id))] };
 }

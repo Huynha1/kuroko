@@ -200,6 +200,8 @@ export interface GatewayModels {
   /** The gateway's host, or null when Claude Code talks to Anthropic directly. */
   gateway: string | null;
   models: { id: string; name: string | null }[];
+  /** The gateway wouldn't list its models (then `models` are only those Claude Code's settings name). */
+  error?: string;
 }
 
 export interface ChatModel {

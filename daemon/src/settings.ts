@@ -12,7 +12,8 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   compactAt: null,
   defaultModel: null,
   defaultEffort: null,
-  defaultMode: "default",
+  // Auto: Claude decides what needs asking. Settings → Claude changes it.
+  defaultMode: "auto",
   maxRunning: null,
   sideModel: "sonnet",
   cloneDir: null,
