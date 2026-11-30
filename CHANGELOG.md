@@ -7,6 +7,29 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Phone view in browser tabs (📱):** the page as on a phone, with an iPhone's size and
+  browser identity so sites serve their mobile pages. Presets (iPhone 15, SE, Pro Max,
+  Pixel 8, Galaxy S23, iPad mini), typed sizes, drag the frame's edges to resize, rotate.
+  The mouse acts as one finger: press, drag and release send touch events, and the page
+  is told it's on a touch screen. Pinches can't be simulated.
+- **Favourite websites:** ☆ in a tab's address bar; shown as cards on every new tab, with
+  each site's own logo; managed in Settings → Browser (add, rename, reorder, remove).
+- **Address bar autocomplete:** pages you visit often (twice or more) complete inline as
+  you type, favourites first, then Google's search suggestions. History can be cleared in
+  Settings → Browser.
+- **Clear cookies** (Settings → Browser): signs the browser tabs out of sites, keeping
+  Kuroko's own settings.
+- **Settings is a window over the app**, with ✕ to close and a search (top left) that finds
+  any setting or shortcut and jumps to it.
+- **⌘⌫ removes the open task** (after the usual confirmation; not while typing).
+- **Settings → Models shows what each model runs on your gateway** (the full Portkey model
+  ID), and which aren't set up.
+
+### Fixed
+- Dragging the side panel's divider could let go mid-drag in the app.
+- The message box wasn't lined up with the chat above it.
+
 ## v0.1.5 (2026-11-30)
 
 ### Added

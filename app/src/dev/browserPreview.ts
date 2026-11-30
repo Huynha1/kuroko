@@ -311,10 +311,15 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       Object.assign(previewSettings, p);
       changed();
       return previewSettings;
+    case "browser.icon":
+      // A coloured dot stands in for the site's real icon.
+      return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${/youtube/.test(String(p.url)) ? "#f00" : "#ddd"}"/></svg>`)}`;
+    case "browser.suggest":
+      return [`${p.q}`, `${p.q} tutorial`, `${p.q} vs`, `${p.q} github`].map(String);
     case "claude.gatewayModels":
       // As Portkey lists Bedrock models on the work Mac (localhost:1420/?empty has none).
       return new URLSearchParams(location.search).has("empty")
-        ? { gateway: null, models: [] }
+        ? { gateway: null, models: [], mapping: {} }
         : {
             gateway: "api.portkey.ai",
             models: [
@@ -324,6 +329,13 @@ function handle(method: string, p: Record<string, unknown>): unknown {
               { id: "@bedrock-eus2/us.anthropic.claude-haiku-5-5", name: null },
               { id: "@bedrock-eus2/us.anthropic.claude-opus-4-1", name: null },
             ],
+            mapping: {
+              ANTHROPIC_MODEL: "@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]",
+              ANTHROPIC_DEFAULT_OPUS_MODEL: "@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]",
+              ANTHROPIC_DEFAULT_SONNET_MODEL: "@bedrock-eus1/us.anthropic.claude-sonnet-4-6",
+              ANTHROPIC_DEFAULT_HAIKU_MODEL: "@bedrock-eus1/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+              ANTHROPIC_SMALL_FAST_MODEL: "@bedrock-eus1/us.anthropic.claude-haiku-4-5-20251001-v1:0",
+            },
           };
     case "claude.models":
     case "chats.models":
@@ -332,6 +344,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         { value: "opus", displayName: "Opus 5.5", description: "For complex work and everyday tasks", efforts: ["low", "medium", "high", "xhigh", "max"], supportsAutoMode: true },
         { value: "sonnet", displayName: "Sonnet 5.5", description: "Most efficient for simpler tasks", efforts: ["low", "medium", "high"], supportsAutoMode: true },
         { value: "haiku", displayName: "Haiku 5.5", description: "Fastest for quick answers", efforts: [], supportsAutoMode: false },
+        { value: "fable", displayName: "Fable", description: "Fable", efforts: [], supportsAutoMode: false },
       ];
     case "chats.setModel":
     case "chats.setMode":

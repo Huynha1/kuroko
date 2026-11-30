@@ -4,6 +4,7 @@ import { ListGroupLabel, TinyButton as Tiny, Toggle } from "@/components/Setting
 import { ArrowDown, ArrowUp, Loader2, Pencil, Plus, Star, X } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import {
+  modelLabel,
   moveModel,
   removeCustomModel,
   renameModel,
@@ -281,10 +282,15 @@ function RenameForm({ models, model, onDone }: { models: ChatModel[]; model: Cha
   );
 }
 
+/** The model setting (in Claude Code's settings "env") that decides what a list entry runs. */
+function settingFor(value: string): string {
+  return value === "default" ? "ANTHROPIC_MODEL" : `ANTHROPIC_DEFAULT_${value.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MODEL`;
+}
+
 /**
- * The gateway's own models (Portkey at work), when Claude Code goes through one:
- * Claude Code lists only its aliases, each mapped to one of them. Any can be added
- * as a custom model, then renamed with its pencil.
+ * When Claude Code goes through a gateway (Portkey at work): what each model in the
+ * list above actually runs there, in full ("@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]"),
+ * and which aren't set up. Plus any other models the gateway lists, to add.
  */
 function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }) {
   const [result, setResult] = useState<GatewayModels | null>(null);
@@ -302,8 +308,17 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
   useEffect(load, []);
   if (!loading && !error && !result?.gateway) return null;
 
-  // Not ones already in the list, nor ones Default / Opus / Sonnet / Haiku already use.
-  const missing = (result?.models ?? []).filter((m) => !known.includes(m.id) && !(m.alias && known.includes(m.alias)));
+  const mapping = result?.mapping ?? {};
+  // Claude Code's own entries (Default, Opus, Sonnet…), not custom ones: those are gateway IDs already.
+  const rows = models.map((m) => {
+    const setting = settingFor(m.value);
+    // Default without its own setting runs whatever Claude Code picks (Opus).
+    const id = mapping[setting] ?? (m.value === "default" ? mapping[settingFor("opus")] : undefined);
+    return { model: m, setting, id: id ?? null, inherited: m.value === "default" && !mapping[setting] && !!id };
+  });
+  const background = mapping.ANTHROPIC_SMALL_FAST_MODEL ?? null;
+  const mappedIds = new Set(Object.values(mapping));
+  const others = (result?.models ?? []).filter((m) => !known.includes(m.id) && !mappedIds.has(m.id));
   const add = (list: { id: string; name: string | null }[]) => {
     for (const m of list) {
       try {
@@ -313,50 +328,83 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
       }
     }
   };
+  const idCell = (id: string | null, setting: string, note?: string) =>
+    id ? (
+      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85 select-text" title={`${id}\n(${setting})`}>
+        {id}
+        {note && <span className="ml-2 font-sans text-muted-foreground">{note}</span>}
+      </span>
+    ) : (
+      <span className="min-w-0 flex-1 truncate text-amber-400/90" title={`Not set: add ${setting} to "env" in ~/.claude/settings.json`}>
+        Not set up
+      </span>
+    );
+
   return (
     <div className="border-t px-3 py-2.5 text-xs">
       <div className="flex items-center gap-2">
-        <span className="font-medium text-foreground">
-          {result?.gateway ? `Models on ${result.gateway}` : "Your gateway's models"}
-        </span>
+        <span className="font-medium text-foreground">On {result?.gateway ?? "your gateway"}</span>
         {loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
         <span className="flex-1" />
-        {missing.length > 1 && (
-          <button onClick={() => add(missing)} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-            Add all
-          </button>
-        )}
         <button onClick={load} disabled={loading} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
           Refresh
         </button>
       </div>
-      {error && <p className="mt-1.5 text-red-400">Couldn't list the gateway's models: {error}</p>}
-      {result?.error && (
-        <p className="mt-1.5 text-muted-foreground" title={result.error}>
-          The gateway won't list its models. The ones your Claude Code settings name are what Default, Opus, Sonnet
-          and Haiku above already use.
-        </p>
-      )}
-      {result?.gateway && !error && (
-        missing.length === 0 ? (
-          <p className="mt-1.5 text-muted-foreground">
-            {result.error ? "Nothing more to add." : result.models.length ? "All of them are in the list above." : "The gateway didn't list any models."}
-          </p>
-        ) : (
+      {error && <p className="mt-1.5 text-red-400">Couldn't read the gateway's models: {error}</p>}
+      {result?.gateway && (
+        <>
+          <p className="mt-0.5 text-muted-foreground">The model each one above runs on the gateway.</p>
           <ul className="mt-1.5 space-y-0.5">
-            {missing.map((m) => (
-              <li key={m.id} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-muted/50">
-                {m.name && <span className="shrink-0 text-sm">{m.name}</span>}
-                <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px]", m.name && "text-muted-foreground")} title={m.id}>
-                  {m.id}
+            {rows.map(({ model, setting, id, inherited }) => (
+              <li key={model.value} className="flex items-center gap-3 rounded-md px-1 py-0.5 hover:bg-muted/50">
+                <span className="w-40 shrink-0 truncate text-sm">
+                  {model.value === "default" ? "Default" : modelLabel(model.value, model.displayName)}
                 </span>
-                <button onClick={() => add([m])} className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted">
-                  <Plus className="size-3" /> Add
-                </button>
+                {idCell(id, setting, inherited ? "same as Opus" : undefined)}
               </li>
             ))}
+            {background && (
+              <li className="flex items-center gap-3 rounded-md px-1 py-0.5 hover:bg-muted/50">
+                <span className="w-40 shrink-0 truncate text-sm" title="Claude Code's quick background jobs">
+                  Background jobs
+                </span>
+                {idCell(background, "ANTHROPIC_SMALL_FAST_MODEL")}
+              </li>
+            )}
           </ul>
-        )
+          {rows.some((r) => !r.id) && (
+            <p className="mt-1.5 text-muted-foreground">
+              Models not set up send their own name to the gateway, which may not know it. Set them in{" "}
+              <code className="font-mono text-[11px]">~/.claude/settings.json</code>.
+            </p>
+          )}
+          {others.length > 0 && (
+            <div className="mt-3">
+              <div className="flex items-center gap-2">
+                <span className="font-medium text-foreground">More on the gateway</span>
+                <span className="flex-1" />
+                {others.length > 1 && (
+                  <button onClick={() => add(others)} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+                    Add all
+                  </button>
+                )}
+              </div>
+              <ul className="mt-1 space-y-0.5">
+                {others.map((m) => (
+                  <li key={m.id} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-muted/50">
+                    {m.name && <span className="shrink-0 text-sm">{m.name}</span>}
+                    <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px]", m.name && "text-muted-foreground")} title={m.id}>
+                      {m.id}
+                    </span>
+                    <button onClick={() => add([m])} className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted">
+                      <Plus className="size-3" /> Add
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </>
       )}
     </div>
   );

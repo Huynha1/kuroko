@@ -7,6 +7,7 @@
 //          through canUseTool, history and live output pushed to the app.
 
 import { gatewayModels } from "./gateway.ts";
+import { searchSuggestions, siteIcon } from "./suggest.ts";
 import { createServer, createConnection, type Socket } from "node:net";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
@@ -319,6 +320,12 @@ async function handle(req: Request): Promise<unknown> {
 
     case "claude.models":
       return limits.models(chats.anyOpenQuery);
+
+    case "browser.suggest":
+      return searchSuggestions(str(p, "q"));
+
+    case "browser.icon":
+      return siteIcon(str(p, "url"));
 
     case "claude.gatewayModels":
       return gatewayModels();

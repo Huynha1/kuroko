@@ -131,12 +131,22 @@ export function ChatView({
   // showing faintly through, as in T3 Code): the timeline keeps room for it.
   const dock = useRef<HTMLDivElement>(null);
   const [dockHeight, setDockHeight] = useState(0);
+  // The timeline keeps room for a scrollbar on both sides (so its column stays centred);
+  // the box is inset by as much, so its edges line up with the messages'. Zero with
+  // macOS's floating scrollbars.
+  const [gutter, setGutter] = useState(0);
   useLayoutEffect(() => {
     const el = dock.current;
+    const sc = scroller.current;
     if (!el) return;
-    setDockHeight(el.offsetHeight);
-    const ro = new ResizeObserver(() => setDockHeight(el.offsetHeight));
+    const update = () => {
+      setDockHeight(el.offsetHeight);
+      if (sc) setGutter(Math.max(0, (sc.offsetWidth - sc.clientWidth) / 2));
+    };
+    update();
+    const ro = new ResizeObserver(update);
     ro.observe(el);
+    if (sc) ro.observe(sc);
     return () => ro.disconnect();
   }, []);
 
@@ -332,7 +342,7 @@ export function ChatView({
         </div>
       )}
       <div className="relative min-h-0 flex-1">
-        <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none]">
+        <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]">
           {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
           <div
             className={cn("mx-auto max-w-3xl px-6 pt-6 transition-opacity duration-300", current?.terminal && "opacity-45")}
@@ -408,7 +418,7 @@ export function ChatView({
         )}
       </div>
 
-      <div ref={dock} className="chat-dock absolute inset-x-0 bottom-0 z-20">
+      <div ref={dock} className="chat-dock absolute inset-x-0 bottom-0 z-20" style={gutter ? { paddingInline: gutter } : undefined}>
       {current?.terminal ? (
         <TerminalHandoff
           chat={current}
@@ -1162,8 +1172,8 @@ function TerminalHandoff({
   const n = chat.terminal?.split("__")[1];
   // Same place and shape as the message box it stands in for.
   return (
-    <div className="shrink-0 px-3 pt-3 pb-3" style={zoom !== 1 ? { zoom } : undefined}>
-      <div className="mx-auto flex max-w-3xl items-center gap-3 rounded-xl border border-input py-2 pr-2 pl-3 text-sm duration-200 animate-in fade-in-0 chat-box">
+    <div className="shrink-0 px-6 pt-3 pb-3" style={zoom !== 1 ? { zoom } : undefined}>
+      <div className="mx-auto flex max-w-[45rem] items-center gap-3 rounded-xl border border-input py-2 pr-2 pl-3 text-sm duration-200 animate-in fade-in-0 chat-box">
         <SquareTerminal className="size-4 shrink-0 text-sky-400" />
         <div className="min-w-0 flex-1">
           <div className="truncate">Continuing in Claude Code · Terminal{n ? ` ${n}` : ""}</div>
@@ -1289,12 +1299,13 @@ function Composer({
       ? "Add a follow-up (sent when Claude is ready)…"
       : "Message Claude… (/ for commands, ⇧↩ for a new line)";
   return (
-    <div className="shrink-0 px-3 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
+    <div className="shrink-0 px-6 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
       {/* One box, like Claude's apps: files on top, the text, then a row with attach, the chat's settings and send. */}
       <div
         className={cn(
           // Ever so slightly see-through, with what's behind blurred (index.css, .chat-box).
-          "chat-box relative mx-auto max-w-3xl rounded-xl border border-input transition-colors focus-within:border-sky-500/70",
+          // As wide as the messages above (their 48rem column less its 1.5rem padding each side), so the edges line up.
+          "chat-box relative mx-auto max-w-[45rem] rounded-xl border border-input transition-colors focus-within:border-sky-500/70",
           disabled && "opacity-50",
         )}
       >

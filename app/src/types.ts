@@ -203,6 +203,8 @@ export interface GatewayModels {
   models: { id: string; name: string | null; alias?: string }[];
   /** The gateway wouldn't list its models (then `models` are only those Claude Code's settings name). */
   error?: string;
+  /** Claude Code's model settings (ANTHROPIC_DEFAULT_OPUS_MODEL…) → the gateway model each one names. */
+  mapping: Record<string, string>;
 }
 
 export interface ChatModel {

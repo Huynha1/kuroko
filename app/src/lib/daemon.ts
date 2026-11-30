@@ -104,6 +104,10 @@ export const daemon = {
   /** The models Claude Code offers, for the default in Settings. */
   claudeModels: () => request<ChatModel[]>("claude.models"),
   gatewayModels: () => request<GatewayModels>("claude.gatewayModels"),
+  /** Google's search suggestions for what's typed in a browser tab's address bar. */
+  searchSuggestions: (q: string) => request<string[]>("browser.suggest", { q }),
+  /** A site's own icon, as a data: URL (null if it has none). */
+  siteIcon: (url: string) => request<string | null>("browser.icon", { url }),
   chatModels: (chatId: string) => request<ChatModel[]>("chats.models", { chatId }),
   /** null: Claude Code's default. */
   setChatModel: (chatId: string, model: string | null) => request<void>("chats.setModel", { chatId, model }),

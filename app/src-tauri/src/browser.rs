@@ -39,6 +39,53 @@ const EVENT: &str = "browser-event";
 const USER_AGENT: &str =
     "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.0 Safari/605.1.15";
 
+/// Phone view (a tab's 📱 toggle): an iPhone's Safari, so sites serve their mobile pages.
+const MOBILE_USER_AGENT: &str =
+    "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1";
+
+/// Phone view's touch simulation (top frame only): the mouse acts as one finger.
+/// A press, drag and release also send touchstart / touchmove / touchend (with the
+/// finger's position), the page is told it's on a touch screen (maxTouchPoints,
+/// ontouchstart, and matchMedia's pointer: coarse / hover: none), and the cursor is
+/// a fingertip. Pinches (two fingers) can't be simulated, and a drag doesn't scroll
+/// natively: the trackpad still scrolls. Idle unless the mouse is pressed.
+const TOUCH_SCRIPT: &str = r#"
+(() => {
+  if (window.top !== window || window.__aoTouch) return;
+  window.__aoTouch = true;
+  try { Object.defineProperty(Navigator.prototype, "maxTouchPoints", { get: () => 5, configurable: true }); } catch {}
+  if (!("ontouchstart" in window)) window.ontouchstart = null;
+  const realMatch = window.matchMedia.bind(window);
+  window.matchMedia = (q) => {
+    const r = realMatch(q);
+    const touch = /\(\s*(any-)?pointer\s*:\s*coarse\s*\)|\(\s*(any-)?hover\s*:\s*none\s*\)/i.test(q);
+    const mouse = /\(\s*(any-)?pointer\s*:\s*fine\s*\)|\(\s*(any-)?hover\s*:\s*hover\s*\)/i.test(q);
+    if (!touch && !mouse) return r;
+    return new Proxy(r, { get: (t, k) => (k === "matches" ? touch : typeof t[k] === "function" ? t[k].bind(t) : t[k]) });
+  };
+  const style = () => {
+    const s = document.createElement("style");
+    const svg = encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24"><circle cx="12" cy="12" r="9" fill="rgba(120,120,120,.35)" stroke="rgba(255,255,255,.8)" stroke-width="1.5"/></svg>');
+    s.textContent = `html, html * { cursor: url("data:image/svg+xml,${svg}") 12 12, pointer !important; }`;
+    (document.head || document.documentElement).appendChild(s);
+  };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", style); else style();
+  let target = null;
+  const send = (type, e) => {
+    const t = { identifier: 1, target, clientX: e.clientX, clientY: e.clientY, pageX: e.pageX, pageY: e.pageY, screenX: e.screenX, screenY: e.screenY, radiusX: 11, radiusY: 11, rotationAngle: 0, force: 1 };
+    const list = (items) => Object.assign([...items], { item: (i) => items[i] ?? null });
+    const now = type === "touchend" ? list([]) : list([t]);
+    const ev = new Event(type, { bubbles: true, cancelable: true, composed: true });
+    Object.defineProperties(ev, { touches: { value: now }, targetTouches: { value: now }, changedTouches: { value: list([t]) } });
+    target.dispatchEvent(ev);
+    return ev.defaultPrevented;
+  };
+  addEventListener("mousedown", (e) => { if (e.button !== 0) return; target = e.target; send("touchstart", e); }, true);
+  addEventListener("mousemove", (e) => { if (target && send("touchmove", e)) e.preventDefault(); }, true);
+  addEventListener("mouseup", (e) => { if (!target) return; send("touchend", e); target = null; }, true);
+})();
+"#;
+
 /// Injected into every page (top frame only). Forwards the app's own ⌘
 /// shortcuts, and focus, to the app; everything else stays with the page.
 const PAGE_SCRIPT: &str = r#"
@@ -102,6 +149,7 @@ pub async fn browser_open(
     y: f64,
     width: f64,
     height: f64,
+    mobile: Option<bool>,
 ) -> Result<(), String> {
     if browsers.0.lock().unwrap().contains_key(&id) {
         return Ok(());
@@ -115,9 +163,14 @@ pub async fn browser_open(
     let title_app = app.clone();
     let title_id = id.clone();
 
-    let builder = WebviewBuilder::new(label_for(&id), WebviewUrl::External(url))
-        .user_agent(USER_AGENT)
-        .initialization_script(PAGE_SCRIPT)
+    let mobile = mobile.unwrap_or(false);
+    let mut builder = WebviewBuilder::new(label_for(&id), WebviewUrl::External(url))
+        .user_agent(if mobile { MOBILE_USER_AGENT } else { USER_AGENT })
+        .initialization_script(PAGE_SCRIPT);
+    if mobile {
+        builder = builder.initialization_script(TOUCH_SCRIPT);
+    }
+    let builder = builder
         .on_navigation(move |url| {
             if url.scheme() != "aobrowser" {
                 return true;
@@ -244,6 +297,23 @@ pub async fn browser_close_all(browsers: tauri::State<'_, Browsers>) -> Result<(
         shut(w);
     }
     Ok(())
+}
+
+/// Deletes every website cookie (signing the browser tabs out of most sites), and
+/// returns how many there were. Only http(s) cookies: the app's own storage
+/// (settings, favourites, kept by the tauri:// page) is left alone, which is why
+/// this isn't WebKit's "clear all browsing data" (that wipes the app's too).
+#[tauri::command]
+pub async fn browser_clear_cookies(app: AppHandle) -> Result<usize, String> {
+    use tauri::Manager;
+    // Every webview shares WebKit's default store, so the main one reaches them all.
+    let main = app.get_webview("main").ok_or("main webview not found")?;
+    let cookies = main.cookies().map_err(|e| e.to_string())?;
+    let count = cookies.len();
+    for cookie in cookies {
+        main.delete_cookie(cookie).map_err(|e| e.to_string())?;
+    }
+    Ok(count)
 }
 
 /// Shows only these browser views and hides the rest: the app reports which

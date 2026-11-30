@@ -1,8 +1,12 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, RotateCw } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
+import { bare, inlineCompletion, localSuggestions, recordTitle, recordVisit, type Suggestion } from "@/lib/browserHistory";
+import { daemon } from "@/lib/daemon";
+import { SiteIcon } from "@/components/SiteIcon";
+import { hostOf, isFavorite, toggleFavorite, useFavorites, type Favorite } from "@/lib/favorites";
 import { cn } from "@/lib/utils";
 
 /**
@@ -114,11 +118,105 @@ export function BrowserView({
   const [target, setTarget] = useState(url); // last address opened from the bar
   const [pageUrl, setPageUrl] = useState(url); // where the page actually is
   const [address, setAddress] = useState(url);
+  /** The page's own title (for naming a favourite), once it has told us. */
+  const [pageTitle, setPageTitle] = useState("");
+  const favorites = useFavorites();
+  const starred = favorites.length > 0 && isFavorite(pageUrl);
+
+  // Address bar suggestions: favourites and pages visited often (completed inline as
+  // you type, like Chrome), then Google's search suggestions.
+  const [typed, setTyped] = useState("");
+  const [suggesting, setSuggesting] = useState(false);
+  const [picked, setPicked] = useState(-1);
+  const [searches, setSearches] = useState<string[]>([]);
+  const selectAfter = useRef<[number, number] | null>(null);
+  const shownUrl = useRef(url);
+  shownUrl.current = pageUrl;
+  useLayoutEffect(() => {
+    const range = selectAfter.current;
+    if (range && addressRef.current) addressRef.current.setSelectionRange(range[0], range[1]);
+    selectAfter.current = null;
+  }, [address]);
+  useEffect(() => {
+    const q = typed.trim();
+    if (!suggesting || !q || /^:?\d{2,5}$/.test(q)) return setSearches([]);
+    let stale = false;
+    const t = setTimeout(() => {
+      void daemon.searchSuggestions(q).then((list) => !stale && setSearches(list)).catch(() => {});
+    }, 150);
+    return () => {
+      stale = true;
+      clearTimeout(t);
+    };
+  }, [typed, suggesting]);
+  const local = suggesting ? localSuggestions(typed, favorites) : [];
+  const suggestions: Suggestion[] = [
+    ...local,
+    ...searches
+      .filter((q) => q.toLowerCase() !== typed.trim().toLowerCase() || !local.length)
+      .slice(0, Math.max(2, 8 - local.length))
+      .map((q): Suggestion => ({ kind: "search", value: q, title: q })),
+  ];
+  const closeSuggestions = () => {
+    setSuggesting(false);
+    setPicked(-1);
+    setSearches([]);
+  };
+  const pick = (sg: Suggestion) => {
+    closeSuggestions();
+    go(sg.value);
+    addressRef.current?.blur();
+  };
   const [loading, setLoading] = useState(false);
   const [checkKey, setCheckKey] = useState(0);
   const [reach, setReach] = useState<Reachability>(isLocal(url) ? "checking" : "up");
   const [frameKey, setFrameKey] = useState(0);
+  /** The page area; the native page sits exactly over `slotRef` (all of it, or the phone frame in it). */
+  const areaRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
+
+  // Phone view: the page in a phone-sized frame, as an iPhone (see browser.rs). Kept per tab.
+  const [device, setDeviceState] = useState<Device | null>(() => loadDevice(browserId));
+  const setDevice = (d: Device | null) => {
+    setDeviceState(d);
+    saveDevice(browserId, d);
+  };
+  const mobile = !!device;
+  const [area, setArea] = useState({ w: 0, h: 0 });
+  useEffect(() => {
+    const el = areaRef.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setArea({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  // A phone bigger than the area is shown smaller (the page zoomed out to match), so
+  // the page still lays out at the phone's width.
+  const fit = device && area.w ? Math.min(1, (area.w - 2 * FRAME_PAD - HANDLE) / device.w, (area.h - 2 * FRAME_PAD - HANDLE) / device.h) : 1;
+  const scale = Math.max(0.2, fit);
+  const [resizing, setResizing] = useState(false);
+  const startResize = (e: React.PointerEvent, axis: "x" | "y" | "xy") => {
+    if (!device) return;
+    e.preventDefault();
+    // The drag stays with the handle even over the page (macOS sends a drag to where it began).
+    (e.currentTarget as HTMLElement).setPointerCapture?.(e.pointerId);
+    const start = { x: e.clientX, y: e.clientY, w: device.w, h: device.h };
+    setResizing(true);
+    const move = (ev: PointerEvent) => {
+      // Centred frame: it grows both ways, so the edge under the cursor moves half as far.
+      const w = axis !== "y" ? clamp(Math.round(start.w + (2 * (ev.clientX - start.x)) / scale), 240, 1600) : start.w;
+      const h = axis !== "x" ? clamp(Math.round(start.h + (ev.clientY - start.y) / scale), 320, 2400) : start.h;
+      setDeviceState({ name: "Responsive", w, h });
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      setResizing(false);
+      setDeviceState((d) => (saveDevice(browserId, d), d));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+  };
   const addressRef = useRef<HTMLInputElement>(null);
   const opened = useRef(false);
   // One native webview per mount (React may mount twice in development; each
@@ -140,11 +238,13 @@ export function BrowserView({
 
   const hasPage = target !== "";
 
-  const zoomRef = useRef(zoom);
-  zoomRef.current = zoom;
+  // The page's zoom: the tab's own (⌘+ / ⌘−), times phone view's fit.
+  const pageZoom = zoom * (device ? scale : 1);
+  const zoomRef = useRef(pageZoom);
+  zoomRef.current = pageZoom;
   useEffect(() => {
-    if (isNative() && opened.current) void invoke("browser_set_zoom", { id: instance.current, scale: zoom }).catch(() => {});
-  }, [zoom]);
+    if (isNative() && opened.current) void invoke("browser_set_zoom", { id: instance.current, scale: pageZoom }).catch(() => {});
+  }, [pageZoom]);
 
   // ── Native webview: created once there's a page, closed with the tab ───────
   useEffect(() => {
@@ -155,7 +255,9 @@ export function BrowserView({
     const r = slotRef.current?.getBoundingClientRect();
     invoke("browser_open", {
       id,
-      url: live.current.target,
+      mobile,
+      // Switching phone view re-creates the page: at the address it's at now.
+      url: shownUrl.current || live.current.target,
       x: r?.left ?? 0,
       y: r?.top ?? 0,
       width: r?.width ?? 1,
@@ -178,11 +280,11 @@ export function BrowserView({
       void invoke("browser_close", { id }).catch(() => {});
       void invoke("browser_keep_only", { ids: [...liveViews] }).catch(() => {});
     };
-  }, [browserId, hasPage]);
+  }, [browserId, hasPage, mobile]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // The workspace asks for keyboard focus here after a tab switch (see focusTabset).
   useEffect(() => {
-    const el = slotRef.current;
+    const el = areaRef.current;
     if (!el || !isNative()) return;
     // Two frames: the view is shown by the next visibility check, and a hidden one can't take focus.
     const focusPage = () =>
@@ -202,10 +304,18 @@ export function BrowserView({
     let raf = 0;
     let lastBounds = "";
     let lastVisible: boolean | null = null;
+    let lastId = "";
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const el = slotRef.current;
       if (!opened.current || !el) return;
+      // A new page view (phone view switched on or off re-creates it) starts hidden and
+      // unplaced: forget what was sent for the old one, so it's shown and placed.
+      if (instance.current !== lastId) {
+        lastId = instance.current;
+        lastBounds = "";
+        lastVisible = null;
+      }
       const r = el.getBoundingClientRect();
       const visible =
         r.width > 4 &&
@@ -242,9 +352,14 @@ export function BrowserView({
       } else if (e.kind === "loaded") {
         setLoading(false);
         setPageUrl(e.url);
+        recordVisit(e.url);
         live.current.onNavigate(e.url);
       } else if (e.kind === "title") {
-        if (e.title) live.current.onTitle(e.title);
+        if (e.title) {
+          live.current.onTitle(e.title);
+          setPageTitle(e.title);
+          recordTitle(shownUrl.current, e.title);
+        }
       } else if (e.kind === "focus") {
         live.current.onPageFocus();
       } else if (e.kind === "key") {
@@ -300,9 +415,11 @@ export function BrowserView({
     setTarget(next);
     setPageUrl(next);
     setAddress(next);
+    setPageTitle("");
     if (isLocal(next)) setReach("checking");
     if (isNative() && hasPage) void invoke("browser_navigate", { id: instance.current, url: next }).catch(() => {});
     else {
+      if (!isNative()) recordVisit(next);
       setFrameKey((k) => k + 1);
       onTitle(browserTitle(next));
     }
@@ -327,9 +444,12 @@ export function BrowserView({
           <RotateCw className={cn("size-3.5", loading && "animate-spin")} />
         </NavButton>
         <form
-          className="min-w-0 flex-1"
+          className="relative min-w-0 flex-1"
           onSubmit={(e) => {
             e.preventDefault();
+            const sg = picked >= 0 ? suggestions[picked] : undefined;
+            if (sg) return pick(sg);
+            closeSuggestions();
             go(address);
             addressRef.current?.blur();
           }}
@@ -337,32 +457,158 @@ export function BrowserView({
           <input
             ref={addressRef}
             value={address}
-            onChange={(e) => setAddress(e.target.value)}
+            onChange={(e) => {
+              const v = e.target.value;
+              // Deleting never re-completes (else backspace could never remove the completion).
+              const deleting = ((e.nativeEvent as InputEvent).inputType ?? "").startsWith("delete");
+              setTyped(v);
+              setSuggesting(true);
+              setPicked(-1);
+              const rest = deleting ? "" : inlineCompletion(v, localSuggestions(v, favorites)[0]);
+              if (rest) selectAfter.current = [v.length, v.length + rest.length];
+              setAddress(v + rest);
+            }}
             onFocus={(e) => e.currentTarget.select()}
-            onKeyDown={(e) => e.key === "Escape" && (setAddress(pageUrl), e.currentTarget.blur())}
+            onBlur={() => closeSuggestions()}
+            onKeyDown={(e) => {
+              if (e.key === "Escape") {
+                // First Esc closes the suggestions; the next puts the page's address back.
+                if (suggesting && suggestions.length) return closeSuggestions();
+                setAddress(pageUrl);
+                e.currentTarget.blur();
+              } else if ((e.key === "ArrowDown" || e.key === "ArrowUp") && suggesting && suggestions.length) {
+                e.preventDefault();
+                const next = Math.max(-1, Math.min(suggestions.length - 1, picked + (e.key === "ArrowDown" ? 1 : -1)));
+                setPicked(next);
+                setAddress(next < 0 ? typed : suggestions[next].kind === "search" ? suggestions[next].value : bare(suggestions[next].value));
+              }
+            }}
             spellCheck={false}
+            autoComplete="off"
             placeholder="Search Google or enter an address  ⌘L"
             className="h-7 w-full rounded-md border border-input bg-transparent px-2.5 font-mono text-xs outline-none transition-colors focus:border-sky-500/70 dark:bg-input/30"
           />
+          {/* Suggestions. data-covers-app: the page (a native view above the app) steps aside while they're open. */}
+          {suggesting && suggestions.length > 0 && (
+            <ul
+              data-covers-app
+              onMouseDown={(e) => e.preventDefault()}
+              className="absolute top-full right-0 left-0 z-50 mt-1 overflow-hidden rounded-lg border bg-popover py-1 shadow-xl duration-100 animate-in fade-in-0"
+            >
+              {suggestions.map((sg, i) => {
+                const Icon = sg.kind === "favorite" ? Star : sg.kind === "history" ? Clock : Search;
+                return (
+                  <li key={`${sg.kind}:${sg.value}`}>
+                    <button
+                      type="button"
+                      onClick={() => pick(sg)}
+                      onMouseEnter={() => setPicked(i)}
+                      className={cn("flex w-full items-center gap-2.5 px-2.5 py-1.5 text-left text-xs", i === picked && "bg-muted")}
+                    >
+                      {sg.kind === "search" ? (
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground" />
+                      ) : (
+                        <SiteIcon url={sg.value} className="size-4 rounded-[4px] [&>img]:size-3" />
+                      )}
+                      {sg.kind === "search" ? (
+                        <span className="truncate">{sg.value}</span>
+                      ) : (
+                        <>
+                          <span className="max-w-[45%] shrink-0 truncate">{sg.title}</span>
+                          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{bare(sg.value)}</span>
+                        </>
+                      )}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </form>
+        <NavButton
+          title={device ? "Leave phone view" : "Phone view: the page as on a phone (an iPhone's size and browser; the mouse acts as a finger)"}
+          disabled={!hasPage}
+          onClick={() => setDevice(device ? null : DEVICES[0])}
+        >
+          <Smartphone className={cn("size-3.5", device && "text-sky-400")} />
+        </NavButton>
+        <NavButton
+          title={starred ? "Remove from favourites" : "Add to favourites (on every new tab, in every task)"}
+          disabled={!hasPage}
+          onClick={() => toggleFavorite(pageUrl, pageTitle || browserTitle(pageUrl))}
+        >
+          <Star className={cn("size-3.5 transition-colors", starred && "fill-amber-400 text-amber-400")} />
+        </NavButton>
         <NavButton title="Open in your browser" disabled={!hasPage} onClick={() => void openUrl(pageUrl).catch(() => window.open(pageUrl, "_blank"))}>
           <ExternalLink className="size-3.5" />
         </NavButton>
       </div>
 
-      {/* The page area. In the app the native page sits exactly over this box. */}
-      <div ref={slotRef} data-browser-page="" className="relative min-h-0 flex-1 bg-background">
+      {/* Phone view's controls: the device, its size (type it, or drag the frame's edges), rotate. */}
+      {device && hasPage && (
+        <div className="flex h-8 shrink-0 items-center gap-2 border-b bg-sidebar px-2 text-xs duration-150 animate-in fade-in-0">
+          <Smartphone className="size-3.5 text-sky-400" />
+          <select
+            value={DEVICES.some((d) => d.name === device.name) ? device.name : "Responsive"}
+            onChange={(e) => {
+              const d = DEVICES.find((x) => x.name === e.target.value);
+              setDevice(d ? (device.h < device.w ? { ...d, w: d.h, h: d.w } : d) : { ...device, name: "Responsive" });
+            }}
+            className="h-6 rounded-md border border-input bg-transparent px-1.5 outline-none focus:border-sky-500/70"
+          >
+            {DEVICES.map((d) => (
+              <option key={d.name} value={d.name}>
+                {d.name}
+              </option>
+            ))}
+            <option value="Responsive">Responsive</option>
+          </select>
+          <SizeInput value={device.w} min={240} max={1600} onChange={(w) => setDevice({ name: "Responsive", w, h: device.h })} />
+          <span className="text-muted-foreground">×</span>
+          <SizeInput value={device.h} min={320} max={2400} onChange={(h) => setDevice({ name: "Responsive", w: device.w, h })} />
+          <NavButton title="Rotate" onClick={() => setDevice({ ...device, w: device.h, h: device.w })}>
+            <RotateCcwSquare className="size-3.5" />
+          </NavButton>
+          {scale < 1 && <span className="text-muted-foreground tabular-nums">{Math.round(scale * 100)}%</span>}
+          <span className="flex-1" />
+          <NavButton title="Leave phone view" onClick={() => setDevice(null)}>
+            <X className="size-3.5" />
+          </NavButton>
+        </div>
+      )}
+
+      {/* The page area. In the app the native page sits exactly over the slot: all of
+          it, or, in phone view, the phone-sized frame centred in it. */}
+      <div ref={areaRef} data-browser-page="" className={cn("relative min-h-0 flex-1 bg-background", device && hasPage && "overflow-hidden bg-muted/25", resizing && "select-none")}>
+      <div
+        ref={slotRef}
+        className={device && hasPage ? "absolute overflow-hidden bg-background shadow-2xl ring-1 ring-border" : "absolute inset-0"}
+        style={
+          device && hasPage
+            ? {
+                width: device.w * scale,
+                height: device.h * scale,
+                left: Math.max(FRAME_PAD, (area.w - HANDLE - device.w * scale) / 2),
+                top: Math.max(FRAME_PAD, (area.h - HANDLE - device.h * scale) / 2),
+              }
+            : undefined
+        }
+      >
         {!hasPage ? (
-          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
-            <Globe className="size-8 text-muted-foreground/50" />
-            <p className="text-sm text-muted-foreground">Type an address, or anything else to search Google.</p>
-            <button
-              onClick={() => go(String(port))}
-              className="rounded-md border px-3 py-1 text-xs transition-colors hover:bg-muted"
-              title="This task's dev server ($PORT)"
-            >
-              Open this task's dev server · localhost:{port}
-            </button>
+          // Scrolls when there are many favourites; centred while they fit.
+          <div className="absolute inset-0 overflow-y-auto">
+            <div className="flex min-h-full flex-col items-center justify-center gap-3 px-6 py-10 text-center">
+              <Globe className="size-8 text-muted-foreground/50" />
+              <p className="text-sm text-muted-foreground">Type an address, or anything else to search Google.</p>
+              <button
+                onClick={() => go(String(port))}
+                className="rounded-md border px-3 py-1 text-xs transition-colors hover:bg-muted"
+                title="This task's dev server ($PORT)"
+              >
+                Open this task's dev server · localhost:{port}
+              </button>
+              <FavoriteTiles favorites={favorites} onOpen={(u) => go(u)} />
+            </div>
           </div>
         ) : reach !== "up" ? (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 p-6 text-center">
@@ -409,6 +655,131 @@ export function BrowserView({
           )
         )}
       </div>
+      {/* Drag the frame's right edge, bottom edge or corner to resize it: the page
+          resizes live, and the size updates in the phone bar above. */}
+      {device && hasPage && (
+        <>
+          {(() => {
+            const fw = device.w * scale;
+            const fh = device.h * scale;
+            const left = Math.max(FRAME_PAD, (area.w - HANDLE - fw) / 2);
+            const top = Math.max(FRAME_PAD, (area.h - HANDLE - fh) / 2);
+            const grip = "absolute rounded-full bg-muted-foreground/40 transition-colors hover:bg-sky-400";
+            return (
+              <>
+                <div onPointerDown={(e) => startResize(e, "x")} title="Drag to resize" className="absolute cursor-ew-resize" style={{ left: left + fw, top, width: HANDLE, height: fh }}>
+                  <span className={grip} style={{ left: HANDLE / 2 - 2, top: fh / 2 - 16, width: 4, height: 32 }} />
+                </div>
+                <div onPointerDown={(e) => startResize(e, "y")} title="Drag to resize" className="absolute cursor-ns-resize" style={{ left, top: top + fh, width: fw, height: HANDLE }}>
+                  <span className={grip} style={{ left: fw / 2 - 16, top: HANDLE / 2 - 2, width: 32, height: 4 }} />
+                </div>
+                <div onPointerDown={(e) => startResize(e, "xy")} title="Drag to resize" className="absolute cursor-nwse-resize" style={{ left: left + fw, top: top + fh, width: HANDLE, height: HANDLE }} />
+              </>
+            );
+          })()}
+        </>
+      )}
+      </div>
+    </div>
+  );
+}
+
+/** Phone view's sizes (CSS pixels, portrait). */
+interface Device {
+  name: string;
+  w: number;
+  h: number;
+}
+const DEVICES: Device[] = [
+  { name: "iPhone 15", w: 393, h: 852 },
+  { name: "iPhone SE", w: 375, h: 667 },
+  { name: "iPhone 15 Pro Max", w: 430, h: 932 },
+  { name: "Pixel 8", w: 412, h: 915 },
+  { name: "Galaxy S23", w: 360, h: 780 },
+  { name: "iPad mini", w: 744, h: 1133 },
+];
+/** Room around the phone frame, and the resize handles' thickness. */
+const FRAME_PAD = 16;
+const HANDLE = 14;
+const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
+const DEVICE_KEY = (id: string) => `kuroko.browserDevice.${id}`;
+function loadDevice(id: string): Device | null {
+  try {
+    const d = JSON.parse(localStorage.getItem(DEVICE_KEY(id)) ?? "null") as Device | null;
+    return d && d.w > 0 && d.h > 0 ? d : null;
+  } catch {
+    return null;
+  }
+}
+function saveDevice(id: string, d: Device | null) {
+  try {
+    if (d) localStorage.setItem(DEVICE_KEY(id), JSON.stringify(d));
+    else localStorage.removeItem(DEVICE_KEY(id));
+  } catch {
+    // kept for this session only
+  }
+}
+
+/** A width or height for phone view: typed, applied on Enter or leaving the field. */
+function SizeInput({ value, min, max, onChange }: { value: number; min: number; max: number; onChange: (n: number) => void }) {
+  const [text, setText] = useState(String(value));
+  useEffect(() => setText(String(value)), [value]);
+  const commit = () => {
+    const n = Number(text);
+    if (Number.isFinite(n) && n > 0) onChange(clamp(Math.round(n), min, max));
+    else setText(String(value));
+  };
+  return (
+    <input
+      value={text}
+      onChange={(e) => setText(e.target.value.replace(/[^0-9]/g, ""))}
+      onBlur={commit}
+      onKeyDown={(e) => e.key === "Enter" && (commit(), e.currentTarget.blur())}
+      inputMode="numeric"
+      className="h-6 w-12 rounded-md border border-input bg-transparent px-1.5 text-center tabular-nums outline-none focus:border-sky-500/70"
+    />
+  );
+}
+
+/** Favourites shown before collapsing the rest behind "+N more" (four rows of three). */
+const CARDS_FOLDED = 11;
+
+/**
+ * A new tab's favourites, as cards: centred whatever the count (a lone pair sits in
+ * the middle, not off to the left); past four rows, the rest open from "+N more".
+ */
+function FavoriteTiles({ favorites, onOpen }: { favorites: Favorite[]; onOpen: (url: string) => void }) {
+  const [all, setAll] = useState(false);
+  if (!favorites.length) return null;
+  const folded = !all && favorites.length > CARDS_FOLDED + 1;
+  const shown = folded ? favorites.slice(0, CARDS_FOLDED) : favorites;
+  const card = "flex w-40 min-w-0 items-center gap-2 rounded-lg border bg-muted/30 px-3 py-2 text-left transition-colors hover:bg-muted";
+  return (
+    <div className="mt-4 flex w-full max-w-lg flex-col items-center gap-2">
+      <div className="flex flex-wrap justify-center gap-2">
+        {shown.map((f) => (
+          <button key={f.url} onClick={() => onOpen(f.url)} title={f.url} className={card}>
+            <SiteIcon url={f.url} />
+            <span className="min-w-0">
+              <span className="block truncate text-xs font-medium">{f.title}</span>
+              <span className="block truncate text-[11px] text-muted-foreground">{hostOf(f.url)}</span>
+            </span>
+          </button>
+        ))}
+        {folded && (
+          <button onClick={() => setAll(true)} title="Show every favourite" className={cn(card, "text-muted-foreground")}>
+            <span className="flex size-6 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-medium">
+              +{favorites.length - CARDS_FOLDED}
+            </span>
+            <span className="text-xs">More favourites</span>
+          </button>
+        )}
+      </div>
+      {all && favorites.length > CARDS_FOLDED + 1 && (
+        <button onClick={() => setAll(false)} className="text-[11px] text-muted-foreground hover:text-foreground">
+          Show fewer
+        </button>
+      )}
     </div>
   );
 }

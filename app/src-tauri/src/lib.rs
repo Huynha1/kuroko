@@ -142,6 +142,7 @@ pub fn run() {
             browser::browser_set_zoom,
             browser::browser_close,
             browser::browser_close_all,
+            browser::browser_clear_cookies,
             browser::browser_keep_only,
             pty_open,
             pty_write,

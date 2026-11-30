@@ -48,6 +48,16 @@ function animateSidebar() {
 
 const SELECTION_KEY = "kuroko.selection";
 
+/** Whether keys are going to text: a text box, an editable area, or a terminal. */
+function typingSomewhere(): boolean {
+  const el = document.activeElement as HTMLElement | null;
+  if (!el) return false;
+  if (el.closest(".xterm")) return true;
+  if (el.isContentEditable) return true;
+  if (el instanceof HTMLTextAreaElement) return true;
+  return el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "color"].includes(el.type);
+}
+
 /** The task, repo or project open last time (checked against what still exists once loaded). */
 function loadSelection(): Selection {
   try {
@@ -232,6 +242,11 @@ export default function App() {
       } else if (e.code === "KeyB" && !e.shiftKey) {
         e.preventDefault();
         toggleSidebar();
+      } else if (e.code === "Backspace" && !e.shiftKey && selection?.kind === "task" && !typingSomewhere()) {
+        // ⌘⌫ removes the open task (after the usual confirmation), as in Finder. Not
+        // while typing (there ⌘⌫ deletes to the start of the line) or in a terminal.
+        e.preventDefault();
+        setRemovingTaskId(selection.id);
       } else if (e.code === "KeyF" && !e.shiftKey && sidebarCollapsed && !document.activeElement?.closest(".xterm")) {
         e.preventDefault();
         openSearch();

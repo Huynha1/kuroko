@@ -74,8 +74,12 @@ function mappedModels(env: Record<string, string>): { id: string; name: string |
 export async function gatewayModels(): Promise<GatewayModels> {
   const env = claudeEnv();
   const base = env.ANTHROPIC_BASE_URL?.trim();
-  if (!base) return { gateway: null, models: [] };
+  if (!base) return { gateway: null, models: [], mapping: {} };
   const mapped = mappedModels(env);
+  // Every model setting there is: ANTHROPIC_MODEL, ANTHROPIC_SMALL_FAST_MODEL, ANTHROPIC_DEFAULT_<NAME>_MODEL.
+  const mapping = Object.fromEntries(
+    Object.entries(env).filter(([k, v]) => /^ANTHROPIC_(MODEL|SMALL_FAST_MODEL|DEFAULT_[A-Z0-9]+_MODEL)$/.test(k) && v.trim()).map(([k, v]) => [k, v.trim()]),
+  );
   const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
   // Portkey's routing headers (which provider, config or virtual key) would send the
   // request on to that provider, and Bedrock has no model list (it answers 500).
@@ -109,7 +113,7 @@ export async function gatewayModels(): Promise<GatewayModels> {
     );
   } catch (err) {
     // The gateway won't list its models: still offer the ones the settings name.
-    if (mapped.length) return { gateway: host, models: mapped, error: err instanceof Error ? err.message : String(err) };
+    if (mapped.length) return { gateway: host, models: mapped, mapping, error: err instanceof Error ? err.message : String(err) };
     throw err;
   }
   let json: unknown;
@@ -130,5 +134,5 @@ export async function gatewayModels(): Promise<GatewayModels> {
     })
     .filter((m): m is { id: string; name: string | null } => !!m);
   // Plus any the settings name that the gateway didn't list.
-  return { gateway: host, models: [...models, ...mapped.filter((m) => !models.some((x) => x.id === m.id))] };
+  return { gateway: host, models: [...models, ...mapped.filter((m) => !models.some((x) => x.id === m.id))], mapping };
 }

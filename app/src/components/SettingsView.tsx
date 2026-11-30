@@ -1,10 +1,10 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ChoiceRow, Toggle } from "@/components/SettingsList";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, Settings } from "lucide-react";
+import { Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
 import { checkForUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,6 +19,8 @@ import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls"
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
 import { StorageSection } from "@/components/StorageSettings";
+import { FavoritesSettings } from "@/components/FavoritesSettings";
+import { clearHistory, historySize } from "@/lib/browserHistory";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
 import { chime, setSoundOn, useSoundOn } from "@/lib/unread";
 
@@ -42,6 +44,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     items: [
       ["⌘N", "New task"],
       ["⌘T", "New chat (when no task is open)"],
+      ["⌘⌫", "Remove the open task (asks first; not while typing)"],
       ["⌘F", "Search tasks and repos"],
       ["⌘B", "Hide or show the sidebar"],
       ["⌘,", "Settings"],
@@ -109,12 +112,55 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     group: "Dialogs and fields",
     items: [
       ["↩", "Confirm"],
-      ["Esc", "Cancel, clear the search, or leave settings"],
+      ["Esc", "Cancel, clear the search, or close settings"],
     ],
   },
 ];
 
-/** The settings page. The first version: the shortcut guide and app info; agent settings come with Phase 4. */
+/**
+ * What the settings search finds: each setting (by its label, as shown, plus other
+ * words for it) and every shortcut. Picking one opens its section and lights it up.
+ */
+const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
+  { section: "appearance", label: "Theme", words: "dark light mode colour" },
+  { section: "appearance", label: "Animations", words: "motion reduce" },
+  { section: "appearance", label: "Sort projects A to Z", words: "sidebar alphabetical order drag projects" },
+  { section: "appearance", label: "Play a sound", words: "chime notification unread replies alert" },
+  { section: "statusline", label: "Show the status line", words: "usage cost tokens context limits segments" },
+  { section: "statusline", label: "Custom command", words: "script portkey segment" },
+  { section: "browser", label: "A click opens", words: "links open browser tab external" },
+  { section: "browser", label: "Favourites", words: "favorites bookmarks websites sites star start page" },
+  { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
+  { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
+  { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
+  { section: "claude", label: "Login", words: "account plan sign in email" },
+  { section: "claude", label: "New chats start with", words: "default model effort mode auto manual" },
+  { section: "claude", label: "Side chat", words: "side panel model" },
+  { section: "claude", label: "Repositories", words: "clone folder repos" },
+  { section: "claude", label: "Models", words: "favourites rename custom gateway portkey bedrock picker" },
+  { section: "claude", label: "Agents at once", words: "limit cap parallel running saving tokens" },
+  { section: "claude", label: "Compact chats at", words: "context compaction tokens window" },
+  { section: "storage", label: "Storage", words: "disk space delete clean up worktrees" },
+  { section: "about", label: "Version", words: "about build" },
+  { section: "about", label: "Daemon", words: "background process restart" },
+  { section: "about", label: "Updates", words: "check update restart release" },
+  ...SHORTCUTS.flatMap((g) => g.items.map(([keys, what]) => ({ section: "shortcuts" as Section, label: what, words: `${keys} ${g.group} shortcut` }))),
+];
+
+/** The element showing exactly this text (a setting's label or heading), for jumping to it. */
+function findText(root: HTMLElement, text: string): HTMLElement | null {
+  const want = text.trim().toLowerCase();
+  for (const el of root.querySelectorAll<HTMLElement>("h3, div, span, dt, label, p, button")) {
+    if (el.childElementCount === 0 && el.textContent?.trim().toLowerCase() === want) return el;
+  }
+  return null;
+}
+
+/**
+ * Settings, as a modal over the app (which stays loaded, dimmed): sections down the
+ * left with a search above them, the section on the right, ✕ (or Esc, or a click
+ * outside) to close.
+ */
 export function SettingsView({
   connection,
   agentSettings,
@@ -133,28 +179,40 @@ export function SettingsView({
   onBack: () => void;
 }) {
   const [section, setSection] = useState<Section>("shortcuts");
+  const [query, setQuery] = useState("");
+  const [picked, setPicked] = useState(0);
+  const content = useRef<HTMLDivElement>(null);
+
+  /** Opens a section and, given a label in it, scrolls there and lights it up. */
+  const goTo = (id: Section, text?: string, anchor?: string) => {
+    setSection(id);
+    if (!text && !anchor) {
+      content.current?.scrollTo({ top: 0 });
+      return;
+    }
+    let tries = 0;
+    const find = () => {
+      const el = anchor ? document.getElementById(`settings-${anchor}`) : content.current && findText(content.current, text!);
+      if (!el) return void (tries++ < 20 && requestAnimationFrame(find));
+      el.scrollIntoView({ block: "center", behavior: "smooth" });
+      el.animate([{ color: "rgb(56 189 248)" }, { color: getComputedStyle(el).color }], { duration: 1600, easing: "ease-out" });
+    };
+    requestAnimationFrame(find);
+  };
+
   // Help → Keyboard Shortcuts (or another link) can ask for a section.
   // "claude#models" opens the section and scrolls to that part of it (id "settings-models"), briefly lit.
   useEffect(() => {
     if (!requested) return;
     const [id, anchor] = requested.split("#");
     if (!SECTIONS.some((s) => s.id === id)) return;
-    setSection(id as Section);
-    if (!anchor) return;
-    let tries = 0;
-    const find = () => {
-      const el = document.getElementById(`settings-${anchor}`);
-      if (!el) return void (tries++ < 20 && requestAnimationFrame(find));
-      el.scrollIntoView({ block: "start", behavior: "smooth" });
-      el.animate([{ color: "rgb(56 189 248)" }, { color: getComputedStyle(el).color }], { duration: 1400, easing: "ease-out" });
-    };
-    requestAnimationFrame(find);
-  }, [requested]);
+    goTo(id as Section, undefined, anchor);
+  }, [requested]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Esc leaves settings, unless it's clearing a field (e.g. the shortcut search).
+  // Esc closes settings, unless it's clearing a field (like the search) or closing a menu.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"]')) return;
+      if (e.key !== "Escape" || e.defaultPrevented || document.querySelector('[role="dialog"], [role="alertdialog"], [role="listbox"]')) return;
       const el = document.activeElement as HTMLInputElement | null;
       if (el?.tagName === "INPUT" && el.value) return;
       onBack();
@@ -163,67 +221,131 @@ export function SettingsView({
     return () => window.removeEventListener("keydown", onKey);
   }, [onBack]);
 
+  const q = query.trim().toLowerCase();
+  const results = q
+    ? SEARCH_INDEX.filter((r) => `${r.label} ${r.words ?? ""}`.toLowerCase().includes(q)).slice(0, 40)
+    : [];
+  const open = (r: (typeof SEARCH_INDEX)[number]) => {
+    setQuery("");
+    goTo(r.section, r.label);
+  };
+
   const current = SECTIONS.find((x) => x.id === section)!;
   return (
-    // Covers the whole window (like Linear or VS Code); the left column takes the sidebar's place.
+    // Over the whole window, dimmed; a click outside the panel closes it.
     // data-covers-app: browser views (native, drawn above the page) hide while this is up.
     <div
       data-covers-app
+      onMouseDown={(e) => e.target === e.currentTarget && onBack()}
       className={cn(
-        "absolute inset-0 z-40 flex bg-background",
-        closing
-          ? "duration-150 ease-in animate-out fade-out-0 fill-mode-forwards"
-          : "duration-200 ease-out animate-in fade-in-0",
+        "absolute inset-0 z-40 flex items-center justify-center bg-black/55 p-6 backdrop-blur-[2px]",
+        closing ? "duration-150 ease-in animate-out fade-out-0 fill-mode-forwards" : "duration-200 ease-out animate-in fade-in-0",
       )}
     >
-      <aside
+      <div
+        aria-label="Settings"
+        aria-modal="true"
         className={cn(
-          "flex w-60 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground",
-          !closing && "duration-200 ease-out animate-in slide-in-from-left-4",
+          "flex h-[min(820px,100%)] w-[min(1180px,100%)] overflow-hidden rounded-xl border bg-background shadow-2xl",
+          closing ? "duration-150 ease-in animate-out zoom-out-95 fill-mode-forwards" : "duration-200 ease-out animate-in zoom-in-95",
         )}
       >
-        <div className="flex h-11 shrink-0 items-center border-b px-2">
-          <button
-            onClick={onBack}
-            title="Back (Esc)"
-            className="flex h-7 items-center gap-1.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
-          >
-            <ArrowLeft className="size-4" />
-            Back to app
-          </button>
-        </div>
-        <div className="flex items-center gap-2 px-4 pt-4 pb-2 text-xs font-semibold text-muted-foreground">
-          <Settings className="size-3.5" /> Settings
-        </div>
-        <nav className="space-y-0.5 px-2">
-          {SECTIONS.map(({ id, label, icon: Icon }) => (
+        <aside className="flex w-60 shrink-0 flex-col border-r bg-sidebar text-sidebar-foreground">
+          {/* Search every setting and shortcut. */}
+          <div className="flex h-12 shrink-0 items-center border-b px-2">
+            <label className="flex h-8 w-full items-center gap-2 rounded-md border border-input px-2 focus-within:border-sky-500/70 dark:bg-input/30">
+              <Search className="size-3.5 shrink-0 text-muted-foreground" />
+              <input
+                autoFocus
+                value={query}
+                onChange={(e) => {
+                  setQuery(e.target.value);
+                  setPicked(0);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape" && query) {
+                    e.preventDefault();
+                    setQuery("");
+                  } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setPicked((i) => Math.max(0, Math.min(results.length - 1, i + (e.key === "ArrowDown" ? 1 : -1))));
+                  } else if (e.key === "Enter" && results[picked]) {
+                    e.preventDefault();
+                    open(results[picked]);
+                  }
+                }}
+                placeholder="Search settings"
+                className="min-w-0 flex-1 bg-transparent text-sm outline-none placeholder:text-muted-foreground"
+              />
+            </label>
+          </div>
+          {q ? (
+            <div className="min-h-0 flex-1 overflow-y-auto p-2">
+              {results.length === 0 && <p className="px-2 py-1.5 text-sm text-muted-foreground">Nothing matches "{query.trim()}".</p>}
+              {results.map((r, i) => {
+                const sec = SECTIONS.find((x) => x.id === r.section)!;
+                return (
+                  <button
+                    key={`${r.section}:${r.label}`}
+                    onClick={() => open(r)}
+                    onMouseEnter={() => setPicked(i)}
+                    className={cn(
+                      "flex w-full flex-col items-start rounded-md px-2 py-1.5 text-left transition-colors",
+                      i === picked ? "bg-sidebar-accent" : "hover:bg-sidebar-accent",
+                    )}
+                  >
+                    <span className="w-full truncate text-sm text-foreground">{r.label}</span>
+                    <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+                      <sec.icon className="size-3" /> {sec.label}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          ) : (
+            <>
+              <nav className="space-y-0.5 px-2 pt-2">
+                {SECTIONS.map(({ id, label, icon: Icon }) => (
+                  <button
+                    key={id}
+                    onClick={() => goTo(id)}
+                    className={cn(
+                      "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-sidebar-accent",
+                      section === id ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground",
+                    )}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    {label}
+                  </button>
+                ))}
+              </nav>
+            </>
+          )}
+        </aside>
+        <div className="flex min-w-0 flex-1 flex-col">
+          <header className="flex h-12 shrink-0 items-center border-b pr-2 pl-6 text-sm font-medium">
+            <span className="flex-1 truncate">{current.label}</span>
             <button
-              key={id}
-              onClick={() => setSection(id)}
-              className={cn(
-                "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-sidebar-accent",
-                section === id ? "bg-sidebar-accent font-medium text-foreground" : "text-muted-foreground",
-              )}
+              onClick={onBack}
+              title="Close (Esc)"
+              aria-label="Close settings"
+              className="flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
             >
-              <Icon className="size-4 shrink-0" />
-              {label}
+              <X className="size-4" />
             </button>
-          ))}
-        </nav>
-      </aside>
-      <div className={cn("flex min-w-0 flex-1 flex-col", !closing && "duration-200 ease-out animate-in slide-in-from-bottom-2")}>
-        <header className="flex h-11 shrink-0 items-center border-b px-6 text-sm font-medium">{current.label}</header>
-        <div className="min-h-0 flex-1 overflow-y-auto">
-          {/* Status line is wider: its preview is as wide as the line under a chat's message box. */}
-          <div className={cn("mx-auto p-6 pb-16", section === "statusline" ? "max-w-[844px]" : "max-w-2xl")}>
-            {section === "shortcuts" && <ShortcutGuide />}
-            {section === "appearance" && <AppearanceSection />}
-            {section === "statusline" && <StatusLineSection />}
-            {section === "browser" && <BrowserSection />}
-            {section === "mcp" && <McpSection />}
-            {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
-            {section === "storage" && <StorageSection />}
-            {section === "about" && <AboutSection connection={connection} />}
+          </header>
+          <div ref={content} className="min-h-0 flex-1 overflow-y-auto">
+            {/* Status line is wider: its preview is as wide as the line under a chat's message box. */}
+            <div key={section} className={cn("mx-auto p-6 pb-16 duration-150 animate-in fade-in-0", section === "statusline" ? "max-w-[844px]" : "max-w-2xl")}>
+              {section === "shortcuts" && <ShortcutGuide />}
+              {section === "appearance" && <AppearanceSection />}
+              {section === "statusline" && <StatusLineSection />}
+              {section === "browser" && <BrowserSection />}
+              {section === "mcp" && <McpSection />}
+              {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
+              {section === "storage" && <StorageSection />}
+              {section === "about" && <AboutSection connection={connection} />}
+            </div>
           </div>
         </div>
       </div>
@@ -253,7 +375,6 @@ function ShortcutGuide() {
       <div className="relative mb-4">
         <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" />
         <input
-          autoFocus
           value={filter}
           onChange={(e) => setFilter(e.target.value)}
           placeholder="Find a shortcut…"
@@ -370,7 +491,91 @@ function BrowserSection() {
           in a chat to open it in your default browser or copy it.
         </p>
       </div>
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Favourites</h3>
+      <p className="mb-2 text-xs text-muted-foreground">
+        On every new browser tab, in every task, and suggested as you type an address.
+      </p>
+      <FavoritesSettings />
+      <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Address bar</h3>
+      <HistoryRow />
+      <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Logins</h3>
+      <CookiesRow />
     </>
+  );
+}
+
+/**
+ * Clearing the browser tabs' cookies: signs them out of most sites (logins are shared
+ * by every tab in every task). Asks first. Kuroko's own settings aren't touched.
+ */
+function CookiesRow() {
+  const [state, setState] = useState<"idle" | "confirm" | "working" | { done: number } | { error: string }>("idle");
+  const clear = async () => {
+    setState("working");
+    try {
+      const { invoke } = await import("@tauri-apps/api/core");
+      setState({ done: await invoke<number>("browser_clear_cookies") });
+    } catch (err) {
+      setState({ error: errorText(err) });
+    }
+  };
+  return (
+    <div className="flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm">
+      <div className="min-w-0 flex-1">
+        <div>Cookies</div>
+        <p className="text-xs text-muted-foreground">
+          {typeof state === "object" && "done" in state
+            ? `Cleared ${state.done} cookie${state.done === 1 ? "" : "s"}: the browser tabs are signed out of sites.`
+            : typeof state === "object"
+              ? `Couldn't clear them: ${state.error}`
+              : "Clearing them signs every browser tab, in every task, out of the sites you're logged in to. Your favourites, history and settings stay."}
+        </p>
+      </div>
+      {state === "confirm" ? (
+        <span className="flex shrink-0 items-center gap-1.5">
+          <button onClick={() => setState("idle")} className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">
+            Cancel
+          </button>
+          <button onClick={() => void clear()} className="rounded-md bg-red-500/90 px-2.5 py-1 text-xs text-white hover:bg-red-500">
+            Sign out of all sites
+          </button>
+        </span>
+      ) : (
+        <button
+          disabled={state === "working"}
+          onClick={() => setState("confirm")}
+          className="shrink-0 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-40"
+        >
+          {state === "working" ? "Clearing…" : "Clear cookies"}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** The pages the address bar remembers (to suggest), and clearing them. */
+function HistoryRow() {
+  const [count, setCount] = useState(historySize);
+  return (
+    <div className="flex items-center gap-3 rounded-lg border px-3 py-2.5 text-sm">
+      <div className="min-w-0 flex-1">
+        <div>Browsing history</div>
+        <p className="text-xs text-muted-foreground">
+          {count ? `${count} page${count === 1 ? "" : "s"} remembered on this Mac. ` : "Nothing remembered yet. "}A page is suggested
+          once you've visited it twice, most visited first. Searches are suggested by Google, from what you type in the address bar.
+        </p>
+      </div>
+      <button
+        disabled={!count}
+        onClick={() => {
+          clearHistory();
+          setCount(0);
+        }}
+        className="shrink-0 rounded-md border px-2.5 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-40"
+      >
+        Clear
+      </button>
+    </div>
   );
 }
 

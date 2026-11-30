@@ -3,6 +3,10 @@ import ReactDOM from "react-dom/client";
 import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
+import { installDragGuard } from "./lib/dragGuard";
+
+// Panel dividers keep hold of the mouse until it's let go (see lib/dragGuard.ts).
+installDragGuard();
 
 // In a normal browser during `npm run dev` (not inside Tauri), run the UI on
 // sample data so it can be reviewed visually. See src/dev/browserPreview.ts.
