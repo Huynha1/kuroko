@@ -1,4 +1,4 @@
-# <img src="docs/icon.png" alt="" width="40" height="40" align="absmiddle"> Kuroko
+## <img src="docs/icon.png" alt="" width="40" height="40" align="absmiddle"> Kuroko
 
 Run several Claude Code agents side by side on your Mac. Each task gets its own git
 worktree and tmux session, a chat built from the Agent SDK's event stream, and a real
