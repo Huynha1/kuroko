@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.6 (2026-11-30)
+
 ### Added
 - **Phone view in browser tabs (📱):** the page as on a phone, with an iPhone's size and
   browser identity so sites serve their mobile pages. Presets (iPhone 15, SE, Pro Max,
