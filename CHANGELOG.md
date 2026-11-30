@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.4 (2026-11-30)
+
 ### Changed
 - **New chats start in Auto** (Claude decides what needs asking) instead of Manual.
   Settings → Claude → default mode changes it; a choice you saved there still wins.
