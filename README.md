@@ -1,14 +1,8 @@
-<img src="docs/icon.png" alt="Kuroko icon" width="88" height="88" align="left">
+# <img src="docs/icon.png" alt="" width="40" height="40" align="absmiddle"> Kuroko
 
-# Kuroko
-
-Run several Claude Code agents side by side on your Mac.<br>
-**[Download for Apple Silicon](https://github.com/Huynha1/kuroko/releases/latest)**
-
-<br clear="left">
-
-Each task gets its own git worktree and tmux session, a chat built from the Agent
-SDK's event stream, and a real terminal.
+Run several Claude Code agents side by side on your Mac. Each task gets its own git
+worktree and tmux session, a chat built from the Agent SDK's event stream, and a real
+terminal. **[Download for Apple Silicon →](https://github.com/Huynha1/kuroko/releases/latest)**
 
 Named after the kuroko of kabuki theatre: the stagehands in black who help the
 performance along unseen. (Formerly "Agent Orchestrator".)
