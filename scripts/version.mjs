@@ -43,4 +43,4 @@ execFileSync("npm", ["install", "--package-lock-only", "--silent"], { cwd: "app"
 execFileSync("npm", ["install", "--package-lock-only", "--silent"], { cwd: "daemon", stdio: "inherit" });
 execFileSync("cargo", ["update", "-p", "kuroko", "--offline"], { cwd: "app/src-tauri", stdio: "inherit" });
 
-console.log(`Kuroko is now ${version}. Commit, then: git tag v${version} && git push origin main v${version}`);
+console.log(`Kuroko is now ${version}. Commit, then: node scripts/release.mjs`);
