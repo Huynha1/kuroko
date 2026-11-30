@@ -470,6 +470,9 @@ async function handle(req: Request): Promise<unknown> {
     case "terminals.attach":
       return tasks.terminalAttachCommand(str(p, "taskId"), str(p, "session"));
 
+    case "terminals.openExternal":
+      return tasks.openInTerminalApp(str(p, "taskId"), str(p, "session")).then(() => null);
+
     case "terminals.close":
       return tasks.closeTerminal(str(p, "taskId"), str(p, "session")).then(() => null);
 

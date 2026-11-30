@@ -1,9 +1,9 @@
-import { useRef } from "react";
-import { Ban, Layers, MessageSquare, type LucideIcon } from "lucide-react";
+import { useRef, useState } from "react";
+import { Ban, Layers, MessageSquare, Search, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { COLORS, ICONS, ItemIcon } from "@/lib/appearance";
+import { COLORS, ICONS, ICON_WORDS, ItemIcon } from "@/lib/appearance";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Project, Task } from "@/types";
@@ -91,6 +91,10 @@ export function AppearancePicker({
   color: string | null;
   onChange: (icon: string | null, color: string | null) => void;
 }) {
+  // Search by name or a related word ("money" finds the dollar, "home" the house).
+  const [query, setQuery] = useState("");
+  const q = query.trim().toLowerCase();
+  const icons = Object.entries(ICONS).filter(([name]) => !q || `${name} ${ICON_WORDS[name] ?? ""}`.replace(/-/g, " ").includes(q));
   return (
     <div className="space-y-4">
       <div className="space-y-2">
@@ -108,12 +112,27 @@ export function AppearancePicker({
         </div>
       </div>
       <div className="space-y-2">
-        <div className="text-xs font-medium text-muted-foreground">Icon</div>
-        <div className="grid grid-cols-9 gap-1">
-          <IconCell title="No icon" selected={!icon} onClick={() => onChange(null, color)}>
-            <Ban className="size-4 text-muted-foreground" />
-          </IconCell>
-          {Object.entries(ICONS).map(([name, Icon]) => (
+        <div className="flex items-center gap-2">
+          <span className="text-xs font-medium text-muted-foreground">Icon</span>
+          <label className="ml-auto flex h-7 w-44 items-center gap-1.5 rounded-md border px-2 focus-within:border-sky-500/70">
+            <Search className="size-3.5 shrink-0 text-muted-foreground" />
+            <input
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              placeholder="Search icons"
+              className="min-w-0 flex-1 bg-transparent text-xs outline-none"
+            />
+          </label>
+        </div>
+        {/* Padded inside (and pulled out by as much), so a selected or focused icon's outline at the edge isn't clipped by the scrolling. */}
+        <div className="-mx-1.5 grid h-64 grid-cols-9 content-start gap-1 overflow-y-auto p-1.5 [scrollbar-width:thin]">
+          {!q && (
+            <IconCell title="No icon" selected={!icon} onClick={() => onChange(null, color)}>
+              <Ban className="size-4 text-muted-foreground" />
+            </IconCell>
+          )}
+          {icons.length === 0 && <p className="col-span-9 py-3 text-center text-xs text-muted-foreground">No icons match "{query.trim()}".</p>}
+          {icons.map(([name, Icon]) => (
             <IconCell key={name} title={name} selected={icon === name} onClick={() => onChange(name, color)}>
               <Icon className={cn("size-4", (color && COLORS[color]?.text) || "text-foreground/80")} />
             </IconCell>

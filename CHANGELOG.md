@@ -7,6 +7,23 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **More icons, and a search for them:** 39 new icons for projects and tasks (a dollar
+  sign, house, piggy bank, briefcase, plane, laptop, bot…). The picker's search finds
+  them by name or a related word ("money", "home", "pet", "travel").
+- **The repo page says what the repo is** (GitHub's description, else package.json's,
+  else the README's first paragraph) and has **Open on GitHub**.
+- **Open a terminal in the Terminal app:** right-click a terminal tab (or the window icon
+  in its pane's header, or the task's menu in the sidebar) to open the same live terminal
+  in Terminal.app, e.g. on a second screen. Replaces the "Attach" command on the task card.
+
+### Fixed
+- Choosing **No icon** for a task with a colour showed a coloured chat bubble; it now shows no icon.
+- The icon picker cut off the outline of a selected icon at its edges.
+- Settings → Models offered your gateway's models again although Default, Opus, Sonnet
+  and Haiku already use them.
+- A terminal open in two places showed tmux's dotted fill in the spare space; it's blank now.
+
 ## v0.1.4 (2026-11-30)
 
 ### Changed

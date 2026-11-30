@@ -1,5 +1,7 @@
 import { useEffect, useState } from "react";
 import { FolderGit2, GitBranch, Plus, Trash2 } from "lucide-react";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { siGithub } from "simple-icons";
 import { Button } from "@/components/ui/button";
 import { EditorButton } from "@/components/EditorButton";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -44,6 +46,20 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
         <h1 className="truncate text-sm font-medium">{repo.name}</h1>
         <span className="truncate font-mono text-xs text-muted-foreground">{repo.repoPath}</span>
         <div className="flex-1" />
+        {info?.webUrl && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="h-7 shrink-0 gap-1.5 text-xs"
+            title={info.webUrl}
+            onClick={() => void openUrl(info.webUrl!).catch((err) => onError(errorText(err)))}
+          >
+            <svg viewBox="0 0 24 24" className="size-3.5 fill-current" aria-hidden>
+              <path d={siGithub.path} />
+            </svg>
+            Open on GitHub
+          </Button>
+        )}
         <EditorButton open={() => daemon.openRepoInEditor(repo.id)} label="Open in VS Code" title="Open the repo in VS Code" />
         <Button size="sm" className="h-7 shrink-0 gap-1.5 text-xs" onClick={onNewTask}>
           <Plus className="size-3.5" /> New task
@@ -62,6 +78,15 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
 
       <ScrollArea className="min-h-0 flex-1">
         <div className="mx-auto max-w-3xl space-y-4 p-6">
+          {/* What the repo is, in a line or two. */}
+          {info?.description && (
+            <p className="px-1 text-sm leading-relaxed text-foreground/90 duration-200 animate-in fade-in-0">
+              {info.description}
+              <span className="ml-2 text-xs text-muted-foreground">
+                {info.descriptionFrom === "github" ? "· from GitHub" : info.descriptionFrom === "package" ? "· from package.json" : "· from the README"}
+              </span>
+            </p>
+          )}
           <div className="rounded-lg border bg-muted/30 p-4 text-sm">
             {infoError ? (
               <p className="text-destructive">{infoError}</p>

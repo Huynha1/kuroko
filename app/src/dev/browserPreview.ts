@@ -682,12 +682,20 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "projects.setNotes":
       return null;
     case "repos.info":
-      return { branch: "main", changedFiles: 0, lastCommit: "Fix typo in README" };
+      return {
+        branch: "main", changedFiles: 0, lastCommit: "Fix typo in README",
+        webUrl: "https://github.com/example/web-app",
+        description: "The shop's storefront: product pages, the basket and checkout, in Next.js.",
+        descriptionFrom: "github",
+      };
     case "repos.remove":
       repos.splice(repos.findIndex((x) => x.id === p.repoId), 1);
       return null;
     case "terminals.create":
       return `${findTask(p.taskId).tmuxSession}__2`;
+    case "terminals.openExternal":
+      console.info("[preview] open in Terminal app", JSON.stringify(p));
+      return null;
     case "terminals.attach":
       throw new Error("Terminals don't run in the browser preview.");
     case "terminals.close":

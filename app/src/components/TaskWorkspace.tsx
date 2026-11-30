@@ -12,7 +12,7 @@ import {
   type WorkspaceModelInput,
   type WorkspaceNode,
 } from "react-resizable-panels";
-import { ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, PanelRight, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { AppWindow, ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, PanelRight, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskHeader } from "@/components/TaskParts";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
@@ -574,6 +574,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     [task, workspaceRef, onError, activeTabsetId, focusNewTab],
   );
 
+  /** Opens a terminal of this task in the Mac's Terminal app as well (e.g. for a second screen). */
+  const openInTerminalApp = (session: string) => void daemon.openTerminalApp(task.id, session).catch((err) => onError(errorText(err)));
+
   /** Shows a terminal's tab (opening one if needed), e.g. a chat handed over to the CLI. */
   const showTerminal = useCallback(
     (session: string) => {
@@ -1010,6 +1013,27 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                 </TabCloseButton>
               </div>
             );
+            if (tab.data.kind === "terminal") {
+              const session = tab.data.session;
+              return (
+                <ContextMenu>
+                  <ContextMenuTrigger asChild>{tabEl}</ContextMenuTrigger>
+                  <ContextMenuContent className="w-52">
+                    <ContextMenuItem onSelect={() => openInTerminalApp(session)}>
+                      <AppWindow /> Open in Terminal app
+                    </ContextMenuItem>
+                    {!tab.disableClose && (
+                      <>
+                        <ContextMenuSeparator />
+                        <ContextMenuItem onSelect={() => workspaceRef.current?.closeTab(tab.id)}>
+                          <X /> Close
+                        </ContextMenuItem>
+                      </>
+                    )}
+                  </ContextMenuContent>
+                </ContextMenu>
+              );
+            }
             if (tab.data.kind !== "chat") return tabEl;
             return (
               <ContextMenu>
@@ -1030,6 +1054,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   >
                     <SquareTerminal /> {chat?.terminal ? "Show its terminal" : "Open in terminal"}
                   </ContextMenuItem>
+                  {chat?.terminal && (
+                    <ContextMenuItem onSelect={() => openInTerminalApp(chat.terminal!)}>
+                      <AppWindow /> Open in Terminal app
+                    </ContextMenuItem>
+                  )}
                   {chat?.titleByUser && (
                     <ContextMenuItem onSelect={() => void daemon.renameChat(chat.id, "").catch((err) => onError(errorText(err)))}>
                       <RotateCcw /> Use automatic title
@@ -1096,6 +1125,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   return c ? { status: c.status, wait: waitKind(approvals.filter((a) => a.chatId === c.id)), unread: unread.has(c.id) } : null;
                 }}
               />
+              {/* The shown terminal (or a chat handed to one) in the Mac's Terminal app: same live session. */}
+              {(() => {
+                const s = selected?.data.kind === "terminal" ? selected.data.session : selected ? chatOf(selected)?.terminal : null;
+                return s ? (
+                  <ToolbarButton title="Open this terminal in the Terminal app (e.g. on another screen)" onClick={() => openInTerminalApp(s)}>
+                    <AppWindow className="size-3.5" />
+                  </ToolbarButton>
+                ) : null;
+              })()}
               <ToolbarButton title="New browser tab (⌘⇧B)" onClick={() => addBrowser(tabset.id)}>
                 <Globe className="size-3.5" />
               </ToolbarButton>

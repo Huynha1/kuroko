@@ -199,7 +199,8 @@ export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 export interface GatewayModels {
   /** The gateway's host, or null when Claude Code talks to Anthropic directly. */
   gateway: string | null;
-  models: { id: string; name: string | null }[];
+  /** `alias`: Claude Code's own entry ("opus"…) that already uses this model. */
+  models: { id: string; name: string | null; alias?: string }[];
   /** The gateway wouldn't list its models (then `models` are only those Claude Code's settings name). */
   error?: string;
 }
@@ -226,6 +227,12 @@ export interface RepoInfo {
   branch: string;
   changedFiles: number;
   lastCommit: string;
+  /** The repo's page on GitHub (from its "origin" remote), if it's there. */
+  webUrl: string | null;
+  /** What the repo is: GitHub's description, else package.json's, else the README's first paragraph. */
+  description: string | null;
+  /** Where the description came from. */
+  descriptionFrom: "github" | "package" | "readme" | null;
 }
 
 export type DaemonEvent =

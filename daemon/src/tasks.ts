@@ -20,7 +20,7 @@ import * as chats from "./chats.ts";
 import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
 import { cloneDir } from "./settings.ts";
-import { EXTRA_SEPARATOR, errorMessage, git, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames } from "./exec.ts";
+import { EXTRA_SEPARATOR, errorMessage, gh, git, openInTerminal, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames } from "./exec.ts";
 import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
@@ -82,7 +82,62 @@ export async function repoInfo(id: string): Promise<RepoInfo> {
     git(repo.repoPath, "status", "--porcelain"),
     git(repo.repoPath, "log", "-1", "--format=%h %s (%cr)"),
   ]);
-  return { branch, changedFiles: status ? status.split("\n").length : 0, lastCommit };
+  const remote = await git(repo.repoPath, "remote", "get-url", "origin").catch(() => "");
+  const webUrl = githubPage(remote);
+  const about = await describe(repo.id, repo.repoPath, webUrl);
+  return { branch, changedFiles: status ? status.split("\n").length : 0, lastCommit, webUrl, ...about };
+}
+
+/** "git@github.com:me/app.git" or "https://github.com/me/app.git" → "https://github.com/me/app". */
+function githubPage(remote: string): string | null {
+  const m = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/.exec(remote.trim());
+  return m ? `https://github.com/${m[1]}/${m[2]}` : null;
+}
+
+/** Descriptions found this run (GitHub is asked once per repo, not on every visit). */
+const descriptions = new Map<string, { description: string | null; descriptionFrom: RepoInfo["descriptionFrom"] }>();
+
+async function describe(id: string, path: string, webUrl: string | null) {
+  const known = descriptions.get(id);
+  if (known) return known;
+  let found: { description: string | null; descriptionFrom: RepoInfo["descriptionFrom"] } = { description: null, descriptionFrom: null };
+  if (webUrl) {
+    const slug = webUrl.replace("https://github.com/", "");
+    const d = await gh(path, "repo", "view", slug, "--json", "description", "-q", ".description").catch(() => "");
+    if (d) found = { description: d, descriptionFrom: "github" };
+  }
+  if (!found.description) {
+    try {
+      const pkg = JSON.parse(readFileSync(join(path, "package.json"), "utf8")) as { description?: unknown };
+      if (typeof pkg.description === "string" && pkg.description.trim()) found = { description: pkg.description.trim(), descriptionFrom: "package" };
+    } catch {
+      // no package.json
+    }
+  }
+  if (!found.description) {
+    const readme = ["README.md", "readme.md", "README"].map((f) => join(path, f)).find((f) => existsSync(f));
+    const para = readme ? firstParagraph(readFileSync(readme, "utf8")) : null;
+    if (para) found = { description: para, descriptionFrom: "readme" };
+  }
+  descriptions.set(id, found);
+  return found;
+}
+
+/** The README's first paragraph of prose: no headings, badges, images, HTML or code. */
+function firstParagraph(md: string): string | null {
+  const blocks = md.replace(/```[\s\S]*?```/g, "").split(/\n\s*\n/);
+  for (const block of blocks) {
+    const text = block
+      .split("\n")
+      .filter((l) => !/^\s*(#|<|!\[|\[!\[|>|[-*|]\s|\|)/.test(l))
+      .join(" ")
+      .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+      .replace(/[*_`]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (text.length >= 20) return text.length > 280 ? `${text.slice(0, 277).trimEnd()}…` : text;
+  }
+  return null;
 }
 
 // ── Projects ────────────────────────────────────────────────────────────────
@@ -810,6 +865,15 @@ export async function terminalAttachCommand(taskId: string, session: string): Pr
   if (!isTaskSession(task, session)) throw new Error("That terminal doesn't belong to this task.");
   if (!(await tmuxHasSession(session))) await startSession(task, session);
   return tmuxAttachCommand(session);
+}
+
+/**
+ * Opens one of the task's terminals in the Mac's Terminal app, attached to the same
+ * tmux session as its tab here: e.g. to keep it on a second monitor. Typing in
+ * either shows in both; closing that window leaves the session running.
+ */
+export async function openInTerminalApp(taskId: string, session: string) {
+  await openInTerminal(await terminalAttachCommand(taskId, session));
 }
 
 /** Closes an extra terminal for good. The task's first terminal can't be closed. */

@@ -62,6 +62,8 @@ export const daemon = {
     request<void>("tasks.remove", { taskId, ...opts }),
   createTerminal: (taskId: string) => request<string>("terminals.create", { taskId }),
   attachTerminal: (taskId: string, session: string) => request<string[]>("terminals.attach", { taskId, session }),
+  /** Opens that terminal in the Mac's Terminal app too (same live session). */
+  openTerminalApp: (taskId: string, session: string) => request<void>("terminals.openExternal", { taskId, session }),
   closeTerminal: (taskId: string, session: string) => request<void>("terminals.close", { taskId, session }),
   /** The chat behind a tab ("main" for the task's first chat), created on first use. */
   openChat: (taskId: string, tabKey: string) => request<Chat>("chats.open", { taskId, tabKey }),
@@ -119,11 +121,6 @@ export const daemon = {
   closeChat: (chatId: string) => request<void>("chats.close", { chatId }),
   removeChat: (chatId: string) => request<void>("chats.remove", { chatId }),
 };
-
-/** Attach to a task's tmux session from any terminal. */
-export function attachCommand(task: Task): string {
-  return `tmux -L agent-orchestrator attach -t '=${task.tmuxSession}'`;
-}
 
 export function errorText(err: unknown): string {
   const text = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);

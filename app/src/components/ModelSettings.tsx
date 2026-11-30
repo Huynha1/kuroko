@@ -302,7 +302,8 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
   useEffect(load, []);
   if (!loading && !error && !result?.gateway) return null;
 
-  const missing = (result?.models ?? []).filter((m) => !known.includes(m.id));
+  // Not ones already in the list, nor ones Default / Opus / Sonnet / Haiku already use.
+  const missing = (result?.models ?? []).filter((m) => !known.includes(m.id) && !(m.alias && known.includes(m.alias)));
   const add = (list: { id: string; name: string | null }[]) => {
     for (const m of list) {
       try {
@@ -332,13 +333,14 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
       {error && <p className="mt-1.5 text-red-400">Couldn't list the gateway's models: {error}</p>}
       {result?.error && (
         <p className="mt-1.5 text-muted-foreground" title={result.error}>
-          The gateway wouldn't list its models, so these are the ones your Claude Code settings name.
+          The gateway won't list its models. The ones your Claude Code settings name are what Default, Opus, Sonnet
+          and Haiku above already use.
         </p>
       )}
       {result?.gateway && !error && (
         missing.length === 0 ? (
           <p className="mt-1.5 text-muted-foreground">
-            {result.models.length ? "All of them are in the list above." : "The gateway didn't list any models."}
+            {result.error ? "Nothing more to add." : result.models.length ? "All of them are in the list above." : "The gateway didn't list any models."}
           </p>
         ) : (
           <ul className="mt-1.5 space-y-0.5">

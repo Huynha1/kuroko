@@ -1,7 +1,7 @@
 // Thin wrappers around git and tmux. Arguments are passed as arrays (no shell),
 // so task names and paths can't inject commands.
 
-import { execFile } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { existsSync } from "node:fs";
 import { promisify } from "node:util";
 import { delimiter, join, dirname } from "node:path";
@@ -20,6 +20,14 @@ function findBinary(name: string): string {
     if (dir && existsSync(join(dir, name))) return join(dir, name);
   }
   return name;
+}
+
+const GH_BIN = findBinary("gh");
+
+/** GitHub's CLI (signed in as the user), or a failure if it isn't installed or signed in. */
+export async function gh(cwd: string, ...args: string[]): Promise<string> {
+  const { stdout } = await run(GH_BIN, args, { cwd, timeout: 8_000 });
+  return stdout.trim();
 }
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
@@ -48,6 +56,28 @@ export async function tmuxSessionNames(): Promise<string[]> {
   } catch {
     return []; // no tmux server running yet
   }
+}
+
+/** Runs a command (as arguments, each quoted for the shell) in a new window of the Mac's Terminal app. */
+export async function openInTerminal(argv: string[]) {
+  const quote = (a: string) => `'${a.replace(/'/g, `'\\''`)}'`;
+  const command = argv.map(quote).join(" ");
+  const forAppleScript = command.replace(/\\/g, "\\\\").replace(/"/g, '\\"');
+  const script = `tell application "Terminal"\nactivate\ndo script "${forAppleScript}"\nend tell`;
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn("osascript", ["-e", script]);
+    let err = "";
+    child.stderr.on("data", (d: Buffer) => (err += d.toString()));
+    child.on("error", reject);
+    child.on("close", (code) => {
+      if (code === 0) return resolve();
+      // macOS asks once whether this app may control Terminal; "Don't Allow" (or no answer) lands here.
+      if (/-1743|-1712|not allowed|timed out/i.test(err)) {
+        return reject(new Error("Kuroko isn't allowed to control Terminal. Allow it in System Settings → Privacy & Security → Automation, then try again."));
+      }
+      reject(new Error(err.trim() || "Couldn't open Terminal."));
+    });
+  });
 }
 
 /** The command a person (or the app's terminal tab) runs to attach to a session. */

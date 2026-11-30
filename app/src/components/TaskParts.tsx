@@ -1,4 +1,3 @@
-import { CopyText } from "@/components/chat/CopyFeedback";
 import { useEffect, useState } from "react";
 import {
   CircleAlert,
@@ -16,7 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
 import { completeTask } from "@/components/CompleteTaskDialog";
-import { attachCommand, daemon, deletesIn, errorText } from "@/lib/daemon";
+import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
@@ -148,7 +147,7 @@ export function TaskHeader({
         title="Icon and colour"
         className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted"
       >
-        <ItemIcon icon={task.icon} color={task.color} fallback={MessageSquare} />
+        <ItemIcon icon={task.icon} color={task.icon ? task.color : null} fallback={MessageSquare} />
       </button>
       {/* Grows with its text: an invisible copy of the title sets the width. */}
       <span className="inline-grid max-w-[45%] min-w-0">
@@ -357,12 +356,6 @@ export function TaskDetails({ task }: { task: Task }) {
             <dd className="truncate font-mono text-xs leading-5" title={v}>{v}</dd>
           </div>
         ))}
-        <dt className="text-muted-foreground">Attach</dt>
-        <dd className="flex min-w-0 items-center gap-2">
-          <CopyText text={attachCommand(task)} label="Copy command" className="font-mono text-xs">
-            <code>{attachCommand(task)}</code>
-          </CopyText>
-        </dd>
       </dl>
     </div>
   );

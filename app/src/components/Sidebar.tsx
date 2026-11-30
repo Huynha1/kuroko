@@ -355,7 +355,7 @@ export function Sidebar({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               {task.urgent && <UrgentMark />}
-              <ItemIcon icon={task.icon} color={task.color} fallback={MessageSquare} hideWhenUnset />
+              <ItemIcon icon={task.icon} color={task.icon ? task.color : null} fallback={MessageSquare} hideWhenUnset />
               <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text", isUnread && "font-semibold text-foreground")}>
                 {task.title}
               </span>

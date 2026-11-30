@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ItemIcon } from "@/lib/appearance";
-import { CircleAlert, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
+import { AppWindow, CircleAlert, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
 import { LABELS, LABEL_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -17,7 +17,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { completeTask } from "@/components/CompleteTaskDialog";
-import { attachCommand, daemon, errorText } from "@/lib/daemon";
+import { daemon, errorText } from "@/lib/daemon";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
@@ -115,8 +115,8 @@ export function TaskMenu({
         <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(task.folderPath)}>
           <Copy /> Copy folder path
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(attachCommand(task))}>
-          <Copy /> Copy attach command
+        <ContextMenuItem onSelect={() => void daemon.openTerminalApp(task.id, task.tmuxSession).catch(fail)}>
+          <AppWindow /> Open terminal in Terminal app
         </ContextMenuItem>
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onSelect={onRemove}>

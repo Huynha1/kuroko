@@ -24,7 +24,7 @@ export const TMUX_SOCKET = "agent-orchestrator";
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 39;
+export const PROTOCOL_VERSION = 41;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -343,7 +343,8 @@ export interface GatewayModels {
   /** The gateway's host, or null when Claude Code talks to Anthropic directly. */
   gateway: string | null;
   /** As the gateway lists them: its ID, and its own name for it if it has one. */
-  models: { id: string; name: string | null }[];
+  /** `alias`: Claude Code's own entry ("opus"…) that already uses this model. */
+  models: { id: string; name: string | null; alias?: string }[];
   /** The gateway wouldn't list its models (then `models` are only those Claude Code's settings name). */
   error?: string;
 }
@@ -372,6 +373,12 @@ export interface RepoInfo {
   branch: string;
   changedFiles: number;
   lastCommit: string;
+  /** The repo's page on GitHub (from its "origin" remote), if it's there. */
+  webUrl: string | null;
+  /** What the repo is: GitHub's description, else package.json's, else the README's first paragraph. */
+  description: string | null;
+  /** Where the description came from. */
+  descriptionFrom: "github" | "package" | "readme" | null;
 }
 
 export type Request = { id: number; method: string; params?: Record<string, unknown> };

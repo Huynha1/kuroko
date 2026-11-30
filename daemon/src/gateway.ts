@@ -51,11 +51,24 @@ fetch(url, { headers, signal: AbortSignal.timeout(15000) })
   .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
 `;
 
-/** The models Claude Code's settings map its aliases to (ANTHROPIC_DEFAULT_OPUS_MODEL…). */
-function mappedModels(env: Record<string, string>): { id: string; name: string | null }[] {
-  const keys = ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL", "ANTHROPIC_SMALL_FAST_MODEL"];
-  const ids = keys.map((k) => env[k]?.trim()).filter((v): v is string => !!v);
-  return [...new Set(ids)].map((id) => ({ id, name: null }));
+/**
+ * The models Claude Code's settings map its own entries to (ANTHROPIC_DEFAULT_OPUS_MODEL
+ * → "opus"…). Those entries already are these models, so the list doesn't offer them again.
+ */
+function mappedModels(env: Record<string, string>): { id: string; name: string | null; alias: string }[] {
+  const keys: [string, string][] = [
+    ["ANTHROPIC_MODEL", "default"],
+    ["ANTHROPIC_DEFAULT_OPUS_MODEL", "opus"],
+    ["ANTHROPIC_DEFAULT_SONNET_MODEL", "sonnet"],
+    ["ANTHROPIC_DEFAULT_HAIKU_MODEL", "haiku"],
+    ["ANTHROPIC_SMALL_FAST_MODEL", "haiku"],
+  ];
+  const out: { id: string; name: string | null; alias: string }[] = [];
+  for (const [key, alias] of keys) {
+    const id = env[key]?.trim();
+    if (id && !out.some((m) => m.id === id)) out.push({ id, name: null, alias });
+  }
+  return out;
 }
 
 export async function gatewayModels(): Promise<GatewayModels> {
