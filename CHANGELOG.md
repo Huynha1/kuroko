@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.3 (2026-11-30)
+
 ### Added
 - **Rename any model:** Settings → Claude → Models has a pencil on every model, so a long
   gateway ID (`@bedrock-eus2/us.anthropic.claude-opus-5-5`) can show as a name you choose.
