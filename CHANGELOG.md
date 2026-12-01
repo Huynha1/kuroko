@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.8 (2026-12-01)
+
 ### Changed
 - **Through Portkey, each model shows the full gateway model it runs** (e.g.
   `@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]`) right in Settings → Claude & providers →
