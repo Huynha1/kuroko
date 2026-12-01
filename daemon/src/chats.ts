@@ -941,7 +941,8 @@ const REPO_PROMPT =
   "work in. Don't search the disk for repos, and never edit the user's own checkout. " +
   // Kuroko shows a blockquote with its own copy button, so a draft can be copied on its own.
   "When you write text for the user to send or paste somewhere (a message, an email, a PR or ticket description, " +
-  "a reply), put exactly that text in a Markdown blockquote, with nothing else inside it; your own comments go outside it.";
+  "a reply), put exactly that text in a Markdown blockquote (lines starting with \"> \"; not between horizontal rules), with nothing " +
+  "else inside it; your own comments go outside it.";
 
 /**
  * An agent editing a file in a git repo outside the task (usually the user's own

@@ -519,6 +519,8 @@ function handle(method: string, p: Record<string, unknown>): unknown {
           "Run the tests:\n\n```bash\nnpm test -- checkout   # 12 passed\n```\n\nOr check it in Python:\n\n```python\ndef total(items):\n    return round(sum(i[\"price\"] * i[\"qty\"] for i in items), 2)\n```\n\n" +
           "Here's a note you could send the team:\n\n" +
           "> The checkout total now counts quantities properly. Two of the same item used to be charged once; that's fixed and rounding happens once at the end.\n\n" +
+          "And a longer one, set apart with rules (as Claude sometimes does):\n\n---\n\n" +
+          "Hey team, the checkout fix is in. What changed:\n\n- quantities are counted\n- rounding happens once\n\n---\n\n" +
           "Want me to add a test for the quantity case so it can't come back?";
         const pieces = reply.match(/\S+\s*/g) ?? [];
         const thought = "The user wants to know why the total was off. Checking how the basket sums each line, then whether rounding happens per line or once.";

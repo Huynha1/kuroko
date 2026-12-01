@@ -1470,7 +1470,7 @@ function Composer({
         </div>
       </div>
       {/* Under the box: the status line, with the whole row to itself. */}
-      {status && <div className="mx-auto mt-1.5 max-w-3xl px-1.5">{status}</div>}
+      {status && <div className="mx-auto mt-1.5 max-w-[45rem] px-1">{status}</div>}
     </div>
   );
 }

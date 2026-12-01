@@ -301,6 +301,10 @@
 .side-full > :not(:last-child) {
   display: none !important;
 }
+/* A pane in focus (TaskWorkspace): it covers the side panel too (still mounted). */
+.ws-full > :not(:first-child) {
+  display: none !important;
+}
 
 /* The chat's pane (TaskWorkspace's .is-chat): no tab strip. Its bar floats over the
    conversation, which scrolls up under it and fades out (like the message box's dock
@@ -357,17 +361,8 @@
 .side-enter {
   animation: side-enter 240ms cubic-bezier(0.32, 0.72, 0, 1);
 }
-.side-leave {
-  animation: side-leave 160ms ease-in forwards;
-}
 @keyframes side-enter {
   from {
-    transform: translateX(32px);
-    opacity: 0;
-  }
-}
-@keyframes side-leave {
-  to {
     transform: translateX(32px);
     opacity: 0;
   }

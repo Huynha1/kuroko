@@ -143,6 +143,34 @@ const highlights = (): Highlights | null => (typeof CSS !== "undefined" && "high
 const Highlight = (globalThis as unknown as { Highlight?: new (...r: Range[]) => unknown }).Highlight;
 
 /**
+ * Whether text in `el` can be seen: not display: none, visibility: hidden or see-through,
+ * and not inside something folded shut (a collapsed card is still in the page, at 0 height).
+ * Hidden text used to count as matches, so stepping to one went nowhere.
+ */
+function onScreen(el: Element, root: Element, seen: Map<Element, boolean>): boolean {
+  const known = seen.get(el);
+  if (known !== undefined) return known;
+  let ok: boolean;
+  if (el === root || !el.parentElement) ok = true;
+  else {
+    const cs = getComputedStyle(el);
+    const rect = el.getBoundingClientRect();
+    const clips = cs.overflowY !== "visible" || cs.overflowX !== "visible";
+    // display: contents has no box of its own; only its parents can hide it.
+    const boxless = cs.display === "contents";
+    ok =
+      cs.display !== "none" &&
+      cs.visibility !== "hidden" &&
+      cs.visibility !== "collapse" &&
+      Number(cs.opacity) > 0.05 &&
+      (boxless || (!(clips && (rect.height < 1 || rect.width < 1)) && el.getClientRects().length > 0)) &&
+      onScreen(el.parentElement, root, seen);
+  }
+  seen.set(el, ok);
+  return ok;
+}
+
+/**
  * Find in the text under `root`: every match highlighted, the current one brighter and
  * scrolled into view. Follows the content while it changes (a reply streaming in).
  * Only what's on the page counts: folded tool cards and thoughts aren't searched.
@@ -206,12 +234,17 @@ export function useDomFind(
             return NodeFilter.FILTER_ACCEPT;
           },
         });
+        const seen = new Map<Element, boolean>();
         for (let n = walker.nextNode(); n && found.length < MAX; n = walker.nextNode()) {
           const text = (n.nodeValue ?? "").toLowerCase();
+          if (!text.includes(needle) || !onScreen(n.parentElement!, el, seen)) continue;
           for (let at = text.indexOf(needle); at >= 0 && found.length < MAX; at = text.indexOf(needle, at + needle.length)) {
             const r = document.createRange();
             r.setStart(n, at);
             r.setEnd(n, at + needle.length);
+            // Laid out at all (not display: none somewhere above).
+            const box = r.getBoundingClientRect();
+            if (box.width === 0 && box.height === 0) continue;
             found.push(r);
           }
         }
@@ -237,13 +270,26 @@ export function useDomFind(
       t = setTimeout(() => run(query.current, true), 250);
     });
     mo.observe(el, { subtree: true, childList: true, characterData: true });
+    // Resized (a pane put in focus, the side panel opened): the text may have been
+    // laid out again, or re-rendered, under the old matches. Find them again.
+    let first = true;
+    const ro = new ResizeObserver(() => {
+      if (first) return void (first = false);
+      if (!query.current) return;
+      clearTimeout(t);
+      t = setTimeout(() => run(query.current, true), 150);
+    });
+    ro.observe(el);
     return () => {
       clearTimeout(t);
       mo.disconnect();
+      ro.disconnect();
     };
   }, [root, active, run]);
 
   const step = (by: number) => {
+    // Matches whose text has gone (re-rendered): find them again first.
+    if (query.current && ranges.current.some((r) => r.collapsed || !r.startContainer.isConnected)) run(query.current, true);
     const n = ranges.current.length;
     if (!n) return;
     current.current = (current.current + by + n) % n;

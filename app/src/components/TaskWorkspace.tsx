@@ -1029,8 +1029,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   //   ⌘1…⌘8 go to tab, ⌘9 last tab   ⌘⇧[ ⌘⇧] previous / next tab
   //   ⌘⌥←↑→↓ focus the pane in that direction
   //   ⌘D split right, ⌘⇧D split down   ⌘⇧↩ maximize / restore pane   ⌘J hide / show terminals
-  // The side panel opens and shuts with its contents sliding in and out (index.css,
-  // .side-enter / .side-leave). Its width itself snaps (set by the layout library, so it's
+  // The side panel opens with its contents sliding in (index.css, .side-enter) and
+  // shuts at once. Its width itself snaps (set by the layout library, so it's
   // always exactly the saved width): only a transform animates, which costs no layout.
   // Switching tasks jumps straight to that task's panel.
   const sidePanelRef = usePanelRef();
@@ -1046,6 +1046,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   }, []);
   const sideContent = useRef<HTMLDivElement>(null);
   const shownTask = useRef(task.id);
+  const showFull = panel.open && panel.full;
+  // A pane in focus (maximized) covers the side panel too, unless the panel is full screen.
+  const coverSide = !!focusMode && !showFull;
   useEffect(() => {
     const side = sidePanelRef.current;
     if (!side) return;
@@ -1056,20 +1059,19 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     const el = sideContent.current;
     const play = (name: string, ms: number) => {
       if (!el) return;
-      el.classList.remove("side-enter", "side-leave");
+      el.classList.remove("side-enter");
       void el.offsetWidth; // restart the animation
       el.classList.add(name);
       setTimeout(() => el.classList.remove(name), ms);
     };
     if (panel.open) {
+      // Opened while a pane is in focus: out of focus, so the panel shows.
+      const ws = workspaceRef.current;
+      if (ws?.getModel().maximizedTabsetId) ws.restoreTabset();
       side.resize(savedPanelWidth());
       if (sameTask) play("side-enter", 260);
-    } else if (sameTask && el) {
-      play("side-leave", 170);
-      // Collapsed once its contents have slid out (unless it was opened again meanwhile).
-      setTimeout(() => !panelOf(task.id).open && sidePanelRef.current?.collapse(), 150);
-    } else side.collapse();
-  }, [panel.open, task.id, sidePanelRef]);
+    } else side.collapse(); // Closing snaps shut: no animation.
+  }, [panel.open, task.id, sidePanelRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /**
    * ⌘; or the header's button: opens the side panel (a side chat if it has nothing
@@ -1307,7 +1309,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       <div className="min-h-0 flex-1">
       {/* Side panel full screen: the workspace and the divider are hidden (still mounted:
           terminals keep their size, as they skip fitting while hidden). */}
-      <ResizablePanelGroup orientation="horizontal" className={cn(panel.open && panel.full && "side-full")}>
+      <ResizablePanelGroup orientation="horizontal" className={cn(showFull && "side-full", coverSide && "ws-full")}>
       <ResizablePanel id="workspace" minSize={320}>
       {/* Focus back in the workspace: the side panel stops showing it. */}
       <div ref={containerRef} className="relative h-full min-h-0" onFocus={() => setSideFocused(false)} onPointerDown={() => setSideFocused(false)}>

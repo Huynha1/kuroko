@@ -7,6 +7,25 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- **Through Portkey, each model shows the full gateway model it runs** (e.g.
+  `@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]`) right in Settings → Claude & providers →
+  Models, under a "Through Portkey" strip with background jobs' model. Models with none set
+  are tagged; the gateway's other models are under "More on Portkey".
+- **Focusing a pane (⤢, ⌘⇧↩) covers the side panel too**; opening the side panel takes the pane out of focus.
+- The side panel closes at once (no closing animation).
+
+### Added
+- **Holding ⌘ in Notes shows links are clickable:** brighter underlines, and the one under
+  the pointer lights up with a hand cursor.
+- **Text Claude sets apart between two rules (---) gets its own copy button**, like a quote.
+  Claude is also told plainly to use a quote (`> `) for drafts.
+
+### Fixed
+- ⌘F find skipped nothing hidden: matches inside folded cards counted, so stepping to one
+  went nowhere. Only text you can see counts now, and find follows the chat when it's resized.
+- The status line under the message box lines up with the box.
+
 ## v0.1.7 (2026-12-01)
 
 ### Changed

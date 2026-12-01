@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Link2, Loader2 } from "lucide-react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
@@ -89,6 +89,41 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
   }, [text]);
   const unique = [...new Set(links.map((l) => l.url))];
 
+  // Holding ⌘ makes the links look clickable: brighter, and the one under the pointer
+  // lit up with a hand cursor (the box is a textarea, so this is worked out by hand).
+  const [cmd, setCmd] = useState(false);
+  const [hover, setHover] = useState<number | null>(null);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const linkAt = useCallback((x: number, y: number): number | null => {
+    for (const el of mirror.current?.querySelectorAll<HTMLElement>("[data-link]") ?? []) {
+      for (const r of el.getClientRects()) {
+        if (x >= r.left && x <= r.right && y >= r.top - 1 && y <= r.bottom + 1) return Number(el.dataset.link);
+      }
+    }
+    return null;
+  }, []);
+  useEffect(() => {
+    const sync = (e: KeyboardEvent | MouseEvent) => setCmd(e.metaKey);
+    const off = () => setCmd(false);
+    window.addEventListener("keydown", sync);
+    window.addEventListener("keyup", sync);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("keydown", sync);
+      window.removeEventListener("keyup", sync);
+      window.removeEventListener("blur", off);
+    };
+  }, []);
+  useEffect(() => {
+    const p = pointer.current;
+    setHover(cmd && p ? linkAt(p.x, p.y) : null);
+  }, [cmd, linkAt, links]);
+  const onMove = (e: React.MouseEvent<HTMLTextAreaElement>) => {
+    pointer.current = { x: e.clientX, y: e.clientY };
+    if (e.metaKey !== cmd) setCmd(e.metaKey);
+    setHover(e.metaKey ? linkAt(e.clientX, e.clientY) : null);
+  };
+
   /** ⌘-click on a link in the text opens it (a plain click places the cursor, to edit). */
   const onClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
     if (!e.metaKey) return;
@@ -126,8 +161,16 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
             {/* Behind the text: the same text, invisible, with its links underlined. */}
             <div ref={mirror} aria-hidden className={cn(NOTE_TEXT, "pointer-events-none absolute inset-0 overflow-hidden text-transparent")}>
               {segments(text ?? "", links).map((seg, i) =>
-                seg.link ? (
-                  <span key={i} className="underline decoration-sky-400/70 underline-offset-2">
+                seg.link !== null ? (
+                  <span
+                    key={i}
+                    data-link={seg.link}
+                    className={cn(
+                      "rounded-sm underline underline-offset-2 transition-colors duration-100",
+                      cmd ? "decoration-sky-400 decoration-2" : "decoration-sky-400/70",
+                      hover === seg.link && "bg-sky-500/20",
+                    )}
+                  >
                     {seg.text}
                   </span>
                 ) : (
@@ -141,6 +184,11 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
               value={text}
               onChange={(e) => setText(e.target.value)}
               onClick={onClick}
+              onMouseMove={onMove}
+              onMouseLeave={() => {
+                pointer.current = null;
+                setHover(null);
+              }}
               onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
               title={unique.length ? "⌘-click a link to open it" : undefined}
               spellCheck={false}
@@ -152,7 +200,11 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
                 "Agents in this task read these and add to them (ask them to). Saved as plain text in the task's folder, " +
                 "and deleted with the task."
               }
-              className={cn(NOTE_TEXT, "relative h-full w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground/60")}
+              className={cn(
+                NOTE_TEXT,
+                "relative h-full w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground/60",
+                hover !== null && "cursor-pointer",
+              )}
             />
           </div>
           {unique.length > 0 && (
@@ -175,15 +227,15 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
 const NOTE_TEXT = "px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words";
 
 /** The text cut into plain runs and links. */
-function segments(text: string, links: { start: number; end: number }[]): { text: string; link: boolean }[] {
-  const out: { text: string; link: boolean }[] = [];
+function segments(text: string, links: { start: number; end: number }[]): { text: string; link: number | null }[] {
+  const out: { text: string; link: number | null }[] = [];
   let at = 0;
-  for (const l of links) {
-    if (l.start > at) out.push({ text: text.slice(at, l.start), link: false });
-    out.push({ text: text.slice(l.start, l.end), link: true });
+  links.forEach((l, i) => {
+    if (l.start > at) out.push({ text: text.slice(at, l.start), link: null });
+    out.push({ text: text.slice(l.start, l.end), link: i });
     at = l.end;
-  }
-  if (at < text.length) out.push({ text: text.slice(at), link: false });
+  });
+  if (at < text.length) out.push({ text: text.slice(at), link: null });
   return out;
 }
 

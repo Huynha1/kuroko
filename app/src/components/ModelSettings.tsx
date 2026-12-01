@@ -4,7 +4,6 @@ import { ListGroupLabel, TinyButton as Tiny, Toggle } from "@/components/Setting
 import { ArrowDown, ArrowUp, Loader2, Pencil, Plus, Star, X } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import {
-  modelLabel,
   moveModel,
   removeCustomModel,
   renameModel,
@@ -33,6 +32,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
   const [starred, setStarred] = useState<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   useGlide(list);
+  const gw = useGateway();
   if (!models || !state) return <p className="mb-6 text-xs text-muted-foreground">Loading models…</p>;
 
   const q = filter.trim().toLowerCase();
@@ -70,6 +70,8 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
         </button>
       </div>
 
+      <GatewayBanner gw={gw} />
+
       {editing === "new" && <CustomForm models={models} onDone={() => setEditing(null)} />}
 
       {groups.map(({ section, list }) =>
@@ -93,6 +95,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
                   last={i === list.length - 1}
                   reorder={section !== "hidden" && !q}
                   onEdit={() => setEditing(m.value)}
+                  onGateway={gw.result?.gateway ? gatewayIdOf(gw.result.mapping, m.value) : null}
                   pop={starred === m.value}
                   onStar={() => {
                     setStarred(state.favorites.has(m.value) ? null : m.value);
@@ -105,7 +108,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
         ),
       )}
 
-      <GatewayList models={models} known={state.list.map((m) => m.value)} />
+      <GatewayMore gw={gw} models={models} known={state.list.map((m) => m.value)} />
 
       <p className="border-t px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
         The chat's model picker shows favourites first, then the other models that are switched on, in this order. A chat
@@ -128,9 +131,12 @@ function ModelRow({
   last,
   reorder,
   onEdit,
+  onGateway,
   pop,
   onStar,
 }: {
+  /** Through a gateway: what this entry runs there (null when not going through one). */
+  onGateway: GatewayId | null;
   model: ChatModel & { custom?: boolean; renamed?: boolean };
   state: ModelState;
   models: ChatModel[];
@@ -161,9 +167,28 @@ function ModelRow({
       </button>
       {/* The name keeps its room (up to most of the row); a long ID is what gets cut. */}
       <span className="max-w-[60%] shrink-0 truncate">{m.displayName}</span>
-      {!isDefault && m.value !== m.displayName && (
-        <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={m.value}>
-          {m.value}
+      {onGateway?.id ? (
+        <span
+          className="min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text"
+          title={`Runs ${onGateway.id} on the gateway\n(${onGateway.setting}${onGateway.inherited ? ", same as Opus" : ""})`}
+        >
+          {onGateway.id}
+        </span>
+      ) : (
+        !isDefault &&
+        m.value !== m.displayName && (
+          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground" title={m.value}>
+            {m.value}
+          </span>
+        )
+      )}
+      {onGateway?.inherited && <span className="shrink-0 text-[10px] text-muted-foreground">same as Opus</span>}
+      {onGateway && !onGateway.id && on && !m.custom && (
+        <span
+          className="shrink-0 rounded bg-amber-500/10 px-1.5 text-[10px] text-amber-400/90"
+          title={`Not set: this sends "${m.value}" to the gateway, which may not know it. Add ${onGateway.setting} to "env" in ~/.claude/settings.json.`}
+        >
+          not set on gateway
         </span>
       )}
       {m.custom && <span className="shrink-0 rounded bg-muted px-1.5 text-[10px] text-muted-foreground">custom</span>}
@@ -287,12 +312,30 @@ function settingFor(value: string): string {
   return value === "default" ? "ANTHROPIC_MODEL" : `ANTHROPIC_DEFAULT_${value.toUpperCase().replace(/[^A-Z0-9]/g, "_")}_MODEL`;
 }
 
-/**
- * When Claude Code goes through a gateway (Portkey at work): what each model in the
- * list above actually runs there, in full ("@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]"),
- * and which aren't set up. Plus any other models the gateway lists, to add.
- */
-function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }) {
+/** What a list entry runs on the gateway: the full ID, or null when it isn't set. */
+interface GatewayId {
+  id: string | null;
+  setting: string;
+  /** Default with no setting of its own runs what Opus does. */
+  inherited: boolean;
+}
+
+function gatewayIdOf(mapping: Record<string, string>, value: string): GatewayId {
+  const setting = settingFor(value);
+  const own = mapping[setting];
+  const id = own ?? (value === "default" ? mapping[settingFor("opus")] : undefined) ?? null;
+  return { id, setting, inherited: value === "default" && !own && !!id };
+}
+
+/** "api.portkey.ai" → "Portkey"; any other host as it is. */
+function gatewayName(host: string): string {
+  return /portkey/i.test(host) ? "Portkey" : host;
+}
+
+type Gateway = ReturnType<typeof useGateway>;
+
+/** Whether Claude Code goes through a gateway (Portkey at work), and what each model runs there. */
+function useGateway() {
   const [result, setResult] = useState<GatewayModels | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -306,19 +349,50 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
       .finally(() => setLoading(false));
   };
   useEffect(load, []);
-  if (!loading && !error && !result?.gateway) return null;
+  return { result, error, loading, load };
+}
 
-  const mapping = result?.mapping ?? {};
-  // Claude Code's own entries (Default, Opus, Sonnet…), not custom ones: those are gateway IDs already.
-  const rows = models.map((m) => {
-    const setting = settingFor(m.value);
-    // Default without its own setting runs whatever Claude Code picks (Opus).
-    const id = mapping[setting] ?? (m.value === "default" ? mapping[settingFor("opus")] : undefined);
-    return { model: m, setting, id: id ?? null, inherited: m.value === "default" && !mapping[setting] && !!id };
-  });
-  const background = mapping.ANTHROPIC_SMALL_FAST_MODEL ?? null;
-  const mappedIds = new Set(Object.values(mapping));
-  const others = (result?.models ?? []).filter((m) => !known.includes(m.id) && !mappedIds.has(m.id));
+/** Under the toolbar, when going through a gateway: which one, and what background jobs run. */
+function GatewayBanner({ gw }: { gw: Gateway }) {
+  const { result, error, loading, load } = gw;
+  if (!result?.gateway && !error) return null;
+  const background = result?.mapping.ANTHROPIC_SMALL_FAST_MODEL ?? null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-sky-500/[0.06] px-3 py-2 text-xs">
+      <span className="size-1.5 shrink-0 rounded-full bg-sky-400" />
+      {result?.gateway ? (
+        <>
+          <span className="text-foreground">
+            Through <span className="font-medium">{gatewayName(result.gateway)}</span>
+          </span>
+          <span className="font-mono text-[11px] text-muted-foreground">{result.gateway}</span>
+          <span className="text-muted-foreground">· the ID next to each model is what it runs there</span>
+        </>
+      ) : (
+        <span className="text-red-400">Couldn't read the gateway's models: {error}</span>
+      )}
+      <span className="flex-1" />
+      {loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+      <button onClick={load} disabled={loading} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+        Refresh
+      </button>
+      {background && (
+        <span className="flex basis-full items-center gap-2 pl-3.5 text-muted-foreground" title="Claude Code's quick background jobs (ANTHROPIC_SMALL_FAST_MODEL)">
+          Background jobs
+          <span className="min-w-0 truncate font-mono text-[11px] select-text">{background}</span>
+        </span>
+      )}
+    </div>
+  );
+}
+
+/** Other models the gateway lists, to add as custom models. */
+function GatewayMore({ gw, models, known }: { gw: Gateway; models: ChatModel[]; known: string[] }) {
+  const result = gw.result;
+  if (!result?.gateway) return null;
+  const mappedIds = new Set(Object.values(result.mapping));
+  const others = result.models.filter((m) => !known.includes(m.id) && !mappedIds.has(m.id));
+  if (!others.length) return null;
   const add = (list: { id: string; name: string | null }[]) => {
     for (const m of list) {
       try {
@@ -328,84 +402,33 @@ function GatewayList({ models, known }: { models: ChatModel[]; known: string[] }
       }
     }
   };
-  const idCell = (id: string | null, setting: string, note?: string) =>
-    id ? (
-      <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/85 select-text" title={`${id}\n(${setting})`}>
-        {id}
-        {note && <span className="ml-2 font-sans text-muted-foreground">{note}</span>}
-      </span>
-    ) : (
-      <span className="min-w-0 flex-1 truncate text-amber-400/90" title={`Not set: add ${setting} to "env" in ~/.claude/settings.json`}>
-        Not set up
-      </span>
-    );
-
   return (
-    <div className="border-t px-3 py-2.5 text-xs">
-      <div className="flex items-center gap-2">
-        <span className="font-medium text-foreground">On {result?.gateway ?? "your gateway"}</span>
-        {loading && <Loader2 className="size-3.5 animate-spin text-muted-foreground" />}
+    <div className="px-1 py-1.5">
+      <div className="flex items-center gap-2 pr-2">
+        <ListGroupLabel>More on {gatewayName(result.gateway)}</ListGroupLabel>
         <span className="flex-1" />
-        <button onClick={load} disabled={loading} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
-          Refresh
-        </button>
+        {others.length > 1 && (
+          <button onClick={() => add(others)} className="rounded-md px-2 py-0.5 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
+            Add all
+          </button>
+        )}
       </div>
-      {error && <p className="mt-1.5 text-red-400">Couldn't read the gateway's models: {error}</p>}
-      {result?.gateway && (
-        <>
-          <p className="mt-0.5 text-muted-foreground">The model each one above runs on the gateway.</p>
-          <ul className="mt-1.5 space-y-0.5">
-            {rows.map(({ model, setting, id, inherited }) => (
-              <li key={model.value} className="flex items-center gap-3 rounded-md px-1 py-0.5 hover:bg-muted/50">
-                <span className="w-40 shrink-0 truncate text-sm">
-                  {model.value === "default" ? "Default" : modelLabel(model.value, model.displayName)}
-                </span>
-                {idCell(id, setting, inherited ? "same as Opus" : undefined)}
-              </li>
-            ))}
-            {background && (
-              <li className="flex items-center gap-3 rounded-md px-1 py-0.5 hover:bg-muted/50">
-                <span className="w-40 shrink-0 truncate text-sm" title="Claude Code's quick background jobs">
-                  Background jobs
-                </span>
-                {idCell(background, "ANTHROPIC_SMALL_FAST_MODEL")}
-              </li>
-            )}
-          </ul>
-          {rows.some((r) => !r.id) && (
-            <p className="mt-1.5 text-muted-foreground">
-              Models not set up send their own name to the gateway, which may not know it. Set them in{" "}
-              <code className="font-mono text-[11px]">~/.claude/settings.json</code>.
-            </p>
-          )}
-          {others.length > 0 && (
-            <div className="mt-3">
-              <div className="flex items-center gap-2">
-                <span className="font-medium text-foreground">More on the gateway</span>
-                <span className="flex-1" />
-                {others.length > 1 && (
-                  <button onClick={() => add(others)} className="rounded-md px-2 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
-                    Add all
-                  </button>
-                )}
-              </div>
-              <ul className="mt-1 space-y-0.5">
-                {others.map((m) => (
-                  <li key={m.id} className="flex items-center gap-2 rounded-md px-1 py-0.5 hover:bg-muted/50">
-                    {m.name && <span className="shrink-0 text-sm">{m.name}</span>}
-                    <span className={cn("min-w-0 flex-1 truncate font-mono text-[11px]", m.name && "text-muted-foreground")} title={m.id}>
-                      {m.id}
-                    </span>
-                    <button onClick={() => add([m])} className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 hover:bg-muted">
-                      <Plus className="size-3" /> Add
-                    </button>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
-        </>
-      )}
+      {others.map((m) => (
+        <div key={m.id} className="flex items-center gap-2 rounded-md px-2 py-1 text-muted-foreground hover:bg-muted/50">
+          <span className="flex size-6 shrink-0 items-center justify-center">
+            <Plus className="size-3.5" />
+          </span>
+          {m.name && <span className="max-w-[60%] shrink-0 truncate">{m.name}</span>}
+          <span className="min-w-0 truncate font-mono text-[11px]" title={m.id}>
+            {m.id}
+          </span>
+          <span className="ml-auto shrink-0">
+            <button onClick={() => add([m])} className="rounded-md border px-2 py-0.5 text-xs hover:bg-muted hover:text-foreground">
+              Add
+            </button>
+          </span>
+        </div>
+      ))}
     </div>
   );
 }

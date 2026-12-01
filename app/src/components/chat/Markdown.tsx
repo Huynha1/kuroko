@@ -59,6 +59,8 @@ const COMPONENTS: Components = {
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
   blockquote: ({ children }) => <Quote>{children}</Quote>,
   hr: () => <hr className="my-4 border-border" />,
+  section: ({ node, children, ...props }) =>
+    node?.properties && "dataDraft" in node.properties ? <Draft>{children}</Draft> : <section {...props}>{children}</section>,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
   pre: ({ node }) => <CodeBlock node={node as HastNode | undefined} />,
   code: ({ className, children }) =>
@@ -112,6 +114,59 @@ function Quote({ children }: { children?: ReactNode }) {
       </div>
     </div>
   );
+}
+
+/**
+ * Text between two horizontal rules: Claude often sets a draft apart that way instead
+ * of quoting it. It keeps its look; a copy button in its corner copies just that text.
+ */
+function Draft({ children }: { children?: ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const copy = useCopyFeedback();
+  return (
+    <div className="group/quote relative">
+      <div ref={ref} className={cn("pr-9 transition-colors duration-200", copy.aiming && "text-foreground")}>
+        {children}
+      </div>
+      {copy.flash}
+      <div {...copy.aimProps} className="absolute top-0 right-0">
+        <CopyButton
+          getText={() => quoteText(ref.current)}
+          label="Copy this part"
+          onCopied={copy.onCopied}
+          className="bg-background/80 opacity-60 backdrop-blur transition-opacity group-hover/quote:opacity-100 focus-visible:opacity-100"
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Wraps what sits between each pair of top-level rules (---) in a section marked as a draft. */
+function rehypeDrafts() {
+  type Node = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
+  return (tree: Node) => {
+    const kids = tree.children ?? [];
+    const out: Node[] = [];
+    let open: Node[] | null = null;
+    for (const k of kids) {
+      if (k.type === "element" && k.tagName === "hr") {
+        if (open && open.some((n) => n.type === "element")) {
+          out.push({ type: "element", tagName: "section", properties: { dataDraft: "" }, children: open });
+          out.push(k);
+          open = null;
+        } else {
+          if (open) out.push(...open);
+          out.push(k);
+          open = [];
+        }
+        continue;
+      }
+      if (open) open.push(k);
+      else out.push(k);
+    }
+    if (open) out.push(...open);
+    tree.children = out;
+  };
 }
 
 /** A quote's text as the user would paste it: paragraphs a blank line apart, nothing trailing. */
@@ -227,7 +282,7 @@ export const Markdown = memo(function Markdown({ text, className, chunks }: { te
     // Body text a touch softer than white (as T3 Code does): long replies are easier on
     // the eyes, and headings and bold, at full white, stand out from it.
     <div className={cn("md-body text-sm text-foreground/90 transition-colors duration-200 [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={chunks ? [rehypeChunks(chunks)] : undefined} components={COMPONENTS}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={chunks ? [rehypeChunks(chunks), rehypeDrafts] : [rehypeDrafts]} components={COMPONENTS}>
         {text}
       </ReactMarkdown>
     </div>
