@@ -12,7 +12,7 @@ import {
   PanelRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Select, SelectContent, SelectItem, SelectSeparator, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
 import { WAIT, WaitIcon, type WaitKind } from "@/lib/waiting";
 import { completeTask } from "@/components/CompleteTaskDialog";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
@@ -23,7 +23,6 @@ import { cn } from "@/lib/utils";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
-const OPEN_PROJECT = "__open__";
 const NO_LABEL = "none";
 
 /** Task title bar above the workspace. */
@@ -69,7 +68,6 @@ export function TaskHeader({
 
   const project = projects.find((p) => p.id === task.projectId) ?? null;
   const moveToProject = (value: string) => {
-    if (value === OPEN_PROJECT) return task.projectId && onOpenProject(task.projectId);
     daemon.setTaskProject(task.id, value === NO_PROJECT ? null : value).catch((err) => onError(errorText(err)));
   };
 
@@ -92,7 +90,7 @@ export function TaskHeader({
   // Breadcrumb: Project / ● Title ............ branch  🗑
   return (
     <header className="group/header flex h-11 shrink-0 items-center gap-1 border-b px-3">
-      {/* The project's icon edits its icon and colour, like the task's; its name moves the task. */}
+      {/* The project's icon edits its icon and colour, like the task's. */}
       {project && (
         <button
           onClick={() => onEditAppearance("project", project.id)}
@@ -102,30 +100,40 @@ export function TaskHeader({
           <ItemIcon icon={project.icon} color={project.color} />
         </button>
       )}
+      {/* The project's name opens its page. Moving the task is the chevron beside it, a menu
+          that says so: a list of projects under the name read as switching projects. */}
+      {project ? (
+        <button
+          onClick={() => onOpenProject(project.id)}
+          title="Open project page"
+          className="flex h-7 max-w-48 min-w-0 shrink items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+        >
+          <span className="truncate">{project.title}</span>
+        </button>
+      ) : (
+        <span className="flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
+          <Layers className="size-3.5 shrink-0" /> No project
+        </span>
+      )}
       <Select value={task.projectId ?? NO_PROJECT} onValueChange={moveToProject}>
         <SelectTrigger
           size="sm"
-          title="Move to another project"
-          className="h-7 max-w-48 min-w-0 shrink gap-1.5 border-transparent px-2 text-xs text-muted-foreground shadow-none transition-colors hover:bg-muted hover:text-foreground dark:bg-transparent dark:hover:bg-muted"
-        >
-          {/* With a project, its icon is the button before this; without, "No project" shows with its icon. */}
-          {project ? <SelectValue>{project.title}</SelectValue> : <SelectValue />}
-        </SelectTrigger>
+          title="Move this task to another project"
+          aria-label="Move this task to another project"
+          className="-ml-1 h-7 shrink-0 gap-0 border-transparent px-1 shadow-none transition-colors hover:bg-muted dark:bg-transparent dark:hover:bg-muted"
+        />
         <SelectContent align="start">
-          <SelectItem value={NO_PROJECT}>
-            <Layers className="size-3.5 shrink-0 text-muted-foreground" /> No project
-          </SelectItem>
-          {projects.map((p) => (
-            <SelectItem key={p.id} value={p.id}>
-              <ItemIcon icon={p.icon} color={p.color} /> {p.title}
+          <SelectGroup>
+            <SelectLabel>Move this task to</SelectLabel>
+            <SelectItem value={NO_PROJECT}>
+              <Layers className="size-3.5 shrink-0 text-muted-foreground" /> No project
             </SelectItem>
-          ))}
-          {task.projectId && (
-            <>
-              <SelectSeparator />
-              <SelectItem value={OPEN_PROJECT}>Open project page</SelectItem>
-            </>
-          )}
+            {projects.map((p) => (
+              <SelectItem key={p.id} value={p.id}>
+                <ItemIcon icon={p.icon} color={p.color} /> {p.title}
+              </SelectItem>
+            ))}
+          </SelectGroup>
         </SelectContent>
       </Select>
       <span className="shrink-0 text-muted-foreground/50">/</span>

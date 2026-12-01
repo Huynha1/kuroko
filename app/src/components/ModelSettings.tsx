@@ -290,9 +290,11 @@ function RenameForm({
   onDone: () => void;
 }) {
   const own = models.find((m) => m.value === model.value);
-  const [name, setName] = useState(model.renamed ? model.displayName : "");
+  // Starts with the name as shown (selected, to type over), yours or its own.
+  const [name, setName] = useState(model.displayName);
   const save = () => {
-    renameModel(models, model.value, name);
+    // Its own name again (or empty): back to its own, not saved as yours.
+    renameModel(models, model.value, name.trim() === (own?.displayName ?? "") ? "" : name);
     onDone();
   };
   // In the row itself, the same height as the row it replaces: nothing around it moves.
@@ -301,15 +303,24 @@ function RenameForm({
       <span className="flex size-6 shrink-0 items-center justify-center">
         <Pencil className="size-3.5 text-sky-400" />
       </span>
-      <input
-        autoFocus
-        value={name}
-        onChange={(e) => setName(e.target.value)}
-        onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" && onDone())}
-        onFocus={(e) => e.currentTarget.select()}
-        placeholder={own?.displayName ?? model.value}
-        className="h-6 w-48 shrink-0 rounded border border-sky-500/60 bg-transparent px-1.5 text-sm outline-none duration-150 animate-in fade-in-0"
-      />
+      {/* Exactly as wide as its text (an invisible copy sizes it), and its text sits where the
+          name was: the box's padding hangs out either side. So the ID beside it barely moves (a few pixels, for the caret). */}
+      <span className="-mr-[5px] -ml-[7px] inline-grid max-w-[60%] shrink-0 *:col-start-1 *:row-start-1">
+        <span aria-hidden className="invisible overflow-hidden pr-[9px] pl-[7px] text-sm whitespace-pre">
+          {name || own?.displayName || model.value}
+        </span>
+        <input
+          autoFocus
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" && onDone())}
+          onFocus={(e) => e.currentTarget.select()}
+          placeholder={own?.displayName ?? model.value}
+          // Without this an input keeps a width of its own (about 20 characters).
+          size={1}
+          className="h-6 w-full min-w-0 rounded border border-sky-500/60 bg-transparent px-1.5 text-sm outline-none duration-150 animate-in fade-in-0"
+        />
+      </span>
       <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text" title={runs ?? model.value}>
         {runs ?? model.value}
       </span>

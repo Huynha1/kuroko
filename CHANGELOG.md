@@ -7,6 +7,13 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- **Clicking the project name in a task's header opens the project page.** Moving the
+  task to another project is the small ▾ beside it, under "Move this task to".
+
+### Fixed
+- Renaming a model no longer makes the gateway ID beside it jump; the box sizes to the name.
+
 ## v0.1.9 (2026-12-01)
 
 ### Changed
