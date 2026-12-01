@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.7 (2026-12-01)
+
 ### Changed
 - **One chat per task.** A task is its chat: the chat's pane holds just the chat, with
   terminals in a row underneath. Browser tabs and extra terminals live in the side panel.
