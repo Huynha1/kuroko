@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.10 (2026-12-02)
+
 ### Changed
 - **Clicking the project name in a task's header opens the project page.** Moving the
   task to another project is the small ▾ beside it, under "Move this task to".
