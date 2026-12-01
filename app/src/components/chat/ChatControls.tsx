@@ -18,15 +18,16 @@ export const EFFORT_LABELS: Record<Effort, string> = { low: "Low", medium: "Medi
 
 /**
  * A model's name for labels: yours (Settings → Models), else "claude-opus-5-5" →
- * "Opus 5.5", "claude-haiku-4-5-20251001" → "Haiku 4.5", aliases capitalised, and
- * any other ID (a gateway's) as it is.
+ * "Opus 5.5", "claude-haiku-4-5-20251001" → "Haiku 4.5", the same inside a gateway's
+ * ID, aliases capitalised, and any other ID as it is.
  */
 export function modelName(id: string): string {
   const yours = modelLabel(id);
   if (yours !== id) return yours;
-  const m = /^claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?:-\d{8})?/.exec(id);
+  // Also inside a gateway's ID ("@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]" → "Opus 5.5 (1M)").
+  const m = /(?:^|[./])claude-([a-z]+)-(\d+)(?:-(\d{1,2}))?(?![\d])/.exec(id);
   const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
-  if (m) return `${cap(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ""}`;
+  if (m) return `${cap(m[1])} ${m[2]}${m[3] ? `.${m[3]}` : ""}${/\[1m\]/i.test(id) ? " (1M)" : ""}`;
   return cap(id);
 }
 
@@ -117,6 +118,7 @@ export function ChatControls({
         onOpen={loadModels}
         model={chat.model ?? "default"}
         modelLabel={modelLabel}
+        runningId={!chat.model ? activeModel : null}
         effort={chat.effort}
         currentEfforts={efforts}
         onPickModel={(v) => void daemon.setChatModel(chat.id, v === "default" ? null : v).catch(fail)}
@@ -273,6 +275,7 @@ export function ModelPicker({
   onOpen,
   model,
   modelLabel,
+  runningId,
   effort,
   currentEfforts,
   onPickModel,
@@ -285,6 +288,8 @@ export function ModelPicker({
   onOpen: () => void;
   model: string;
   modelLabel: string;
+  /** On Default: the model's full ID as it's running (a gateway's), for the tooltip. */
+  runningId?: string | null;
   effort: Effort | null;
   /** The chosen model's effort levels (empty: it has none, e.g. Haiku). */
   currentEfforts: string[] | undefined;
@@ -325,7 +330,7 @@ export function ModelPicker({
     >
       <PopoverTrigger asChild>
         <button
-          title="Model and reasoning effort"
+          title={runningId && runningId !== modelLabel ? `Model and reasoning effort\nRunning ${runningId}` : "Model and reasoning effort"}
           className="flex h-6 min-w-0 items-center gap-1.5 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
         >
           <ClaudeMark />

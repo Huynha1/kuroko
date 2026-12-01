@@ -114,7 +114,7 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
   approvals.push(request);
   const list = [
     { kind: "user" as const, data: { text: "The checkout total is wrong when you buy more than one of something. Can you fix it?" } },
-    sdk({ type: "system", subtype: "init", model: "claude-opus-5-5" }),
+    sdk({ type: "system", subtype: "init", model: "@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]" }),
     assistant([{ type: "thinking", thinking: "The total probably ignores quantity. Let me find where it's computed." }]),
     assistant([{ type: "text", text: "I'll look for where the **checkout total** is calculated." }]),
     assistant([{ type: "tool_use", id: "tu-1", name: "Grep", input: { pattern: "total", path: `${folder}/web/src` } }]),

@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- **On Default through Portkey, the model button names the model** ("Opus 5.5 (1M)")
+  instead of the gateway's full ID, which shows on hover. Gateway IDs get short names
+  everywhere a model is named.
+- **Renaming a model happens in its row** (no box opening below), with the full gateway
+  model beside it.
+- The Models list's count line is gone.
+
 ## v0.1.8 (2026-12-01)
 
 ### Changed

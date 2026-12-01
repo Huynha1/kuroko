@@ -41,7 +41,6 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
     section,
     list: state.list.filter((m) => sectionOf(state, m.value) === section && match(m)),
   }));
-  const hidden = state.list.filter((m) => sectionOf(state, m.value) === "hidden").length;
   const anyOn = state.list.some((m) => m.value !== "default" && state.shown.has(m.value) && !state.favorites.has(m.value));
 
   return (
@@ -59,9 +58,6 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
         >
           {anyOn ? "Disable all" : "Enable all"}
         </button>
-        <span className="text-xs text-muted-foreground">
-          {state.list.length} models · {state.favorites.size} favourite{state.favorites.size === 1 ? "" : "s"} · {hidden} hidden
-        </span>
         <button
           onClick={() => setEditing("new")}
           className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted"
@@ -83,7 +79,13 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
                 m.custom ? (
                   <CustomForm key={m.value} models={models} existing={m} onDone={() => setEditing(null)} />
                 ) : (
-                  <RenameForm key={m.value} models={models} model={m} onDone={() => setEditing(null)} />
+                  <RenameForm
+                    key={m.value}
+                    models={models}
+                    model={m}
+                    runs={gw.result?.gateway ? gatewayIdOf(gw.result.mapping, m.value).id : null}
+                    onDone={() => setEditing(null)}
+                  />
                 )
               ) : (
                 <ModelRow
@@ -275,34 +277,50 @@ function CustomForm({ models, existing, onDone }: { models: ChatModel[]; existin
 
 
 /** Renaming one of Claude Code's models (for the pickers only; the ID stays). Empty puts its own name back. */
-function RenameForm({ models, model, onDone }: { models: ChatModel[]; model: ChatModel & { renamed?: boolean }; onDone: () => void }) {
+function RenameForm({
+  models,
+  model,
+  runs,
+  onDone,
+}: {
+  models: ChatModel[];
+  model: ChatModel & { renamed?: boolean };
+  /** Through a gateway: the full model it runs there, shown under the name. */
+  runs: string | null;
+  onDone: () => void;
+}) {
   const own = models.find((m) => m.value === model.value);
   const [name, setName] = useState(model.renamed ? model.displayName : "");
   const save = () => {
     renameModel(models, model.value, name);
     onDone();
   };
+  // In the row itself, the same height as the row it replaces: nothing around it moves.
   return (
-    <div className="m-2 flex flex-wrap items-center gap-2 rounded-md border p-2.5">
+    <div data-glide={model.value} className="flex items-center gap-2 rounded-md bg-muted/50 px-2 py-1">
+      <span className="flex size-6 shrink-0 items-center justify-center">
+        <Pencil className="size-3.5 text-sky-400" />
+      </span>
       <input
         autoFocus
         value={name}
         onChange={(e) => setName(e.target.value)}
         onKeyDown={(e) => (e.key === "Enter" ? save() : e.key === "Escape" && onDone())}
+        onFocus={(e) => e.currentTarget.select()}
         placeholder={own?.displayName ?? model.value}
-        className="h-7 min-w-40 flex-1 rounded-md border bg-transparent px-2 text-sm outline-none focus:border-sky-500/70"
+        className="h-6 w-48 shrink-0 rounded border border-sky-500/60 bg-transparent px-1.5 text-sm outline-none duration-150 animate-in fade-in-0"
       />
-      <span className="min-w-0 basis-full truncate font-mono text-[11px] text-muted-foreground" title={model.value}>
-        {model.value} · leave empty for its own name
+      <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text" title={runs ?? model.value}>
+        {runs ?? model.value}
       </span>
-      <div className="ml-auto flex gap-2">
-        <button onClick={onDone} className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:bg-muted">
+      <span className="ml-auto flex shrink-0 items-center gap-1 duration-150 animate-in fade-in-0">
+        <button onClick={onDone} className="h-6 rounded-md px-2 text-xs text-muted-foreground hover:bg-muted hover:text-foreground">
           Cancel
         </button>
-        <button onClick={save} className="rounded-md bg-sky-500/90 px-2.5 py-1 text-xs text-white hover:bg-sky-500">
+        <button onClick={save} className="h-6 rounded-md bg-sky-500/90 px-2 text-xs text-white hover:bg-sky-500">
           Save
         </button>
-      </div>
+      </span>
     </div>
   );
 }
