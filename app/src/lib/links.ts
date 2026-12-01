@@ -5,11 +5,11 @@ import { createContext, useContext, useSyncExternalStore } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 
 /** Where a click on a link opens. */
-export type LinkTarget = "beside" | "samePane" | "external";
+export type LinkTarget = "beside" | "external";
 
+/** "beside" is the side panel now ("New tab, same pane" went with browser tabs in the workspace). */
 export const LINK_TARGETS: [LinkTarget, string][] = [
-  ["beside", "Beside the chat"],
-  ["samePane", "New tab, same pane"],
+  ["beside", "Side panel"],
   ["external", "Default browser"],
 ];
 

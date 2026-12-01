@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Loader2, Settings2, SquareTerminal, Star } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, Loader2, MessageSquarePlus, Settings2, SquareTerminal, Star } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
@@ -39,11 +39,17 @@ export function ChatControls({
   chat,
   activeModel,
   onOpenInTerminal,
+  onContinue,
+  handingOff = false,
   onError,
 }: {
   chat: Chat;
   /** Continue the chat in Claude Code in a terminal tab. */
   onOpenInTerminal?: () => void;
+  /** Continue in a new chat, from a handoff note (one chat per task: it takes this one's place). */
+  onContinue?: () => void;
+  /** The handoff note is being written. */
+  handingOff?: boolean;
   /** The model the session reported it's running (from its start message), if known. */
   activeModel: string | null;
   onError: (m: string) => void;
@@ -77,17 +83,34 @@ export function ChatControls({
 
   return (
     <div className="flex items-center justify-end gap-0.5 text-xs">
+      <div className="mr-auto flex items-center gap-0.5">
       {onOpenInTerminal && (
         <button
           onClick={onOpenInTerminal}
           disabled={!chat.sessionId || ["running", "needs_approval", "queued"].includes(chat.status)}
           title={chat.sessionId ? "Open in terminal: continue this chat in Claude Code (/terminal)" : "Open in terminal (after the first message)"}
-          className="mr-auto flex h-6 items-center gap-1 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+          aria-label="Open in terminal"
+          className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
         >
           <SquareTerminal className="size-3.5" />
-          Terminal
         </button>
       )}
+      {onContinue && (
+        <button
+          onClick={onContinue}
+          disabled={handingOff || !chat.sessionId || ["running", "needs_approval", "queued"].includes(chat.status)}
+          title={
+            chat.sessionId
+              ? "Continue in a new chat: Claude writes a handoff (goal, decisions, what's left, changed files) for you to check, and this chat moves to Previous chats (/handoff)"
+              : "Continue in a new chat (after the first message)"
+          }
+          aria-label="Continue in a new chat"
+          className="flex size-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+        >
+          {handingOff ? <Loader2 className="size-3.5 animate-spin text-sky-400" /> : <MessageSquarePlus className="size-3.5" />}
+        </button>
+      )}
+      </div>
       <ModelPicker
         models={pickerModels}
         loading={!models}

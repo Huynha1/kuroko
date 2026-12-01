@@ -45,7 +45,8 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘N", "New task"],
       ["⌘T", "New chat (when no task is open)"],
       ["⌘⌫", "Remove the open task (asks first; not while typing)"],
-      ["⌘F", "Search tasks and repos"],
+      ["⌘K", "Search tasks and repos (⌘F too, when no task is open)"],
+      ["⌘F", "Find in what has focus: the chat, a terminal (all its history), a web page, or a side panel tab (diffs, files, notes…)"],
       ["⌘B", "Hide or show the sidebar"],
       ["⌘,", "Settings"],
       ["⌘/", "This shortcut guide"],
@@ -56,8 +57,8 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
   {
     group: "Tabs",
     items: [
-      ["⌘T", "New tab like the focused one (chat, terminal or browser)"],
-      ["⌘W", "Close the tab (the main chat can't be closed)"],
+      ["⌘T", "On the chat: a new task in the same project. On a terminal: another terminal"],
+      ["⌘W", "Close the tab. On the chat: remove the task (asks first)"],
       ["⌘⇧T", "Reopen the chat closed last (with its history)"],
       ["⌘1 … ⌘8", "Go to that tab in the focused pane"],
       ["⌘9", "Go to the last tab"],
@@ -68,11 +69,11 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     group: "Panes",
     items: [
       ["⌘⌥ ← → ↑ ↓", "Focus the pane in that direction"],
-      ["⌘D", "Split right (new tab like the focused one)"],
-      ["⌘⇧D", "Split down"],
+      ["⌘D", "On a terminal: split right. On the chat: a terminal in the side panel"],
+      ["⌘⇧D", "On a terminal: split down. On the chat: a terminal underneath"],
       ["⌘⇧↩", "Maximize or restore the pane"],
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
-      ["⌘;", "Open or close the side panel (in it, ⌘T adds a tab, ⌘W closes one, ⌘⇧[ ⌘⇧] move between them)"],
+      ["⌘;", "Open or close the side panel (in it, ⌘T opens another of the tab showing, ⌘W closes one, ⌘⇧[ ⌘⇧] move between them, ⌘⇧↩ full screen)"],
       ["⌘⇧;", "Side chat in the side panel (again: close it)"],
       ["⌘⇧G", "Changes in the side panel (again: close it)"],
       ["⌘⇧F", "Files in the side panel (again: close it)"],
@@ -96,7 +97,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
   {
     group: "Browser tabs",
     items: [
-      ["⌘⇧B", "New browser tab"],
+      ["⌘⇧B", "New browser tab, in the side panel"],
       ["⌘L", "Go to the address bar"],
       ["⌘R", "Reload the page"],
     ],
@@ -482,10 +483,8 @@ function BrowserSection() {
         <ChoiceRow<LinkTarget> label="A click opens" value={target} options={LINK_TARGETS} onChange={setLinkTarget} />
         <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
           {target === "beside"
-            ? "In the task's browser pane, or a new pane to the right, so the chat stays in view."
-            : target === "samePane"
-              ? "As a new tab in the same pane as the chat or terminal, covering it."
-              : "In your default browser, outside Kuroko."}{" "}
+            ? "As a browser tab in the task's side panel, so the chat stays in view."
+            : "In your default browser, outside Kuroko."}{" "}
           A page that's already open in the task is switched to rather than opened twice. ⌘-click opens it in the background.
           In a terminal, links need ⌘-click (hold ⌘ to see them), so a plain click can still select text. Right-click a link
           in a chat to open it in your default browser or copy it.

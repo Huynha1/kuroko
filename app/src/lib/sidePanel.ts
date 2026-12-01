@@ -1,7 +1,8 @@
 // The side panel beside a task's workspace (⌘;): which of it is open per task,
-// and the side chats' conversations. Changes, Files and Notes tabs are remembered
-// across restarts; side chats aren't saved anywhere, so they last until closed
-// or the app restarts (the daemon ends an unused one after 30 minutes).
+// and the side chats' conversations. Changes, Files, Notes, Agents, terminal and
+// browser tabs are remembered across restarts; side chats aren't saved anywhere,
+// so they last until closed or the app restarts (the daemon ends an unused one
+// after 30 minutes).
 
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
@@ -9,16 +10,28 @@ import { daemon, errorText } from "@/lib/daemon";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes" | "agents";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous";
 export interface SideTab {
   id: string;
   kind: SideKind;
+  /** A terminal's tmux session. */
+  session?: string;
+  /** A browser's page (saved as it moves) and title. */
+  url?: string;
+  title?: string;
+  /** An earlier chat of the task, shown read-only ("past"). */
+  chatId?: string;
 }
 export interface PanelState {
   open: boolean;
   tabs: SideTab[];
   active: string | null;
+  /** Full screen: the panel covers the task's workspace (chat and terminals). Not remembered. */
+  full?: boolean;
 }
+
+/** Kinds that can be open more than once (⌘T in one opens another); the rest are one each. */
+export const MULTI_KINDS: SideKind[] = ["chat", "terminal", "browser"];
 
 const KEY = (taskId: string) => `kuroko.side:${taskId}`;
 const WIDTH_KEY = "kuroko.side.width";
@@ -35,7 +48,7 @@ function load(taskId: string): PanelState {
     if (s && Array.isArray(s.tabs)) {
       // Side chats don't outlive the app: only Changes, Files and Notes come back.
       const tabs = s.tabs.filter((t) => t.kind !== "chat");
-      return { open: !!s.open, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null) };
+      return { open: !!s.open, full: false, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null) };
     }
   } catch {
     // storage unavailable or damaged: start closed
@@ -55,7 +68,7 @@ export function panelOf(taskId: string): PanelState {
 function setPanel(taskId: string, next: PanelState) {
   panels.set(taskId, next);
   try {
-    localStorage.setItem(KEY(taskId), JSON.stringify({ ...next, tabs: next.tabs.filter((t) => t.kind !== "chat") }));
+    localStorage.setItem(KEY(taskId), JSON.stringify({ ...next, full: undefined, tabs: next.tabs.filter((t) => t.kind !== "chat") }));
   } catch {
     // not remembered
   }
@@ -72,17 +85,74 @@ export function usePanel(taskId: string): PanelState {
   );
 }
 
-/** Opens a tab of this kind: Changes, Files and Notes are one each (shown again if open); side chats can be several. */
-export function openSideTab(taskId: string, kind: SideKind, newChat = false): string {
+/**
+ * Opens a tab of this kind. Changes, Files, Notes and Agents are one each (shown
+ * again if open); side chats, terminals and browsers can be several: `fresh` opens
+ * another (a terminal needs its `session`; a browser starts at `url`, blank by default).
+ */
+export function openSideTab(
+  taskId: string,
+  kind: SideKind,
+  opts: { fresh?: boolean; session?: string; url?: string; background?: boolean } = {},
+): string {
   const p = panelOf(taskId);
-  const existing = kind !== "chat" || !newChat ? p.tabs.find((t) => t.kind === kind) : undefined;
+  const existing =
+    kind === "terminal" && opts.session
+      ? p.tabs.find((t) => t.session === opts.session)
+      : !opts.fresh || !MULTI_KINDS.includes(kind)
+        ? p.tabs.find((t) => t.kind === kind)
+        : undefined;
   if (existing) {
     setPanel(taskId, { ...p, open: true, active: existing.id });
     return existing.id;
   }
   const tab: SideTab = { id: `${kind}-${crypto.randomUUID().slice(0, 8)}`, kind };
-  setPanel(taskId, { open: true, tabs: [...p.tabs, tab], active: tab.id });
+  if (kind === "terminal") tab.session = opts.session;
+  if (kind === "browser") tab.url = opts.url ?? "";
+  // In the background (⌘-click on a link): added without switching to it.
+  if (opts.background) setPanel(taskId, { ...p, tabs: [...p.tabs, tab], active: p.active ?? tab.id });
+  else setPanel(taskId, { ...p, open: true, tabs: [...p.tabs, tab], active: tab.id });
   return tab.id;
+}
+
+/**
+ * Browser tabs moved over from a task's old layout (beside the chat, before browsers
+ * lived here): added quietly, once each, without opening the panel.
+ */
+export function adoptSideBrowsers(taskId: string, urls: string[]) {
+  const p = panelOf(taskId);
+  const have = new Set(p.tabs.filter((t) => t.kind === "browser").map((t) => t.url));
+  const tabs = urls.filter((u) => !have.has(u)).map((url): SideTab => ({ id: `browser-${crypto.randomUUID().slice(0, 8)}`, kind: "browser", url }));
+  if (tabs.length) setPanel(taskId, { ...p, tabs: [...p.tabs, ...tabs], active: p.active ?? tabs[0].id });
+}
+
+/** An earlier chat of the task, read-only in the panel (one tab each, shown again if open). */
+export function openPastChat(taskId: string, chatId: string) {
+  const p = panelOf(taskId);
+  const existing = p.tabs.find((t) => t.kind === "past" && t.chatId === chatId);
+  if (existing) return setPanel(taskId, { ...p, open: true, active: existing.id });
+  const tab: SideTab = { id: `past-${crypto.randomUUID().slice(0, 8)}`, kind: "past", chatId };
+  setPanel(taskId, { ...p, open: true, tabs: [...p.tabs, tab], active: tab.id });
+}
+
+/** A browser tab's page moved or its title changed (remembered, so it comes back there). */
+export function updateSideTab(taskId: string, id: string, patch: Pick<SideTab, "url" | "title">) {
+  const p = panelOf(taskId);
+  const tab = p.tabs.find((t) => t.id === id);
+  if (!tab || Object.entries(patch).every(([k, v]) => tab[k as keyof SideTab] === v)) return;
+  setPanel(taskId, { ...p, tabs: p.tabs.map((t) => (t.id === id ? { ...t, ...patch } : t)) });
+}
+
+/** The terminals open in this task's side panel (their tmux sessions). */
+export function sideSessions(taskId: string): Set<string> {
+  return new Set(panelOf(taskId).tabs.flatMap((t) => (t.kind === "terminal" && t.session ? [t.session] : [])));
+}
+
+/** Full screen on or off (closing the panel also leaves full screen). */
+export function setPanelFull(taskId: string, full: boolean) {
+  const p = panelOf(taskId);
+  if (!!p.full === full) return;
+  setPanel(taskId, { ...p, full, open: full ? true : p.open });
 }
 
 /** A diff asked for from outside the panel (the git strip), waiting for Changes to show it. */
@@ -154,7 +224,8 @@ export function toggleSideKind(taskId: string, kind: SideKind): boolean {
 }
 
 export function setPanelOpen(taskId: string, open: boolean) {
-  setPanel(taskId, { ...panelOf(taskId), open });
+  const p = panelOf(taskId);
+  setPanel(taskId, { ...p, open, full: open ? p.full : false });
 }
 
 /** The panel's width, as a percentage of the task's area (half by default). */

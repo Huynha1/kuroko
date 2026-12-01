@@ -295,3 +295,93 @@
   /* The same faint lift as other inputs (input at 30%), over the see-through base. */
   background-image: linear-gradient(oklch(1 0 0 / 4.5%), oklch(1 0 0 / 4.5%));
 }
+
+/* The side panel full screen (TaskWorkspace): only it shows; the workspace and the
+   divider stay mounted but hidden, and the panel's flex grows into the room. */
+.side-full > :not(:last-child) {
+  display: none !important;
+}
+
+/* The chat's pane (TaskWorkspace's .is-chat): no tab strip. Its bar floats over the
+   conversation, which scrolls up under it and fades out (like the message box's dock
+   at the bottom); the title is plain text and the buttons float on their own. */
+.is-chat > .ao-header {
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  z-index: 30;
+  height: 44px;
+  padding-bottom: 8px;
+  border-bottom: 0;
+  background: linear-gradient(to bottom, var(--background) 45%, color-mix(in oklab, var(--background) 70%, transparent) 75%, transparent);
+}
+/* No tab: the task's title is in the header above, and a task has one chat. */
+.is-chat > .ao-header .ao-tablist {
+  display: none;
+}
+.is-chat > .ao-header [data-tab-key] {
+  border-right: 0;
+  background: transparent;
+  padding-inline: 16px;
+  font-size: 13px;
+  font-weight: 500;
+}
+.is-chat > .ao-header [data-tab-key]::before {
+  display: none;
+}
+.is-chat > .ao-header .ao-toolbar {
+  padding-right: 8px;
+}
+.is-chat > .ao-header .ao-toolbar button:not(.rounded-full) {
+  border: 1px solid var(--border);
+  background-color: color-mix(in oklab, var(--background) 78%, transparent);
+  -webkit-backdrop-filter: blur(14px);
+  backdrop-filter: blur(14px);
+  border-radius: 8px;
+  width: 28px;
+  height: 28px;
+}
+.is-chat > .ao-header .ao-toolbar > div {
+  gap: 6px;
+}
+/* Room above the first message, and the Previous chats pill below the bar. */
+.is-chat .chat-timeline > div {
+  padding-top: 52px;
+}
+.is-chat .chat-header-slot {
+  top: 44px;
+}
+
+/* The side panel opening or closing (TaskWorkspace): its contents slide and fade in
+   or out. Transform and opacity only, so no layout runs while it plays. */
+.side-enter {
+  animation: side-enter 240ms cubic-bezier(0.32, 0.72, 0, 1);
+}
+.side-leave {
+  animation: side-leave 160ms ease-in forwards;
+}
+@keyframes side-enter {
+  from {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+}
+@keyframes side-leave {
+  to {
+    transform: translateX(32px);
+    opacity: 0;
+  }
+}
+
+/* ⌘F matches (components/FindBar.tsx), drawn with the CSS Custom Highlight API. */
+::highlight(kuroko-find) {
+  background-color: rgb(250 204 21 / 0.3);
+}
+::highlight(kuroko-find-current) {
+  background-color: rgb(249 115 22 / 0.85);
+  color: white;
+}
+/* In the chat's pane the find bar sits under the floating buttons. */
+.is-chat .chat-find {
+  top: 48px;
+}

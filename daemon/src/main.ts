@@ -442,6 +442,9 @@ async function handle(req: Request): Promise<unknown> {
     case "chats.regenerateTitle":
       return chats.regenerateTitle(str(p, "chatId"));
 
+    case "chats.handoff":
+      return chats.handoff(str(p, "chatId"));
+
     case "tasks.regenerateTitle": {
       const title = await chats.regenerateTaskTitle(str(p, "taskId"));
       return mutate(async () => tasks.renameTask(str(p, "taskId"), title));
@@ -479,6 +482,14 @@ async function handle(req: Request): Promise<unknown> {
 
     case "terminals.openExternal":
       return tasks.openInTerminalApp(str(p, "taskId"), str(p, "session")).then(() => null);
+
+    case "terminals.find": {
+      const action = str(p, "action");
+      if (!["find", "next", "prev", "end"].includes(action)) throw new Error("invalid find action");
+      return tasks
+        .findInTerminal(str(p, "taskId"), str(p, "session"), action as "find" | "next" | "prev" | "end", typeof p.query === "string" ? p.query : "")
+        .then(() => null);
+    }
 
     case "terminals.close":
       return tasks.closeTerminal(str(p, "taskId"), str(p, "session")).then(() => null);

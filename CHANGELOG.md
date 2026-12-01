@@ -7,6 +7,49 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- **One chat per task.** A task is its chat: the chat's pane holds just the chat, with
+  terminals in a row underneath. Browser tabs and extra terminals live in the side panel.
+  Existing tasks move over the first time they open: browser tabs go to the side panel,
+  terminals into one row under the chat, and any extra chats become previous chats.
+- **⌘T on the chat makes a new task** in the same project (untitled, named from its first
+  message), opened at once; on a terminal it still opens another terminal. ⌘N is still
+  the full New task dialog. **⌘W on the chat removes the task** (asks first).
+- **⌘D on the chat opens a terminal in the side panel, ⌘⇧D one underneath.**
+- **Links, ⌘⇧B and the 🌐 button open in the side panel.** Settings → Browser → "A click
+  opens": Side panel or Default browser.
+- **The top of the chat blends into it:** no tab strip; the task's name is in the header,
+  and the chat's buttons float over the conversation.
+- **Search tasks and repos moved to ⌘K** (⌘F still does it when no task is open).
+- **Open in terminal brings the terminal up to 64% of the height**, and returning to the
+  chat collapses it again.
+- The Terminal and New chat buttons under the message box are icons.
+
+### Added
+- **Continue in a new chat (New chat button, or /handoff):** after you confirm, Claude
+  writes a handoff (goal, what's decided and done, what's left, files changed) and a fresh
+  chat starts with it in the message box to check before sending. The old chat becomes a
+  previous chat.
+- **Previous chats:** a history button on the chat, and a Previous chats list in the side
+  panel. Read one there (read-only), or switch back to it.
+- **⌘F finds in what has focus:** the chat, side panel tabs (diffs, files, notes, side
+  chats), terminals (through their whole history, with tmux's search) and web pages. ↑ ↓
+  or ↩ ⇧↩ step through the matches.
+- **The side panel holds terminals and browser tabs**, goes full screen (⤢, ⌘⇧↩ or
+  double-click a tab), lists every tab when they're squeezed to icons, and slides open and
+  shut. Terminals drag between it and the row under the chat. Closing the panel no longer
+  unloads its pages.
+- **Drafts Claude writes for you to send come in a quote with its own copy button.**
+
+### Fixed
+- Chats and tasks weren't named on a work Mac behind a gateway: naming now also tries the
+  chat's own model, and then the same settings the chat loads.
+- A browser tab's address didn't change when a site moved to another page without loading
+  one (YouTube, GitHub and most apps).
+- A full-screened terminal had the chat's message box showing over it.
+- A short terminal cut its text off at the bottom instead of fitting it.
+- The side chat's message box could open far too tall.
+
 ## v0.1.6 (2026-11-30)
 
 ### Added

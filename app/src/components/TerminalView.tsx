@@ -1,3 +1,4 @@
+import { FindBar, useFindRequest, type FindEngine } from "@/components/FindBar";
 import { useEffect, useRef } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal, type ILink } from "@xterm/xterm";
@@ -25,6 +26,17 @@ const THEME = {
 const FONT_SIZE = 12;
 
 export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; session: string; zoom?: number }) {
+  // ⌘F: tmux's own search through the whole scrollback (it highlights the matches and
+  // scrolls there itself; it can't say how many there are).
+  const [findOpen, closeFind, findNonce] = useFindRequest(`term:${taskId}:${session}`);
+  const findEngine: FindEngine = {
+    search: (q) => void daemon.terminalFind(taskId, session, "find", q).catch(() => {}),
+    next: () => void daemon.terminalFind(taskId, session, "next").catch(() => {}),
+    prev: () => void daemon.terminalFind(taskId, session, "prev").catch(() => {}),
+    clear: () => void daemon.terminalFind(taskId, session, "end").catch(() => {}),
+    count: null,
+    index: null,
+  };
   const containerRef = useRef<HTMLDivElement>(null);
   // Set once the terminal exists: changes the font size and refits (⌘+ / ⌘−).
   const applyZoom = useRef<((z: number) => void) | null>(null);
@@ -137,21 +149,33 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
   // Padding lives on the wrapper: xterm's fit addon measures the element it's
   // mounted in, and padding there would make it fit one row (and column) too many.
   return (
-    <div className="h-full w-full overflow-hidden bg-[#09090b] p-1.5">
+    <div className="relative h-full w-full overflow-hidden bg-[#09090b] p-1.5">
+      {findOpen && (
+        <FindBar
+          engine={findEngine}
+          onClose={closeFind}
+          nonce={findNonce}
+          placeholder="Find in this terminal"
+          note="↩ older · ⇧↩ newer · searches all its history"
+          className="absolute top-2 right-3"
+        />
+      )}
       <div ref={containerRef} className="h-full w-full overflow-hidden" />
     </div>
   );
 }
 
 /**
- * Fit only to a usable size. A hidden tab has zero size, and a collapsed (or
- * collapsing) pane a sliver: fitting to either shrinks tmux to a row or two, and
- * it only redraws that much when the pane opens again.
+ * Fit only to a usable size. A hidden tab has zero size, and a collapsed pane a
+ * sliver (under 20px): fitting to either shrinks tmux to nothing, and it only
+ * redraws that much when the pane opens again. A short pane still fits, down to
+ * 2 rows, so its text moves up rather than being cut off at the bottom (panes
+ * passing through small sizes while collapsing are skipped by the resize wait).
  */
 function safeFit(fit: FitAddon, el: HTMLElement): boolean {
   if (el.clientWidth < 20 || el.clientHeight < 20) return false;
   const dims = fit.proposeDimensions();
-  if (!dims || dims.rows < 5 || dims.cols < 20) return false;
+  if (!dims || dims.rows < 2 || dims.cols < 20) return false;
   fit.fit();
   return true;
 }

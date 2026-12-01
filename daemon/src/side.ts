@@ -177,6 +177,11 @@ function digest(side: Side, taskId: string, chatIds: string[]): string {
     : `<task_chats>\nNew in the task's chats since your last answer:\n\n${sections.join("\n\n")}\n</task_chats>`;
 }
 
+/** A chat's conversation as short lines, the most recent part that fits `budget` characters. */
+export function transcript(chatId: string, budget: number): string {
+  return tail(db.chatHistory(chatId).flatMap(describe), budget);
+}
+
 /** An entry as short lines: what the user said, what the agent said and did. */
 function describe(e: ChatEntry): string[] {
   const d = e.data as {

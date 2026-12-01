@@ -65,6 +65,9 @@ export const daemon = {
   /** Opens that terminal in the Mac's Terminal app too (same live session). */
   openTerminalApp: (taskId: string, session: string) => request<void>("terminals.openExternal", { taskId, session }),
   closeTerminal: (taskId: string, session: string) => request<void>("terminals.close", { taskId, session }),
+  /** ⌘F in a terminal: tmux's search through its scrollback. */
+  terminalFind: (taskId: string, session: string, action: "find" | "next" | "prev" | "end", query = "") =>
+    request<void>("terminals.find", { taskId, session, action, query }),
   /** The chat behind a tab ("main" for the task's first chat), created on first use. */
   openChat: (taskId: string, tabKey: string) => request<Chat>("chats.open", { taskId, tabKey }),
   chatHistory: (chatId: string, afterSeq = 0) => request<ChatEntry[]>("chats.history", { chatId, afterSeq }),
@@ -120,6 +123,8 @@ export const daemon = {
   /** Takes the chat back from the terminal, ending Claude Code there. `closeTerminal`: a terminal opened just for it, to close. */
   returnChatFromTerminal: (chatId: string) => request<{ closeTerminal: string | null }>("chats.returnFromTerminal", { chatId }),
   regenerateChatTitle: (chatId: string) => request<string | null>("chats.regenerateTitle", { chatId }),
+  /** "Continue in new chat": a handoff note written from this chat (and the task's changes). */
+  chatHandoff: (chatId: string) => request<string>("chats.handoff", { chatId }),
   regenerateTaskTitle: (taskId: string) => request<Task>("tasks.regenerateTitle", { taskId }),
   /** Its tab closed: stop the agent, keep the history. */
   closeChat: (chatId: string) => request<void>("chats.close", { chatId }),

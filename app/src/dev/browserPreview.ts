@@ -584,6 +584,17 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       changed();
       return { closeTerminal: null };
     }
+    case "chats.handoff":
+      // A made-up note after a moment, like the small model's.
+      return new Promise((r) =>
+        setTimeout(
+          () =>
+            r(
+              "## Goal\nFix the checkout total so it multiplies each item's price by its quantity.\n\n## Decided so far\n- Fix it in `checkout()` (web/src/checkout.ts), not in the cart.\n\n## Done\n- Found the bug on line 14: the reduce adds `price` only.\n\n## What's left\n- Apply the edit (it was waiting for approval) and run `npm test -- checkout`.\n\n## Files changed\n- web-app: web/src/checkout.ts",
+            ),
+          1200,
+        ),
+      );
     case "chats.close":
     case "chats.remove":
       return null;
@@ -711,6 +722,8 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return null;
     case "terminals.attach":
       throw new Error("Terminals don't run in the browser preview.");
+    case "terminals.find":
+      return null;
     case "terminals.close":
       return null;
     default:

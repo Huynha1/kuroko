@@ -876,6 +876,36 @@ export async function openInTerminalApp(taskId: string, session: string) {
   await openInTerminal(await terminalAttachCommand(taskId, session));
 }
 
+/**
+ * ⌘F in a terminal: tmux's own search, through the whole scrollback (the app's view
+ * only has the screen). "find" starts one (searching up from the bottom), "next" goes
+ * further up, "prev" back down, "end" leaves it. tmux highlights the matches itself.
+ */
+export async function findInTerminal(taskId: string, session: string, action: "find" | "next" | "prev" | "end", query = "") {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  if (!isTaskSession(task, session)) throw new Error("Not this task's terminal");
+  const target = `=${session}:`;
+  const inMode = (await tmux("display-message", "-p", "-t", target, "#{pane_in_mode}").catch(() => "0")).trim() === "1";
+  if (action === "end") {
+    if (inMode) await tmux("send-keys", "-t", target, "-X", "cancel").catch(() => {});
+    return;
+  }
+  if (action === "find") {
+    if (!query) {
+      if (inMode) await tmux("send-keys", "-t", target, "-X", "cancel").catch(() => {});
+      return;
+    }
+    if (!inMode) await tmux("copy-mode", "-t", target);
+    // From the bottom each time, so typing more finds the latest match again.
+    await tmux("send-keys", "-t", target, "-X", "history-bottom");
+    await tmux("send-keys", "-t", target, "-X", "search-backward-text", query);
+    return;
+  }
+  if (!inMode) return;
+  await tmux("send-keys", "-t", target, "-X", action === "next" ? "search-again" : "search-reverse");
+}
+
 /** Closes an extra terminal for good. The task's first terminal can't be closed. */
 export async function closeTerminal(taskId: string, session: string) {
   const task = db.getTask(taskId);

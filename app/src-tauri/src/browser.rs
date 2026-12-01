@@ -26,9 +26,12 @@ pub struct Browsers(Mutex<HashMap<String, Webview>>);
 enum BrowserEvent {
     Loading { id: String, url: String },
     Loaded { id: String, url: String },
+    UrlChanged { id: String, url: String },
     Title { id: String, title: String },
     Key { id: String, code: String, shift: bool, alt: bool },
     Focus { id: String },
+    /** ⌘F's result: matches on the page, and which one is selected (-1: none). */
+    Find { id: String, count: i64, index: i64 },
 }
 
 const EVENT: &str = "browser-event";
@@ -101,7 +104,8 @@ const PAGE_SCRIPT: &str = r#"
     if (["KeyW", "KeyJ", "KeyL", "KeyR"].includes(c)) return !s && !a;
     if (c === "KeyN") return !a; // ⌘N new task, ⌘⇧N notes
     if (c === "Semicolon") return !a; // ⌘; side panel, ⌘⇧; side chat
-    if (c === "KeyG" || c === "KeyF" || c === "KeyA") return s && !a; // ⌘⇧G changes, ⌘⇧F files, ⌘⇧A agents (⌘F stays the page's find)
+    if (c === "KeyF") return !a; // ⌘F find (the app's find bar, searching this page), ⌘⇧F files
+    if (c === "KeyG" || c === "KeyA") return s && !a; // ⌘⇧G changes, ⌘⇧A agents
     if (c === "KeyD") return !a;
     if (c === "KeyB") return !a; // ⌘B sidebar, ⌘⇧B new browser tab
     if (c === "Enter") return s && !a;
@@ -116,6 +120,25 @@ const PAGE_SCRIPT: &str = r#"
     send("key/" + e.code + "/" + (e.shiftKey ? 1 : 0) + (e.altKey ? 1 : 0));
   }, true);
   window.addEventListener("focus", () => send("focus"));
+  // Sites that change page without loading one (YouTube, GitHub, most apps) use
+  // history.pushState; WebKit reports no load for that, so tell the app the new address.
+  let shown = location.href, queued = false;
+  const urlChanged = () => {
+    if (queued) return;
+    queued = true;
+    setTimeout(() => {
+      queued = false;
+      if (location.href === shown) return;
+      shown = location.href;
+      if (document.readyState === "complete") send("url?u=" + encodeURIComponent(shown));
+    }, 50);
+  };
+  for (const name of ["pushState", "replaceState"]) {
+    const real = history[name];
+    history[name] = function (...args) { const r = real.apply(this, args); urlChanged(); return r; };
+  }
+  window.addEventListener("popstate", urlChanged);
+  window.addEventListener("hashchange", urlChanged);
 })();
 "#;
 
@@ -185,6 +208,15 @@ pub async fn browser_open(
                     alt: mods.get(1..2) == Some("1"),
                 }),
                 (Some("focus"), _, _) => Some(BrowserEvent::Focus { id: nav_id.clone() }),
+                (Some("find"), Some(count), Some(index)) => Some(BrowserEvent::Find {
+                    id: nav_id.clone(),
+                    count: count.parse().unwrap_or(0),
+                    index: index.parse().unwrap_or(-1),
+                }),
+                (Some("url"), _, _) => url
+                    .query_pairs()
+                    .find(|(k, _)| k == "u")
+                    .map(|(_, v)| BrowserEvent::UrlChanged { id: nav_id.clone(), url: v.into_owned() }),
                 _ => None,
             };
             if let Some(e) = event {
@@ -255,6 +287,49 @@ pub async fn browser_history(browsers: tauri::State<'_, Browsers>, id: String, a
 #[tauri::command]
 pub async fn browser_set_zoom(browsers: tauri::State<'_, Browsers>, id: String, scale: f64) -> Result<(), String> {
     browsers.get(&id)?.set_zoom(scale.clamp(0.3, 3.0)).map_err(|e| e.to_string())
+}
+
+/**
+ * ⌘F in a browser tab: the page's own find (window.find), run in the page. `fresh`
+ * starts from the top for a new query; otherwise it moves to the next (or previous,
+ * `backwards`) match. An empty query clears the selection. The page reports back how
+ * many matches there are and which one is selected (aobrowser://find/<count>/<index>).
+ */
+#[tauri::command]
+pub async fn browser_find(
+    browsers: tauri::State<'_, Browsers>,
+    id: String,
+    query: String,
+    backwards: bool,
+    fresh: bool,
+) -> Result<(), String> {
+    let q = serde_json::to_string(&query).map_err(|e| e.to_string())?;
+    let script = format!(
+        r#"(() => {{
+  const q = {q}, back = {backwards}, fresh = {fresh};
+  const sel = getSelection();
+  if (!q) {{ sel.removeAllRanges(); return; }}
+  if (fresh) sel.removeAllRanges();
+  const ok = window.find(q, false, back, true, false, true, false);
+  const needle = q.toLowerCase();
+  const count = (text) => {{ let n = 0; for (let at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + needle.length)) n++; return n; }};
+  const all = document.createRange();
+  all.selectNodeContents(document.body);
+  const total = count(all.toString().toLowerCase());
+  let index = -1;
+  if (ok && sel.rangeCount) {{
+    const s = sel.getRangeAt(0);
+    const before = document.createRange();
+    before.setStart(document.body, 0);
+    before.setEnd(s.startContainer, s.startOffset);
+    index = count(before.toString().toLowerCase());
+    const el = s.startContainer.nodeType === 1 ? s.startContainer : s.startContainer.parentElement;
+    el && el.scrollIntoView({{ block: "center" }});
+  }}
+  location.href = "aobrowser://find/" + total + "/" + index;
+}})()"#
+    );
+    browsers.get(&id)?.eval(&script).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

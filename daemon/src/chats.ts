@@ -21,6 +21,8 @@ import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminal
 import { REPO_SERVER, REPO_TOOLS, repoServer } from "./repoTools.ts";
 import { retryLogins } from "./mcp.ts";
 import { generateTitle } from "./titles.ts";
+import { writeHandoff } from "./handoff.ts";
+import { transcript } from "./side.ts";
 import { getSettings } from "./settings.ts";
 import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
@@ -417,16 +419,17 @@ export function respond(chatId: string, requestId: string, decision: ApprovalDec
 async function autoTitle(chat: Chat, firstMessage: string) {
   const task = db.getTask(chat.taskId);
   if (!task) return;
-  const namesTask = chat.tabKey === "main" && task.title === NEW_CHAT_TITLE;
+  // One chat per task: whichever chat an untitled task starts with names it.
+  const namesTask = task.title === NEW_CHAT_TITLE;
   try {
     const title = await whileNaming(namesTask ? [chat.id, task.id] : [chat.id], () =>
-      generateTitle(`User: ${firstMessage}`, task.folderPath),
+      generateTitle(`User: ${firstMessage}`, task.folderPath, chat.model ?? getSettings().defaultModel),
     );
     const now = db.getChat(chat.id);
     if (!title || !now || now.titleByUser) return;
     db.setChatTitle(chat.id, title, false);
     listener.changed();
-    if (chat.tabKey === "main") listener.nameTask(chat.taskId, title);
+    listener.nameTask(chat.taskId, title);
   } catch (err) {
     console.error("[titles]", errorMessage(err));
   }
@@ -439,12 +442,37 @@ export async function regenerateTitle(chatId: string): Promise<string | null> {
   if (!task) throw new Error("Task not found");
   const summary = conversationSummary(chatId);
   if (!summary) throw new Error("There's nothing in this chat to name it after yet.");
-  const title = await whileNaming([chatId], () => generateTitle(summary, task.folderPath));
+  const title = await whileNaming([chatId], () => generateTitle(summary, task.folderPath, chat.model ?? getSettings().defaultModel));
   if (title) {
     db.setChatTitle(chatId, title, false);
     listener.changed();
   }
   return title;
+}
+
+/**
+ * "Continue in new chat": a handoff note from this chat's conversation (its most
+ * recent part) and the task's uncommitted changes, for a new chat to start from.
+ */
+export async function handoff(chatId: string): Promise<string> {
+  const chat = requireChat(chatId);
+  const task = db.getTask(chat.taskId);
+  if (!task) throw new Error("Task not found");
+  const talk = transcript(chatId, 24_000);
+  if (!talk.trim()) throw new Error("There's nothing in this chat to hand over yet.");
+  const changes: string[] = [];
+  for (const tr of task.repos) {
+    if (!existsSync(tr.worktreePath)) continue;
+    const name = db.getRepo(tr.repoId)?.name ?? tr.repoId;
+    const status = await git(tr.worktreePath, "status", "--short").catch(() => "");
+    const stat = await git(tr.worktreePath, "diff", "--stat", "HEAD").catch(() => "");
+    if (status.trim()) changes.push(`### ${name}\n${status.trim()}\n${stat.trim()}`.slice(0, 3000));
+  }
+  const material = [
+    `<conversation>\n${talk}\n</conversation>`,
+    `<uncommitted_changes>\n${changes.join("\n\n") || "(none)"}\n</uncommitted_changes>`,
+  ].join("\n\n");
+  return writeHandoff(material, task.folderPath, chat.model ?? getSettings().defaultModel);
 }
 
 /** A task's title from its conversations: the main chat, or else the first chat with messages. */
@@ -454,7 +482,7 @@ export async function regenerateTaskTitle(taskId: string): Promise<string> {
   const chats = db.chatsOfTask(taskId).sort((a, b) => (a.tabKey === "main" ? -1 : b.tabKey === "main" ? 1 : 0));
   const summary = chats.map((c) => conversationSummary(c.id)).find(Boolean);
   if (!summary) throw new Error("This task has no conversation to name it after yet.");
-  const title = await whileNaming([taskId], () => generateTitle(summary, task.folderPath));
+  const title = await whileNaming([taskId], () => generateTitle(summary, task.folderPath, chats[0]?.model ?? getSettings().defaultModel));
   if (!title) throw new Error("Couldn't come up with a title. Try again.");
   return title;
 }
@@ -910,7 +938,10 @@ const REPO_PROMPT =
   "You are running in Kuroko, where each task works on its own copies of repos. Whenever the work involves a repo " +
   "(the user names a repo, project or app, or you'd otherwise look for one on disk), call the use_repo tool first " +
   "with that name: it finds the repo (cloning it if needed), gives this task its own copy, and returns the folder to " +
-  "work in. Don't search the disk for repos, and never edit the user's own checkout.";
+  "work in. Don't search the disk for repos, and never edit the user's own checkout. " +
+  // Kuroko shows a blockquote with its own copy button, so a draft can be copied on its own.
+  "When you write text for the user to send or paste somewhere (a message, an email, a PR or ticket description, " +
+  "a reply), put exactly that text in a Markdown blockquote, with nothing else inside it; your own comments go outside it.";
 
 /**
  * An agent editing a file in a git repo outside the task (usually the user's own

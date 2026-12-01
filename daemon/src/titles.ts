@@ -20,49 +20,79 @@ const SYSTEM = [
  * integration"), so the next is tried, and the one that worked is used from then on.
  */
 const MODELS = ["haiku", "sonnet", "opus"];
-let working: string | null = null;
+let working: Attempt | null = null;
+/** Why the last title failed (every model refused), for the log and Settings. */
+export let lastTitleError: string | null = null;
 
-/** A title for a conversation, or null if the model didn't give a usable one. */
-export async function generateTitle(conversation: string, cwd: string): Promise<string | null> {
-  const order = working ? [working, ...MODELS.filter((m) => m !== working)] : MODELS;
-  let lastError: unknown = null;
-  for (const model of order) {
-    try {
-      const title = await titleWith(model, conversation, cwd);
-      working = model;
-      return title;
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError;
+/**
+ * One way to ask: a model, and whether to load Claude Code's settings files like a chat
+ * does (`full`). Lean is the cheap default; full costs more (CLAUDE.md files and the
+ * like come along) but carries whatever the chat's login needs that isn't in the env,
+ * e.g. a gateway key from an apiKeyHelper script or a project's settings.
+ */
+export type Attempt = { model: string; full: boolean };
+const key = (a: Attempt) => `${a.model}|${a.full}`;
+
+/**
+ * What to try, the way that worked last first: Haiku, Sonnet and Opus lean, then the
+ * chat's own model (known to work through the gateway) lean, then with full settings.
+ * "" is Claude Code's default model, as a chat without one of its own uses.
+ */
+export function attemptOrder(chatModel: string | null | undefined, last: Attempt | null): Attempt[] {
+  const own = chatModel ?? "";
+  const all: Attempt[] = [...MODELS.map((model) => ({ model, full: false })), { model: own, full: false }, { model: own, full: true }];
+  const unique = all.filter((a, i) => all.findIndex((b) => key(b) === key(a)) === i);
+  return last ? [last, ...unique.filter((a) => key(a) !== key(last))] : unique;
 }
 
-async function titleWith(model: string, conversation: string, cwd: string): Promise<string | null> {
+/** Options for a one-turn, tool-less request, lean or with a chat's settings. */
+export function requestOptions(a: Attempt, cwd: string, systemPrompt: string) {
+  return {
+    cwd,
+    ...(a.model ? { model: a.model } : {}),
+    systemPrompt,
+    tools: [],
+    // Lean: no settings files, but their "env" still (a gateway, with its key and what
+    // "haiku" maps to, often lives there). Full: the same settings a chat loads.
+    settingSources: a.full ? (["user", "project", "local"] as ("user" | "project" | "local")[]) : [],
+    env: claudeEnv(),
+    strictMcpConfig: true,
+    mcpServers: {},
+    maxTurns: 1,
+    persistSession: false,
+  };
+}
+
+/** A title for a conversation, or null if the model didn't give a usable one. */
+export async function generateTitle(conversation: string, cwd: string, chatModel?: string | null): Promise<string | null> {
+  const order = attemptOrder(chatModel, working);
+  const errors: string[] = [];
+  for (const attempt of order) {
+    try {
+      const title = await titleWith(attempt, conversation, cwd);
+      working = attempt;
+      lastTitleError = null;
+      return title;
+    } catch (err) {
+      errors.push(err instanceof Error ? err.message : String(err));
+    }
+  }
+  lastTitleError = errors.join(" · ");
+  throw new Error(`No model could write a title: ${lastTitleError}`);
+}
+
+async function titleWith(attempt: Attempt, conversation: string, cwd: string): Promise<string | null> {
+  const model = attempt.model + (attempt.full ? " (with settings)" : "");
   const run = query({
     prompt: `Name this conversation:\n\n${conversation.slice(0, 3000)}`,
-    options: {
-      cwd,
-      model,
-      systemPrompt: SYSTEM,
-      tools: [],
-      // No settings files (for a lean, cheap call), but their "env" still: a gateway
-      // (Portkey at work) lives there, with its key and what "haiku" maps to. Without
-      // it the title request goes straight to Anthropic, unauthenticated, and fails.
-      settingSources: [],
-      env: claudeEnv(),
-      strictMcpConfig: true,
-      mcpServers: {},
-      maxTurns: 1,
-      persistSession: false,
-    },
+    options: requestOptions(attempt, cwd, SYSTEM),
   });
   let text = "";
   for await (const msg of run) {
     if (msg.type !== "result") continue;
     // An API error can come back as the reply's text ("API Error: 412 …"): never a title.
     if (msg.subtype !== "success" || msg.is_error || /^API Error\b/i.test(msg.result)) {
-      throw new Error(`${model}: ${msg.subtype === "success" ? msg.result : msg.subtype}`.slice(0, 300));
+      throw new Error(`${model || "default model"}: ${msg.subtype === "success" ? msg.result : msg.subtype}`.slice(0, 300));
     }
     text = msg.result;
   }

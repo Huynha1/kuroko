@@ -1,27 +1,58 @@
 import { useEffect, useRef, useState } from "react";
-import { Bot, FileDiff, FolderTree, MessagesSquare, NotebookPen, PanelRightClose, Plus, X } from "lucide-react";
+import { ArrowDownToLine, Bot, ChevronDown, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { SideChat } from "@/components/side/SideChat";
 import { ChangesView } from "@/components/side/ChangesView";
 import { FilesView } from "@/components/side/FilesView";
 import { NotesView } from "@/components/side/NotesView";
 import { AgentsView } from "@/components/side/AgentsView";
-import { closeSideTab, openSideTab, selectSideTab, setPanelOpen, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
+import { TerminalView } from "@/components/TerminalView";
+import { BrowserView, browserTitle } from "@/components/BrowserView";
+import { MULTI_KINDS, closeSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
+import { errorText } from "@/lib/daemon";
+import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
 import type { ApprovalRequest, Chat, Task } from "@/types";
 
 export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; keys?: string; hint: string }[] = [
   { kind: "chat", label: "Side chat", icon: MessagesSquare, keys: "⌘⇧;", hint: "Ask about the task without interrupting its chats" },
+  { kind: "terminal", label: "Terminal", icon: SquareTerminal, hint: "A shell in the task's folder" },
+  { kind: "browser", label: "Browser", icon: Globe, keys: "⌘⇧B", hint: "A web page: your dev server, docs, anything" },
   { kind: "changes", label: "Changes", icon: FileDiff, keys: "⌘⇧G", hint: "What the agents changed in each repo" },
   { kind: "files", label: "Files", icon: FolderTree, keys: "⌘⇧F", hint: "The task's folder, read-only" },
   { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
   { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
+  { kind: "previous", label: "Previous chats", icon: History, hint: "This task's earlier chats: read one, or switch back to it" },
 ];
+
+/** An earlier chat (read-only): not offered in the + menu, opened from Previous chats. */
+const PAST_ITEM = { kind: "past" as SideKind, label: "Previous chat", icon: History, hint: "" };
+const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? PAST_ITEM;
+
+/** Whether the open task has previous chats (set by the panel as it draws; one panel shows at a time). */
+let hasPrevious = false;
+/** What the + menu and the empty panel offer: Previous chats only once there are some. */
+const visibleItems = () => SIDE_ITEMS.filter((i) => i.kind !== "previous" || hasPrevious);
+
+/** A tab's name: side chats and terminals numbered from the second, a browser by its page. */
+function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = []): string {
+  const item = itemOf(tab.kind);
+  if (tab.kind === "past") return chats.find((c) => c.id === tab.chatId)?.title ?? "Previous chat";
+  if (tab.kind === "chat") return chatIndex > 0 ? `${item.label} ${chatIndex + 1}` : item.label;
+  if (tab.kind === "terminal") {
+    const s = tab.session ?? "";
+    return s === task.tmuxSession || !s.startsWith(task.tmuxSession) ? "Terminal" : `Terminal ${s.slice(task.tmuxSession.length + 2)}`;
+  }
+  if (tab.kind === "browser") return tab.title || (tab.url ? browserTitle(tab.url) : "New tab");
+  return item.label;
+}
 
 /**
  * The side panel (⌘;): beside the whole workspace, terminals included. Side
- * chats, the task's changes, its files and its notes, as tabs; + adds one.
+ * chats, terminals, browsers, the task's changes, its files and its notes, as
+ * tabs; + adds one. It can go full screen over the workspace.
  */
 export function SidePanel({
   task,
@@ -29,6 +60,16 @@ export function SidePanel({
   sideModel,
   focused,
   approvals = [],
+  newTerminal,
+  onMoveToRow,
+  onDragTerminal,
+  allChats = [],
+  renderPast,
+  previousCount = 0,
+  renderPrevious,
+  onPageFocus,
+  onError,
+  chatNeedsYou,
 }: {
   task: Task;
   chats: Chat[];
@@ -37,9 +78,41 @@ export function SidePanel({
   sideModel: string | null;
   /** Keyboard focus is in the panel (tracked by the workspace, so only one place shows focus). */
   focused: boolean;
+  /** Starts a terminal for a new tab (the task's first one if it isn't open anywhere). */
+  newTerminal: () => Promise<string>;
+  /** A terminal tab goes into the row under the chat (its menu). */
+  onMoveToRow: (session: string) => void;
+  /** A terminal tab pressed: dragging it down drops it under the chat. */
+  onDragTerminal: (e: React.PointerEvent, session: string) => void;
+  /** Every chat of the task (for earlier chats' names). */
+  allChats?: Chat[];
+  /** An earlier chat, read-only (rendered by the workspace, which has what a chat view needs). */
+  renderPast: (chatId: string) => React.ReactNode;
+  /** The task's previous chats (the + menu offers the list only when there are some). */
+  previousCount?: number;
+  renderPrevious: () => React.ReactNode;
+  /** A browser tab's page got focus (it's a native view, outside this document). */
+  onPageFocus: () => void;
+  onError: (message: string) => void;
+  /** Full screen hides the task's chats: one of them finished or waits on you. */
+  chatNeedsYou: boolean;
 }) {
   const panel = usePanel(task.id);
-  const add = (kind: SideKind) => openSideTab(task.id, kind, kind === "chat");
+  hasPrevious = previousCount > 0;
+  // ⌘F in a side chat, Changes, Files, Notes, Agents or a previous chat: find in the tab
+  // showing (terminals and browsers here have their own find).
+  const [findOpen, closeFind, findNonce] = useFindRequest(`side:${task.id}`);
+  const activeTab = useRef<HTMLDivElement>(null);
+  const find = useDomFind(activeTab, findOpen);
+  const activeId = panel.active;
+  useEffect(() => closeFind(), [activeId, closeFind]);
+  const add = (kind: SideKind) => {
+    if (kind === "terminal") {
+      void newTerminal()
+        .then((session) => openSideTab(task.id, "terminal", { session }))
+        .catch((err) => onError(errorText(err)));
+    } else openSideTab(task.id, kind, { fresh: MULTI_KINDS.includes(kind) });
+  };
   const zoom = useSideZoom();
   // The list shown with nothing open: its keys work while the panel has focus (and the + menu is closed).
   const focusedRef = useRef(focused);
@@ -60,11 +133,12 @@ export function SidePanel({
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
-  // Room for the + and close buttons (~64px), then ~96px per named tab.
-  const iconsOnly = barWidth > 0 && (barWidth - 64) / Math.max(panel.tabs.length, 1) < 96;
+  // Room for the toolbar buttons (~100px), then ~96px per named tab.
+  const iconsOnly = barWidth > 0 && (barWidth - 100) / Math.max(panel.tabs.length, 1) < 96;
   useEffect(() => {
-    if (panel.tabs.length === 0) requestAnimationFrame(() => root.current?.focus());
-  }, [panel.tabs.length]);
+    // Only while it's open (it stays mounted, collapsed, when closed).
+    if (panel.open && panel.tabs.length === 0) requestAnimationFrame(() => root.current?.focus());
+  }, [panel.tabs.length, panel.open]);
 
   // The % shows for a moment when it changes (like a pane's zoom).
   const [zoomShown, setZoomShown] = useState<{ zoom: number; n: number } | null>(null);
@@ -89,12 +163,40 @@ export function SidePanel({
       <div ref={bar} className="flex h-8 shrink-0 items-stretch border-b bg-sidebar">
         <div className="flex min-w-0 flex-initial items-stretch overflow-hidden">
           {panel.tabs.map((t) => (
-            <Tab key={t.id} tab={t} selected={t.id === panel.active} taskId={task.id} index={panel.tabs.filter((x) => x.kind === "chat").indexOf(t)} iconOnly={iconsOnly} />
+            <Tab
+              key={t.id}
+              tab={t}
+              title={tabTitle(t, task, panel.tabs.filter((x) => x.kind === "chat").indexOf(t), allChats)}
+              selected={t.id === panel.active}
+              taskId={task.id}
+              iconOnly={iconsOnly}
+              onDoubleClick={() => setPanelFull(task.id, !panel.full)}
+              onMoveToRow={t.kind === "terminal" && t.session ? () => onMoveToRow(t.session!) : undefined}
+              onDragStart={t.kind === "terminal" && t.session ? (e) => onDragTerminal(e, t.session!) : undefined}
+            />
           ))}
         </div>
         <div className="flex flex-[1_0_auto] items-center gap-0.5 px-1">
           <AddMenu onAdd={add} />
           <div className="flex-1" />
+          {/* Squeezed to icons: every tab by name, from a list (as in the workspace's panes). */}
+          {iconsOnly && panel.tabs.length > 1 && <AllTabs task={task} tabs={panel.tabs} active={panel.active} chats={allChats} />}
+          {panel.full ? (
+            <button
+              onClick={() => setPanelFull(task.id, false)}
+              title="Show the chat and terminals again (double-click a tab, or ⌘⇧↩)"
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] whitespace-nowrap text-sky-300 transition-colors duration-200 animate-in fade-in-0 hover:bg-sky-500/25"
+            >
+              <Minimize2 className="size-3" />
+              Full screen
+              {chatNeedsYou && <span className="size-1.5 rounded-full bg-sky-400" title="The chat finished or needs you" />}
+              <span className="text-sky-300/60">· Restore</span>
+            </button>
+          ) : (
+            <button className={TOOLBAR_BUTTON} title="Full screen (double-click a tab, ⌘⇧↩)" onClick={() => setPanelFull(task.id, true)}>
+              <Maximize2 className="size-3.5" />
+            </button>
+          )}
           <button className={TOOLBAR_BUTTON} title="Close the side panel (⌘;)" onClick={() => setPanelOpen(task.id, false)}>
             <PanelRightClose className="size-3.5" />
           </button>
@@ -118,11 +220,29 @@ export function SidePanel({
             </div>
           </div>
         )}
+        {findOpen && <FindBar engine={find} onClose={closeFind} nonce={findNonce} className="absolute top-2 right-2" />}
         {/* Every tab stays mounted (a side chat keeps streaming, Files keeps its place); only the chosen one shows. */}
         {panel.tabs.map((t) => (
-          <div key={t.id} className={cn("absolute inset-0", t.id !== panel.active && "hidden")}>
+          <div key={t.id} ref={t.id === panel.active ? activeTab : undefined} className={cn("absolute inset-0", t.id !== panel.active && "hidden")}>
             {t.kind === "chat" ? (
-              <SideChat id={t.id} task={task} chats={chats} defaultModel={sideModel} active={t.id === panel.active} zoom={zoom} />
+              <SideChat id={t.id} task={task} chats={chats} defaultModel={sideModel} active={t.id === panel.active && panel.open} zoom={zoom} />
+            ) : t.kind === "terminal" ? (
+              // Terminals and pages zoom their own way (font size, page zoom), not as a whole.
+              t.session ? <TerminalView taskId={task.id} session={t.session} zoom={zoom} /> : null
+            ) : t.kind === "previous" ? (
+              renderPrevious()
+            ) : t.kind === "past" ? (
+              t.chatId ? renderPast(t.chatId) : null
+            ) : t.kind === "browser" ? (
+              <BrowserView
+                browserId={`${task.id}:${t.id}`}
+                url={t.url ?? ""}
+                port={task.port}
+                zoom={zoom}
+                onNavigate={(url) => updateSideTab(task.id, t.id, { url })}
+                onTitle={(title) => updateSideTab(task.id, t.id, { title })}
+                onPageFocus={onPageFocus}
+              />
             ) : (
               // Changes, Files and Notes zoom as a whole.
               <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
@@ -144,13 +264,31 @@ export function SidePanel({
   );
 }
 
-function Tab({ tab, selected, taskId, index, iconOnly }: { tab: SideTab; selected: boolean; taskId: string; index: number; iconOnly: boolean }) {
-  const item = SIDE_ITEMS.find((i) => i.kind === tab.kind)!;
+function Tab({
+  tab,
+  title,
+  selected,
+  taskId,
+  iconOnly,
+  onDoubleClick,
+  onMoveToRow,
+  onDragStart,
+}: {
+  tab: SideTab;
+  title: string;
+  selected: boolean;
+  taskId: string;
+  iconOnly: boolean;
+  onDoubleClick: () => void;
+  /** Terminals: move it under the chat (right-click). */
+  onMoveToRow?: () => void;
+  /** Terminals: can be dragged down under the chat. */
+  onDragStart?: (e: React.PointerEvent) => void;
+}) {
+  const item = itemOf(tab.kind);
   const chat = useSideChat(tab.id);
   const busy = tab.kind === "chat" && chat.busy;
-  // Side chats are numbered from the second: "Side chat", "Side chat 2"…
-  const title = tab.kind === "chat" && index > 0 ? `${item.label} ${index + 1}` : item.label;
-  return (
+  const el = (
     <div
       // Tabs share the bar when the panel is narrow: each shrinks (its name cut short, down to its
       // icon) rather than pushing the last ones out of sight.
@@ -163,11 +301,14 @@ function Tab({ tab, selected, taskId, index, iconOnly }: { tab: SideTab; selecte
         }
       }}
       onClick={() => selectSideTab(taskId, tab.id)}
+      onDoubleClick={onDoubleClick}
+      onPointerDown={onDragStart && ((e) => e.button === 0 && !(e.target as Element).closest("button") && onDragStart(e))}
+      style={onDragStart ? { touchAction: "none" } : undefined}
     >
       <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />
       {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>}
       <button
-        title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : "Close"}
+        title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : tab.kind === "terminal" ? "Close (ends this terminal)" : "Close"}
         onClick={(e) => {
           e.stopPropagation();
           closeSideTab(taskId, tab.id);
@@ -177,6 +318,21 @@ function Tab({ tab, selected, taskId, index, iconOnly }: { tab: SideTab; selecte
         <X className="size-3" />
       </button>
     </div>
+  );
+  if (!onMoveToRow) return el;
+  return (
+    <ContextMenu>
+      <ContextMenuTrigger asChild>{el}</ContextMenuTrigger>
+      <ContextMenuContent className="w-52">
+        <ContextMenuItem onSelect={onMoveToRow}>
+          <ArrowDownToLine /> Move under the chat
+        </ContextMenuItem>
+        <ContextMenuSeparator />
+        <ContextMenuItem onSelect={() => closeSideTab(taskId, tab.id)}>
+          <X /> Close
+        </ContextMenuItem>
+      </ContextMenuContent>
+    </ContextMenu>
   );
 }
 
@@ -198,9 +354,14 @@ function AddMenu({ onAdd }: { onAdd: (kind: SideKind) => void }) {
     keys.setActive(o);
     setOpenState(o);
   };
-  // ⌘T while the panel has focus opens it. Keys work from that moment, before it has drawn.
+  // ⌘T while the panel has focus: another of the tab showing (side chat, terminal,
+  // browser), otherwise this menu. Keys work from that moment, before it has drawn.
   useEffect(() => {
-    const show = () => setOpen(true);
+    const show = (e: Event) => {
+      const kind = (e as CustomEvent<{ kind?: SideKind } | null>).detail?.kind;
+      if (kind) onAdd(kind);
+      else setOpen(true);
+    };
     window.addEventListener("ao:side-add", show);
     return () => window.removeEventListener("ao:side-add", show);
   }); // eslint-disable-line react-hooks/exhaustive-deps
@@ -240,12 +401,13 @@ function useListKeys(onPick: (kind: SideKind) => void, shouldListen?: () => bool
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!(active.current || listenRef.current?.()) || e.metaKey || e.ctrlKey || e.altKey) return;
-      const n = SIDE_ITEMS.length;
+      const items = visibleItems();
+      const n = items.length;
       const by = e.key === "ArrowDown" || (e.key === "Tab" && !e.shiftKey) ? 1 : e.key === "ArrowUp" || (e.key === "Tab" && e.shiftKey) ? -1 : 0;
       if (by) {
         indexRef.current = (indexRef.current + by + n) % n;
         setIndexState(indexRef.current);
-      } else if (e.key === "Enter") pickRef.current(SIDE_ITEMS[indexRef.current].kind);
+      } else if (e.key === "Enter") pickRef.current(items[indexRef.current].kind);
       else if (e.key === "Escape" && escapeRef.current) escapeRef.current();
       else return;
       e.preventDefault();
@@ -278,7 +440,7 @@ function ItemList({
 }) {
   return (
     <div role="listbox">
-      {SIDE_ITEMS.map((item, i) => (
+      {visibleItems().map((item, i) => (
         <button
           key={item.kind}
           role="option"
@@ -302,5 +464,57 @@ function ItemList({
         </button>
       ))}
     </div>
+  );
+}
+
+/** Every tab by name, for when the bar has squeezed them down to icons. */
+function AllTabs({ task, tabs, active, chats }: { task: Task; tabs: SideTab[]; active: string | null; chats: Chat[] }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button title={`All tabs (${tabs.length})`} className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums")}>
+          <GalleryHorizontalEnd className="mr-0.5 size-3" />
+          {tabs.length}
+          <ChevronDown className="size-3" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-72 gap-0 p-1" sideOffset={4}>
+        <div className="max-h-80 overflow-y-auto">
+          {tabs.map((t) => {
+            const item = itemOf(t.kind);
+            return (
+              <div
+                key={t.id}
+                role="button"
+                tabIndex={0}
+                onClick={() => {
+                  selectSideTab(task.id, t.id);
+                  setOpen(false);
+                }}
+                onKeyDown={(e) => e.key === "Enter" && (selectSideTab(task.id, t.id), setOpen(false))}
+                className={cn(
+                  "group/item flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-xs outline-none transition-colors hover:bg-accent focus-visible:bg-accent",
+                  t.id === active && "bg-accent/60 font-medium",
+                )}
+              >
+                <item.icon className="size-3.5 shrink-0 text-muted-foreground" />
+                <span className="min-w-0 flex-1 truncate">{tabTitle(t, task, tabs.filter((x) => x.kind === "chat").indexOf(t), chats)}</span>
+                <button
+                  title="Close"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    closeSideTab(task.id, t.id);
+                  }}
+                  className="rounded p-0.5 opacity-0 group-hover/item:opacity-100 hover:bg-muted"
+                >
+                  <X className="size-3" />
+                </button>
+              </div>
+            );
+          })}
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }

@@ -160,6 +160,20 @@ export default function App() {
   };
 
 
+  /**
+   * ⌘T on a task's chat: a new untitled task with no repos, in the same project
+   * (or none), opened at once; it's named from its first message.
+   */
+  const quickTask = async (projectId: string | null) => {
+    try {
+      const t = await daemon.createTask("", [], projectId);
+      reveal(projectId);
+      setSelection({ kind: "task", id: t.id });
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
   /** ⌘T with no task open: a new untitled chat task with no repos or project. */
   const newChat = async () => {
     try {
@@ -207,7 +221,7 @@ export default function App() {
     }
     requestAnimationFrame(() =>
       requestAnimationFrame(() =>
-        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyF", key: "f", metaKey: true, bubbles: true })),
+        window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", key: "k", metaKey: true, bubbles: true })),
       ),
     );
   };
@@ -225,7 +239,7 @@ export default function App() {
     const onKey = (e: KeyboardEvent) => {
       if (!e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code === "KeyT" && !e.shiftKey && !task && connection === "connected") {
-        // With a task open, its workspace handles ⌘T (terminal or chat, depending on focus).
+        // With a task open, its workspace handles ⌘T (a terminal, or a new task in its project).
         e.preventDefault();
         void newChat();
       } else if (e.code === "KeyR" && e.shiftKey) {
@@ -247,7 +261,7 @@ export default function App() {
         // while typing (there ⌘⌫ deletes to the start of the line) or in a terminal.
         e.preventDefault();
         setRemovingTaskId(selection.id);
-      } else if (e.code === "KeyF" && !e.shiftKey && sidebarCollapsed && !document.activeElement?.closest(".xterm")) {
+      } else if ((e.code === "KeyK" || (e.code === "KeyF" && !task)) && !e.shiftKey && sidebarCollapsed && !document.activeElement?.closest(".xterm")) {
         e.preventDefault();
         openSearch();
       }
@@ -349,6 +363,7 @@ export default function App() {
                     active={!settings}
                     sideModel={agentSettings.sideModel}
                     onRemove={() => setRemovingTaskId(task.id)}
+                    onNewTask={() => void quickTask(task.projectId ?? null)}
                     onError={setError}
                   />
                 ) : project ? (

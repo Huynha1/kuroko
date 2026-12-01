@@ -106,7 +106,8 @@ function Quote({ children }: { children?: ReactNode }) {
           getText={() => quoteText(ref.current)}
           label="Copy quote"
           onCopied={copy.onCopied}
-          className="bg-background/80 opacity-0 backdrop-blur transition-opacity group-hover/quote:opacity-100 focus-visible:opacity-100"
+          // Always shown (dimmed until pointed at): a quote is usually a draft to copy.
+          className="bg-background/80 opacity-60 backdrop-blur transition-opacity group-hover/quote:opacity-100 focus-visible:opacity-100"
         />
       </div>
     </div>

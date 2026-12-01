@@ -1,3 +1,4 @@
+import { FindBar, useFindRequest } from "@/components/FindBar";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
@@ -66,10 +67,11 @@ export function closeOrphanBrowsers(): Promise<void> {
 }
 
 type BrowserEvent =
-  | { kind: "loading" | "loaded"; id: string; url: string }
+  | { kind: "loading" | "loaded" | "urlChanged"; id: string; url: string }
   | { kind: "title"; id: string; title: string }
   | { kind: "key"; id: string; code: string; shift: boolean; alt: boolean }
-  | { kind: "focus"; id: string };
+  | { kind: "focus"; id: string }
+  | { kind: "find"; id: string; count: number; index: number };
 
 // Anything the app draws that could overlap a native page: dialogs, menus,
 // popovers, dropdowns. Native views sit above the HTML, so the page is hidden
@@ -115,6 +117,15 @@ export function BrowserView({
   /** The page itself got focus (a click inside it), so its pane is the focused one. */
   onPageFocus: () => void;
 }) {
+  // ⌘F: find on the page (browser.rs runs window.find in it and reports the matches).
+  const [findOpen, closeFind, findNonce] = useFindRequest(`browser:${browserId}`);
+  const [found, setFound] = useState<{ count: number; index: number | null } | null>(null);
+  const findQuery = useRef("");
+  const pageFind = (query: string, backwards: boolean, fresh: boolean) => {
+    findQuery.current = query;
+    if (!query) setFound(null);
+    if (isNative() && opened.current) void invoke("browser_find", { id: instance.current, query, backwards, fresh }).catch(() => {});
+  };
   const [target, setTarget] = useState(url); // last address opened from the bar
   const [pageUrl, setPageUrl] = useState(url); // where the page actually is
   const [address, setAddress] = useState(url);
@@ -354,12 +365,19 @@ export function BrowserView({
         setPageUrl(e.url);
         recordVisit(e.url);
         live.current.onNavigate(e.url);
+      } else if (e.kind === "urlChanged") {
+        // Changed page in place (pushState, back within a site): no load to wait for.
+        setPageUrl(e.url);
+        recordVisit(e.url);
+        live.current.onNavigate(e.url);
       } else if (e.kind === "title") {
         if (e.title) {
           live.current.onTitle(e.title);
           setPageTitle(e.title);
           recordTitle(shownUrl.current, e.title);
         }
+      } else if (e.kind === "find") {
+        setFound({ count: e.count, index: e.index >= 0 ? e.index : null });
       } else if (e.kind === "focus") {
         live.current.onPageFocus();
       } else if (e.kind === "key") {
@@ -575,6 +593,30 @@ export function BrowserView({
             <X className="size-3.5" />
           </NavButton>
         </div>
+      )}
+
+      {/* ⌘F: the page's own find. A strip above the page, since nothing may cover it. */}
+      {findOpen && (
+        <FindBar
+          inline
+          engine={{
+            search: (q) => pageFind(q, false, true),
+            next: () => pageFind(findQuery.current, false, false),
+            prev: () => pageFind(findQuery.current, true, false),
+            clear: () => {
+              setFound(null);
+              pageFind("", false, true);
+            },
+            count: found?.count ?? null,
+            index: found?.index ?? null,
+          }}
+          onClose={() => {
+            closeFind();
+            if (opened.current) void invoke("browser_focus", { id: instance.current }).catch(() => {});
+          }}
+          nonce={findNonce}
+          placeholder="Find on this page"
+        />
       )}
 
       {/* The page area. In the app the native page sits exactly over the slot: all of

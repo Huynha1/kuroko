@@ -52,6 +52,8 @@ import { cn } from "@/lib/utils";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { formatDuration, formatElapsed, formatWhen, rememberThought, thoughtTime, useElapsed } from "@/lib/duration";
 import type { ApprovalDecision, ApprovalRequest, Chat, ChatCommand, Repo, Task } from "@/types";
+import { takeDraftSeed } from "@/lib/draftSeed";
+import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
 
@@ -70,7 +72,19 @@ export function ChatView({
   chats,
   approvals,
   onError,
+  readOnly = false,
+  onContinue,
+  handingOff = false,
+  header,
 }: {
+  /** An earlier chat, shown to read (the side panel): no message box. */
+  readOnly?: boolean;
+  /** "Continue in new chat" (the message box's button, and /handoff). */
+  onContinue?: (chat: Chat) => void;
+  /** Its handoff note is being written. */
+  handingOff?: boolean;
+  /** Floats at the top of the conversation (the Previous chats button). */
+  header?: React.ReactNode;
   /** ⌘+ / ⌘− zoom of the conversation and message box (1 = 100%). */
   zoom?: number;
   /** Continue this chat in the Claude Code CLI, in a terminal tab. */
@@ -220,6 +234,8 @@ export function ChatView({
     if (!chat) return false;
     atBottom.current = true;
     // Our own command: /rename <name>, or /rename alone to pick a name automatically.
+    // A task has one chat, so this names the task (the chat keeps the name too, for
+    // Previous chats).
     const rename = /^\/rename(?:\s+([\s\S]*))?$/.exec(text);
     if (/^\/skills\s*$/.test(text) && !files.length) {
       setSkillsOpen(true);
@@ -233,11 +249,15 @@ export function ChatView({
       if (current) onOpenInTerminal(current);
       return true;
     }
+    if (/^\/handoff\s*$/.test(text) && !files.length) {
+      if (current && onContinue) onContinue(current);
+      return true;
+    }
     if (rename && !files.length) {
       const name = rename[1]?.trim();
       try {
-        if (name) await daemon.renameChat(chat.id, name);
-        else await daemon.regenerateChatTitle(chat.id);
+        const title = name ? (await daemon.renameChat(chat.id, name), name) : await daemon.regenerateChatTitle(chat.id);
+        if (title) await daemon.renameTask(task.id, title);
       } catch (err) {
         onError(errorText(err));
       }
@@ -263,7 +283,8 @@ export function ChatView({
   // The message being written, and files waiting to go with it (pasted, dropped
   // on the chat, or picked). Each file gets a tag, "[Image 1]" or "[File 1]",
   // put into the text where it was added, so the message can refer to it.
-  const [draft, setDraft] = useState("");
+  // A new chat from "Continue in new chat" starts with its handoff note, to check and send.
+  const [draft, setDraft] = useState(() => takeDraftSeed(task.id, tabKey) ?? "");
   const [files, setFiles] = useState<PendingFile[]>([]);
   const filesRef = useRef(files);
   filesRef.current = files;
@@ -297,7 +318,7 @@ export function ChatView({
   addFilesRef.current = addFiles;
   const [dragOver, setDragOver] = useState(false);
   useEffect(() => {
-    if ((window as { __AO_PREVIEW__?: boolean }).__AO_PREVIEW__) return;
+    if ((window as { __AO_PREVIEW__?: boolean }).__AO_PREVIEW__ || readOnly) return;
     const inside = (p: { x: number; y: number }) => {
       const el = root.current;
       if (!el || !el.getClientRects().length) return false;
@@ -322,6 +343,14 @@ export function ChatView({
 
   const stop = () => chat && void daemon.interruptChat(chat.id).catch((err) => onError(errorText(err)));
 
+  // ⌘F: find in the conversation (a read-only one in the side panel is found from there).
+  const [findOpen, closeFind, findNonce] = useFindRequest(readOnly ? null : `chat:${task.id}:${tabKey}`);
+  // Jumping to a match is like scrolling up yourself: the chat stops following the bottom.
+  const find = useDomFind(scroller, findOpen, () => {
+    atBottom.current = false;
+    userScrolledAt.current = Date.now();
+  });
+
   const empty = loaded && entries.length === 0;
   const streamingText = live.some((b) => b.type === "text" && !b.done && b.text);
   // When the current turn began: your last message (for "Working for 12s").
@@ -342,6 +371,12 @@ export function ChatView({
         </div>
       )}
       <div className="relative min-h-0 flex-1">
+        {findOpen && <FindBar engine={find} onClose={closeFind} nonce={findNonce} placeholder="Find in this chat" className="chat-find absolute top-2 right-3" />}
+        {header && (
+          <div className="chat-header-slot pointer-events-none absolute inset-x-0 top-2 z-20 flex justify-center">
+            <div className="pointer-events-auto">{header}</div>
+          </div>
+        )}
         <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]">
           {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
           <div
@@ -398,7 +433,7 @@ export function ChatView({
                 <Notice tone="error">{current.error}</Notice>
               )}
               {/* Where the task's work is (git), in the gap under the last reply. */}
-              {!empty && chat && task.repos.length > 0 && (
+              {!empty && chat && task.repos.length > 0 && !readOnly && (
                 <GitStrip task={task} waiting={waiting.length > 0} working={status === "running" || status === "queued"} onSend={(text) => void daemon.sendMessage(chat.id, text, []).catch((err) => onError(errorText(err)))} />
               )}
             </div>
@@ -418,6 +453,7 @@ export function ChatView({
         )}
       </div>
 
+      {!readOnly && (
       <div ref={dock} className="chat-dock absolute inset-x-0 bottom-0 z-20" style={gutter ? { paddingInline: gutter } : undefined}>
       {current?.terminal ? (
         <TerminalHandoff
@@ -429,7 +465,18 @@ export function ChatView({
       ) : (
       <Composer
         zoom={zoom}
-        controls={current && <ChatControls chat={current} activeModel={activeModel} onOpenInTerminal={() => onOpenInTerminal(current)} onError={onError} />}
+        controls={
+          current && (
+            <ChatControls
+              chat={current}
+              activeModel={activeModel}
+              onOpenInTerminal={() => onOpenInTerminal(current)}
+              onContinue={onContinue && (() => onContinue(current))}
+              handingOff={handingOff}
+              onError={onError}
+            />
+          )
+        }
         status={current && <StatusLine chat={current} task={task} onShowTerminal={onShowTerminal} onOpenMcp={() => setMcpOpen(true)} />}
         onCycleMode={() => {
           if (!current) return;
@@ -451,6 +498,7 @@ export function ChatView({
       />
       )}
       </div>
+      )}
     </div>
   );
 }
@@ -1135,10 +1183,11 @@ function ApprovalBar({ request, onRespond }: { request: ApprovalRequest; onRespo
 
 /** Commands the app handles itself, offered alongside Claude Code's. */
 const APP_COMMANDS: ChatCommand[] = [
-  { name: "rename", description: "Rename this chat (on its own: pick a name from the conversation)", argumentHint: "[name]" },
+  { name: "rename", description: "Rename the task (on its own: pick a name from the conversation)", argumentHint: "[name]" },
   { name: "skills", description: "Browse the skills Claude can use, and pick one", argumentHint: "" },
   { name: "mcp", description: "MCP servers: their state, reconnect, turn on or off, log in", argumentHint: "" },
   { name: "terminal", description: "Continue this chat in Claude Code in a terminal tab (claude --resume)", argumentHint: "" },
+  { name: "handoff", description: "Continue in a new chat: Claude writes a handoff for it, this one moves to Previous chats", argumentHint: "" },
 ];
 
 /**

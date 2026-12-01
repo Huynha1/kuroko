@@ -6,25 +6,31 @@ import {
   Workspace,
   useTabListOverflow,
   useWorkspaceRef,
+  type TabDropTarget,
   type TabNode,
   type TabsetNode,
   type WorkspaceModel,
   type WorkspaceModelInput,
   type WorkspaceNode,
 } from "react-resizable-panels";
-import { AppWindow, ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, PanelRight, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { AppWindow, ArrowRightToLine, ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, PanelRight, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskHeader } from "@/components/TaskParts";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
+import { usePanelRef } from "react-resizable-panels";
+import { Button } from "@/components/ui/button";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { SidePanel } from "@/components/side/SidePanel";
 import { setViewing, useUnread } from "@/lib/unread";
+import { seedDraft } from "@/lib/draftSeed";
+import { requestFind } from "@/components/FindBar";
 import { UnreadDot } from "@/components/UnreadDot";
 import { setTaskChanges } from "@/lib/taskChanges";
-import { closeSideTab, panelOf, selectSideTab, savePanelWidth, savedPanelWidth, setPanelOpen, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
+import { MULTI_KINDS, adoptSideBrowsers, closeSideTab, openPastChat, openSideTab, panelOf, selectSideTab, savePanelWidth, savedPanelWidth, setPanelFull, setPanelOpen, sideSessions, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
-import { BrowserView, browserTitle } from "@/components/BrowserView";
+import { BrowserView } from "@/components/BrowserView";
 import { daemon, errorText } from "@/lib/daemon";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
@@ -50,21 +56,6 @@ type Model = WorkspaceModel<TabData>;
 const CHAT_TAB: TabNode<TabData> = { id: "chat", title: "Chat", data: { kind: "chat" }, disableClose: true };
 
 const storageKey = (taskId: string) => `workspace:v1:${taskId}`;
-
-/** A new chat tab titled "Chat 2", "Chat 3"… (one past the highest number in use). */
-/** A browser tab, by default on the task's dev server. */
-function newBrowserTab(url: string): TabNode<TabData> {
-  return { id: `browser:${crypto.randomUUID().slice(0, 8)}`, title: browserTitle(url), data: { kind: "browser", url } };
-}
-
-function newChatTab(model: Model): TabNode<TabData> {
-  const nums = allTabs(model.root)
-    .filter((t) => t.data.kind === "chat")
-    .map((t) => Number(/^Chat (\d+)$/.exec(t.title ?? "")?.[1] ?? 1));
-  const n = Math.max(1, ...nums) + 1;
-  const chatId = crypto.randomUUID().slice(0, 8);
-  return { id: `chat:${chatId}`, title: `Chat ${n}`, data: { kind: "chat", chatId } };
-}
 
 function terminalTab(task: Task, session: string): TabNode<TabData> {
   const n = session === task.tmuxSession ? "" : ` ${session.slice(task.tmuxSession.length + 2)}`;
@@ -98,11 +89,90 @@ function defaultModel(task: Task): WorkspaceModelInput<TabData> {
 function loadModel(task: Task): WorkspaceModelInput<TabData> {
   try {
     const saved = JSON.parse(localStorage.getItem(storageKey(task.id)) ?? "null") as Model | null;
-    if (saved?.version === 1 && allTabs(saved.root).some((t) => t.data.kind === "chat")) return saved;
+    if (saved?.version === 1 && allTabs(saved.root).some((t) => t.data.kind === "chat")) {
+      const fixed = oneChatLayout(task, saved);
+      if (fixed !== saved) {
+        try {
+          localStorage.setItem(storageKey(task.id), JSON.stringify(fixed));
+        } catch {
+          // moved again next time
+        }
+      }
+      return fixed;
+    }
   } catch {
     // unreadable or unavailable storage: fall back to the default layout
   }
   return defaultModel(task);
+}
+
+/**
+ * The layout a task has now (2026-12-01): its one chat on top, terminals only in a
+ * row underneath; browsers live in the side panel. A layout already like that is
+ * returned as it is. An older one is rebuilt: browser tabs move to the side panel,
+ * every terminal goes in one row under the chat (hidden if they all were), and only
+ * one chat stays (the first one, else the one showing); the others become closed chats.
+ */
+function oneChatLayout(task: Task, model: Model): Model {
+  const tabs = [...allTabs(model.root), ...(model.floating ?? []).flatMap((f) => f.tabs)];
+  const chats = tabs.filter((t) => t.data.kind === "chat");
+  const browsers = tabs.filter((t) => t.data.kind === "browser");
+  const root = model.root;
+  const chatOnly = (n: WorkspaceNode<TabData>) => n.type === "tabset" && n.tabs.length === 1 && n.tabs[0].data.kind === "chat";
+  const termsOnly = (n: WorkspaceNode<TabData>) => allTabs(n).every((t) => t.data.kind === "terminal");
+  const fits =
+    chats.length === 1 &&
+    browsers.length === 0 &&
+    !model.floating?.length &&
+    (chatOnly(root) || (root.type === "split" && root.orientation === "vertical" && chatOnly(root.children[0]) && root.children.slice(1).every(termsOnly)));
+  if (fits) return model;
+
+  adoptSideBrowsers(
+    task.id,
+    browsers.flatMap((t) => (t.data.kind === "browser" && t.data.url ? [t.data.url] : [])),
+  );
+  const chatSet = allTabsets(root).find((t) => t.tabs.some((x) => x.data.kind === "chat"));
+  const chat = chats.find((t) => t.id === CHAT_TAB.id) ?? chats.find((t) => t.id === chatSet?.selectedId) ?? chats[0];
+  const seen = new Set<string>();
+  const terminals = tabs.filter((t) => t.data.kind === "terminal" && !seen.has(t.data.session) && seen.add(t.data.session));
+  const termSets = allTabsets(root).filter((t) => t.tabs.some((x) => x.data.kind === "terminal"));
+  const hidden = termSets.length > 0 && termSets.every((t) => t.collapsed || rowHidden(t));
+  const chatTabset = { type: "tabset" as const, tabs: [chat], selectedId: chat.id };
+  return {
+    version: 1,
+    root: terminals.length
+      ? {
+          type: "split",
+          orientation: "vertical",
+          children: [
+            { ...chatTabset, size: "62%" },
+            { type: "tabset", size: "38%", tabs: terminals, selectedId: terminals[0].id, collapsible: hidden, collapsed: hidden },
+          ],
+        }
+      : chatTabset,
+  } as unknown as Model;
+}
+
+/**
+ * Where tabs can be dropped: the chat stays alone in its pane, and terminals only go
+ * under it (into the terminal row, or a new row along the bottom), never beside or
+ * above it. The side panel takes terminals too (see the drag watcher in TaskWorkspace).
+ */
+function dropBlocked({ source, tab, model, target }: { source: string; tab: TabNode<TabData> | undefined; model: Model; target: TabDropTarget }): boolean {
+  // "new": a terminal dragged down from the side panel (startExternalDrag).
+  if (source === "new") return tab?.data.kind !== "terminal" || dropBlockedFor(model, target);
+  if (source !== "local") return true;
+  const chatSet = allTabsets(model.root).find((t) => t.tabs.some((x) => x.data.kind === "chat"));
+  if (tab?.data.kind === "chat") return !("index" in target && target.tabsetId === chatSet?.id);
+  return dropBlockedFor(model, target);
+}
+
+/** For a terminal: anywhere under the chat, nowhere beside or above it. */
+function dropBlockedFor(model: Model, target: TabDropTarget): boolean {
+  const chatSet = allTabsets(model.root).find((t) => t.tabs.some((x) => x.data.kind === "chat"));
+  if ("edge" in target) return target.edge !== "bottom";
+  if (target.tabsetId === chatSet?.id) return !("region" in target && target.region === "bottom");
+  return false;
 }
 
 function allTabs(node: WorkspaceNode<TabData>): TabNode<TabData>[] {
@@ -217,6 +287,8 @@ interface Props {
   /** False while something covers the workspace (settings): its shortcuts pause. */
   active?: boolean;
   onRemove: () => void;
+  /** ⌘T on the chat: a new task in the same project (a task has one chat). */
+  onNewTask: () => void;
   onError: (message: string) => void;
   /** Settings → Claude → Side chat model. */
   sideModel?: string | null;
@@ -228,7 +300,7 @@ interface Props {
  * The task's tabs and splits: chat, terminals (and later browser, diff and file
  * tabs). Each task remembers its own layout.
  */
-export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onError, sideModel = null, sidebarOpen = false }: Props) {
+export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onNewTask, onError, sideModel = null, sidebarOpen = false }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
@@ -310,7 +382,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   }, [task.id, workspaceRef]);
   useEffect(() => {
     const ws = workspaceRef.current;
-    if (!ws || !active) return setViewing(new Set());
+    // The side panel full screen covers the workspace: no chat is on screen.
+    if (!ws || !active || (panel.open && panel.full)) return setViewing(new Set());
     const model = ws.getModel();
     const sets = allTabsets(model.root).filter((t) => !isHidden(t) && (!model.maximizedTabsetId || t.id === model.maximizedTabsetId));
     const ids = new Set<string>();
@@ -320,7 +393,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       if (chat) ids.add(chat.id);
     }
     setViewing(ids);
-  }, [active, layoutTick, taskChats]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [active, layoutTick, taskChats, panel.open, panel.full]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => setViewing(new Set()), []);
   /** The chats with a tab open: what a side chat is told about. */
   const openChats = useMemo(() => taskChats.filter((c) => openChatKeys.has(c.tabKey)), [taskChats, openChatKeys]);
@@ -328,7 +401,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   const closedChats = useMemo(
     () =>
       taskChats
-        .filter((c) => c.tabKey !== "main" && c.sessionId && !openChatKeys.has(c.tabKey))
+        // Any chat with a conversation and no tab, the first one included (one chat per
+        // task: a handoff or a switch makes the current chat a previous one).
+        .filter((c) => c.sessionId && !openChatKeys.has(c.tabKey))
         .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt)),
     [taskChats, openChatKeys],
   );
@@ -354,6 +429,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     const ws = workspaceRef.current;
     const tabset = ws && allTabsets(ws.getModel().root).find((t) => t.tabs.some((x) => x.id === tabId));
     if (!tabset) return;
+    setSideFocused(false);
     pageFocused.current = page;
     focusedRef.current = tabset.id;
     setFocusedId(tabset.id);
@@ -484,59 +560,25 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   );
 
   /**
-   * Opens a link from a chat or terminal tab in the app's browser (Settings → Browser):
-   * - "beside" (default): in the task's browser pane if it has one, else a pane split
-   *   off to the right, so the chat stays in view;
-   * - "samePane": a new tab next to the one the link was in;
-   * - "external": the default browser.
-   * A page already open in the task is switched to instead of opened twice.
-   * `background` (⌘-click) adds the tab without switching to it.
+   * Opens a link from a chat or terminal in the app's browser (Settings → Browser):
+   * a browser tab in the side panel (default), or the default browser. A page already
+   * open there is switched to instead of opened twice. `background` (⌘-click) adds the
+   * tab without switching to it.
    */
   const openLink = useCallback(
-    (url: string, fromTabId: string, opts: OpenLinkOptions = {}) => {
-      const ws = workspaceRef.current;
-      const where = linkTarget();
-      if (!ws || opts.external || where === "external") return openExternally(url);
-      const sets = allTabsets(ws.getModel().root);
-      const reveal = (tabsetId: string) => {
-        const t = allTabsets(ws.getModel().root).find((x) => x.id === tabsetId);
-        if (t && (rowHidden(t) || t.collapsed)) {
-          if (rowHidden(t)) showTerminals(ws);
-          else ws.expandTabset(t.id);
-        }
-      };
-      const open = sets.flatMap((t) => t.tabs.filter((x) => x.data.kind === "browser" && sameUrl(x.data.url, url)).map((x) => ({ t, x })))[0];
+    (url: string, _fromTabId: string, opts: OpenLinkOptions = {}) => {
+      if (opts.external || linkTarget() === "external") return openExternally(url);
+      const open = panelOf(task.id).tabs.find((t) => t.kind === "browser" && t.url && sameUrl(t.url, url));
       if (open) {
         if (!opts.background) {
-          reveal(open.t.id);
-          ws.selectTab(open.x.id);
+          selectSideTab(task.id, open.id);
+          setPanelOpen(task.id, true);
         }
         return;
       }
-      const from = sets.find((t) => t.tabs.some((x) => x.id === fromTabId));
-      const tab = newBrowserTab(url);
-      const select = !opts.background;
-      if (where === "samePane" && from) {
-        ws.addTab(tab, { tabsetId: from.id, select });
-        return;
-      }
-      // Beside: the pane already showing browser tabs (not the link's own), else a new one to the right.
-      const browsers = sets.filter((t) => t.id !== from?.id && t.tabs.some((x) => x.data.kind === "browser"));
-      const pane = browsers.find((t) => t.tabs.find((x) => x.id === t.selectedId)?.data.kind === "browser") ?? browsers[0];
-      if (pane) {
-        if (!opts.background) reveal(pane.id);
-        ws.addTab(tab, { tabsetId: pane.id, select });
-      } else if (from && opts.background) {
-        // No browser pane yet, and a new one would show the page at once: a background
-        // tab goes next to the link's own tab instead, so what you see doesn't change.
-        ws.addTab(tab, { tabsetId: from.id, select: false });
-      } else if (from) {
-        ws.addTab(tab, { target: { region: "right", tabsetId: from.id }, select: true });
-      } else {
-        ws.addTab(tab, { target: { edge: "right" }, select: true });
-      }
+      openSideTab(task.id, "browser", { fresh: true, url, background: opts.background });
     },
-    [workspaceRef],
+    [task.id],
   );
 
   /** Tabsets whose tab list has tabs scrolled out of view, at which end (the edges fade). */
@@ -549,6 +591,16 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     });
   }, []);
 
+  /**
+   * A terminal for a new tab: the task's first one if no tab shows it (here or in the
+   * side panel: one tmux session can only be one size), otherwise a new one.
+   */
+  const freeSession = useCallback(async () => {
+    const ws = workspaceRef.current;
+    const open = new Set([...(ws ? terminalSessions(ws.getModel()) : []), ...sideSessions(task.id)]);
+    return open.has(task.tmuxSession) ? await daemon.createTerminal(task.id) : task.tmuxSession;
+  }, [task, workspaceRef]);
+
   /** Opens a terminal: the task's first one if its tab was closed, otherwise a new one. */
   const addTerminal = useCallback(
     /** Where: a pane (optionally split off it), or "bottom" for a full-width pane along the bottom. */
@@ -556,8 +608,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       const ws = workspaceRef.current;
       if (!ws) return;
       try {
-        const open = terminalSessions(ws.getModel());
-        const session = open.has(task.tmuxSession) ? await daemon.createTerminal(task.id) : task.tmuxSession;
+        const session = await freeSession();
         const tab = terminalTab(task, session);
         if (place === "bottom") {
           ws.addTab(tab, { target: { edge: "bottom" }, select: true });
@@ -571,7 +622,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         onError(errorText(err));
       }
     },
-    [task, workspaceRef, onError, activeTabsetId, focusNewTab],
+    [task, workspaceRef, onError, activeTabsetId, focusNewTab, freeSession],
   );
 
   /** Opens a terminal of this task in the Mac's Terminal app as well (e.g. for a second screen). */
@@ -583,6 +634,12 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       const ws = workspaceRef.current;
       if (!ws) return;
       const tabId = terminalTab(task, session).id;
+      // Open in the side panel: show it there.
+      if (sideSessions(task.id).has(session)) {
+        openSideTab(task.id, "terminal", { session });
+        setSideFocused(true);
+        return;
+      }
       const sets = allTabsets(ws.getModel().root);
       const holder = sets.find((t) => t.tabs.some((x) => x.id === tabId));
       if (holder) {
@@ -596,9 +653,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
           else if (terms.collapsed) ws.expandTabset(terms.id);
           ws.addTab(terminalTab(task, session), { tabsetId: terms.id, select: true });
         } else {
-          const here = activeTabsetId();
-          if (here) ws.addTab(terminalTab(task, session), { target: { region: "right", tabsetId: here }, select: true });
-          else ws.addTab(terminalTab(task, session), { target: { edge: "bottom" }, select: true });
+          // Terminals only go under the chat.
+          ws.addTab(terminalTab(task, session), { target: { edge: "bottom" }, select: true });
         }
       }
       focusNewTab(tabId);
@@ -610,7 +666,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     (session: string) => {
       const ws = workspaceRef.current;
       const tabId = terminalTab(task, session).id;
-      if (ws && allTabsets(ws.getModel().root).some((t) => t.tabs.some((x) => x.id === tabId))) ws.closeTab(tabId);
+      const side = panelOf(task.id).tabs.find((t) => t.kind === "terminal" && t.session === session);
+      if (side) closeSideTab(task.id, side.id); // its terminal closes as its tab goes (below)
+      else if (ws && allTabsets(ws.getModel().root).some((t) => t.tabs.some((x) => x.id === tabId))) ws.closeTab(tabId);
       else void daemon.closeTerminal(task.id, session).catch(() => {});
     },
     [task, workspaceRef],
@@ -627,52 +685,229 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     ownedTerminals.current = now;
   }, [chats, task.id, closeTerminalTab]);
 
+  /**
+   * Open in terminal: Claude Code continues the chat in the row under it, which comes
+   * up to 64% of the height (it's what you're working in now). The row's size before
+   * is kept, so coming back to the chat puts it back and collapses it.
+   */
+  const handoffRows = useRef(new Map<string, { size: number | string | undefined }>());
+  const terminalRowOf = (session: string) => {
+    const root = workspaceRef.current?.getModel().root;
+    if (!root || root.type !== "split" || root.orientation !== "vertical") return null;
+    const row = root.children.find((c) => allTabs(c).some((t) => t.id === terminalTab(task, session).id));
+    return row ? { splitId: root.id, row, others: root.children.filter((c) => c !== row) } : null;
+  };
+  /** Gives the terminal row `percent` of the height and the chat (and anything else above) the rest. */
+  const sizeRow = (at: NonNullable<ReturnType<typeof terminalRowOf>>, percent: number) => {
+    const sizes: Record<string, number> = { [at.row.id]: percent };
+    for (const o of at.others) sizes[o.id] = (100 - percent) / at.others.length;
+    workspaceRef.current?.resizeSplit(at.splitId, sizes);
+  };
+  /** A saved size ("38%", or a number) as a percentage. */
+  const percentOf = (size: number | string | undefined) => {
+    const n = typeof size === "number" ? size : parseFloat(size ?? "");
+    return n > 0 && n < 100 ? n : 38;
+  };
   const openChatInTerminal = useCallback(
-    (chat: Chat) => void daemon.openChatInTerminal(chat.id).then(showTerminal).catch((err) => onError(errorText(err))),
-    [showTerminal, onError],
+    (chat: Chat) =>
+      void daemon
+        .openChatInTerminal(chat.id)
+        .then((session) => {
+          showTerminal(session);
+          // A frame later: the row is shown (and added, if it was new) by then.
+          requestAnimationFrame(() => {
+            const at = terminalRowOf(session);
+            if (!at) return;
+            handoffRows.current.set(session, { size: at.row.size });
+            sizeRow(at, 64);
+          });
+        })
+        .catch((err) => onError(errorText(err))),
+    [showTerminal, onError], // eslint-disable-line react-hooks/exhaustive-deps
   );
 
-  /** Opens a browser tab: blank ("New tab") unless a URL is given. */
+  // Back from the terminal (Return to chat, or Claude exited there): the row goes back
+  // to its size and collapses, so the chat has the room again.
+  const handedOff = useRef(new Map<string, string>());
+  useEffect(() => {
+    const before = handedOff.current;
+    const now = new Map<string, string>();
+    for (const c of taskChats) if (c.terminal) now.set(c.id, c.terminal);
+    handedOff.current = now;
+    for (const [chatId, session] of before) {
+      if (now.has(chatId)) continue;
+      const saved = handoffRows.current.get(session);
+      handoffRows.current.delete(session);
+      // After a terminal opened just for the chat has closed (above), if it did.
+      requestAnimationFrame(() => {
+        const ws = workspaceRef.current;
+        if (!ws) return;
+        const at = terminalRowOf(session);
+        if (at && saved) sizeRow(at, percentOf(saved.size));
+        if (terminalTabsets(ws.getModel().root).length && !areTerminalsHidden(ws.getModel())) hideTerminals(ws);
+      });
+    }
+  }, [taskChats]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** A new terminal in the row under the chat, showing the row if it was hidden. */
+  const addTerminalBelow = useCallback(() => {
+    void freeSession()
+      .then(showTerminal)
+      .catch((err) => onError(errorText(err)));
+  }, [freeSession, showTerminal, onError]);
+
+  /** Opens a browser tab in the side panel: blank ("New tab") unless a URL is given. */
   const addBrowser = useCallback(
-    (tabsetId?: string, region?: "right" | "bottom", url = "") => {
-      const ws = workspaceRef.current;
-      if (!ws) return;
-      const target = tabsetId ?? activeTabsetId();
-      const tab = newBrowserTab(url);
-      if (region && target) ws.addTab(tab, { target: { region, tabsetId: target }, select: true });
-      else ws.addTab(tab, { tabsetId: target, select: true });
-      focusNewTab(tab.id);
+    (url = "") => {
+      openSideTab(task.id, "browser", { fresh: true, url });
+      setSideFocused(true);
     },
-    [workspaceRef, activeTabsetId, focusNewTab],
+    [task.id],
   );
 
-  /** Opens another chat in this task, as a tab next to the focused one. */
-  const addChat = useCallback(
-    (tabsetId?: string, region?: "right" | "bottom") => {
-      const ws = workspaceRef.current;
-      if (!ws) return;
-      const target = tabsetId ?? activeTabsetId();
-      const tab = newChatTab(ws.getModel());
-      if (region && target) ws.addTab(tab, { target: { region, tabsetId: target }, select: true });
-      else ws.addTab(tab, { tabsetId: target, select: true });
-      focusNewTab(tab.id);
+  /** A terminal in the side panel (⌘D on the chat, or from its + menu). */
+  const addSideTerminal = useCallback(async () => {
+    try {
+      openSideTab(task.id, "terminal", { session: await freeSession() });
+      setSideFocused(true);
+    } catch (err) {
+      onError(errorText(err));
+    }
+  }, [task.id, freeSession, onError]);
+
+  /** A terminal moves from the row under the chat to the side panel (dragged there, or its menu). */
+  const moveTerminalToSide = useCallback(
+    (session: string) => {
+      // Added there first, so it isn't seen as closed when its tab here goes.
+      openSideTab(task.id, "terminal", { session });
+      workspaceRef.current?.closeTab(terminalTab(task, session).id);
+      setSideFocused(true);
     },
-    [workspaceRef, activeTabsetId, focusNewTab],
+    [task, workspaceRef],
   );
 
-  /** Brings a closed chat back as a tab, with its history; its session resumes on the next message. */
+  /**
+   * A side panel terminal dragged down into the workspace: the layout library drags
+   * it like its own tabs (same drop spots and rules), adding it where it's dropped;
+   * then its side panel tab goes (after, so the terminal isn't seen as closed).
+   */
+  const dragTerminalFromSide = useCallback(
+    (e: React.PointerEvent, session: string) => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      const tab = terminalTab(task, session);
+      void ws.startExternalDrag(e, { tab }).then((dropped) => {
+        if (!dropped) return;
+        const side = panelOf(task.id).tabs.find((t) => t.session === session);
+        if (side) closeSideTab(task.id, side.id);
+        focusNewTab(tab.id);
+      });
+    },
+    [task, workspaceRef, focusNewTab],
+  );
+
+  /** And back: a side panel terminal goes into the row under the chat. */
+  const moveTerminalToRow = useCallback(
+    (session: string) => {
+      const ws = workspaceRef.current;
+      if (!ws) return;
+      const tab = terminalTab(task, session);
+      const terms = terminalTabsets(ws.getModel().root)[0];
+      if (terms) {
+        if (rowHidden(terms)) showTerminals(ws);
+        else if (terms.collapsed) ws.expandTabset(terms.id);
+        ws.addTab(tab, { tabsetId: terms.id, select: true });
+      } else ws.addTab(tab, { target: { edge: "bottom" }, select: true });
+      const side = panelOf(task.id).tabs.find((t) => t.session === session);
+      if (side) closeSideTab(task.id, side.id);
+      focusNewTab(tab.id);
+    },
+    [task, workspaceRef, focusNewTab],
+  );
+
+  /**
+   * Brings a closed chat back, with its history (its session resumes on the next
+   * message). A task has one chat, so it takes the current one's place, which
+   * becomes a closed chat in turn.
+   */
   const reopenChat = useCallback(
-    (chat: Chat, tabsetId?: string) => {
+    (chat: Chat) => {
       const ws = workspaceRef.current;
       if (!ws) return;
       const tab: TabNode<TabData> = { id: `chat:${chat.tabKey}`, title: chat.title ?? "Chat", data: { kind: "chat", chatId: chat.tabKey } };
-      ws.addTab(tab, { tabsetId: tabsetId ?? activeTabsetId(), select: true });
+      const holder = allTabsets(ws.getModel().root).find((t) => t.tabs.some((x) => x.data.kind === "chat"));
+      const current = holder?.tabs.filter((x) => x.data.kind === "chat") ?? [];
+      ws.addTab(tab, { tabsetId: holder?.id ?? activeTabsetId(), select: true });
+      for (const old of current) ws.closeTab(old.id);
       focusNewTab(tab.id);
     },
     [workspaceRef, activeTabsetId, focusNewTab],
   );
+  /**
+   * "Continue in new chat": Claude writes a handoff note from this chat, then a new
+   * chat takes its place with the note in its message box (to check, edit and send);
+   * this one becomes a previous chat.
+   */
+  const [handingOff, setHandingOff] = useState<string | null>(null);
+  /** The chat whose "New chat" is waiting for the user to confirm. */
+  const [confirmHandoff, setConfirmHandoff] = useState<Chat | null>(null);
+  const viewPastChat = (c: Chat) => {
+    openPastChat(task.id, c.id);
+    setSideFocused(true);
+  };
+  const deletePastChat = (c: Chat) => void daemon.removeChat(c.id).catch((err) => onError(errorText(err)));
+  const continueInNewChat = useCallback(
+    async (chat: Chat) => {
+      const ws = workspaceRef.current;
+      if (!ws || handingOff) return;
+      setHandingOff(chat.id);
+      try {
+        const note = await daemon.chatHandoff(chat.id);
+        const key = crypto.randomUUID().slice(0, 8);
+        seedDraft(task.id, key, `Carrying on from an earlier chat in this task. Its handoff:\n\n${note}`);
+        const tab: TabNode<TabData> = { id: `chat:${key}`, title: "Chat", data: { kind: "chat", chatId: key } };
+        const holder = allTabsets(ws.getModel().root).find((t) => t.tabs.some((x) => x.data.kind === "chat"));
+        const current = holder?.tabs.filter((x) => x.data.kind === "chat") ?? [];
+        ws.addTab(tab, { tabsetId: holder?.id ?? activeTabsetId(), select: true });
+        for (const old of current) ws.closeTab(old.id);
+        focusNewTab(tab.id);
+      } catch (err) {
+        onError(errorText(err));
+      } finally {
+        setHandingOff(null);
+      }
+    },
+    [workspaceRef, handingOff, task.id, activeTabsetId, focusNewTab, onError],
+  );
+
   const closedChatsRef = useRef(closedChats);
   closedChatsRef.current = closedChats;
+
+  /**
+   * A terminal no tab shows any more (not here, not in the side panel) closes. A chat
+   * continued in it comes back first (ending Claude Code there), the same as its
+   * "Return to chat"; otherwise it stayed handed off to a terminal gone from view.
+   */
+  const releaseTerminal = useCallback(
+    (s: string) => {
+      const handedOff = chatsRef.current.find((c) => c.taskId === task.id && c.terminal === s);
+      const back = handedOff ? daemon.returnChatFromTerminal(handedOff.id).catch(() => {}) : Promise.resolve();
+      void back.then(() => daemon.closeTerminal(task.id, s)).catch(() => {});
+    },
+    [task.id],
+  );
+
+  // The side panel's terminals: one whose tab closed goes the same way.
+  const knownSide = useRef<{ taskId: string; sessions: Set<string> } | null>(null);
+  useEffect(() => {
+    const now = sideSessions(task.id);
+    const before = knownSide.current?.taskId === task.id ? knownSide.current.sessions : null;
+    knownSide.current = { taskId: task.id, sessions: now };
+    if (!before) return;
+    const ws = workspaceRef.current;
+    const inLayout = ws ? terminalSessions(ws.getModel()) : new Set<string>();
+    for (const s of before) if (!now.has(s) && !inLayout.has(s)) releaseTerminal(s);
+  }, [panel, task.id, workspaceRef, releaseTerminal]);
 
   // Closing an extra terminal's tab closes that terminal for good; the first
   // terminal only detaches, so its shell and history are still there next time.
@@ -691,15 +926,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         else void daemon.removeChat(c.id).catch(() => {});
       }
       const now = terminalSessions(model);
-      for (const s of knownSessions.current ?? []) {
-        if (now.has(s)) continue;
-        // A chat continued in this terminal comes back here first (ending Claude Code
-        // there), the same as its "Return to chat"; otherwise it stayed handed off
-        // to a terminal that was gone from view.
-        const handedOff = chatsRef.current.find((c) => c.taskId === task.id && c.terminal === s);
-        const back = handedOff ? daemon.returnChatFromTerminal(handedOff.id).catch(() => {}) : Promise.resolve();
-        void back.then(() => daemon.closeTerminal(task.id, s)).catch(() => {});
-      }
+      const side = sideSessions(task.id);
+      for (const s of knownSessions.current ?? []) if (!now.has(s) && !side.has(s)) releaseTerminal(s);
       knownSessions.current = now;
       setTerminalsHidden(areTerminalsHidden(model));
       setTopRightId(topRightTabset(model.root).id);
@@ -727,7 +955,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         }
       });
     },
-    [task.id],
+    [task.id, releaseTerminal],
   );
 
   useEffect(() => {
@@ -737,6 +965,50 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     // Saved layouts can have an open pane still marked collapsible (see onModelChanged).
     if (ws) for (const t of allTabsets(ws.getModel().root)) if (t.collapsible && !t.collapsed) ws.updateTabset(t.id, { collapsible: false });
   }, [task.id, workspaceRef]);
+
+  // An older layout rebuilt for one chat (oneChatLayout) can leave other chats open
+  // without a tab: stop their agents, so they're closed chats like any other.
+  useEffect(() => {
+    const open = chatKeys(initialModel as Model);
+    for (const c of chatsRef.current.filter((c) => c.taskId === task.id && !open.has(c.tabKey))) {
+      if (c.status === "running" || c.status === "queued" || c.status === "needs_approval") void daemon.closeChat(c.id).catch(() => {});
+    }
+  }, [initialModel, task.id]);
+
+  // Dragging a terminal tab onto the side panel (or, with it closed, the workspace's
+  // right edge) moves it there. The layout library doesn't know the panel, so this
+  // watches the drag itself: the dragged tab has the library's data-tab-dragging.
+  const [sideDrop, setSideDrop] = useState<"none" | "can" | "over">("none");
+  useEffect(() => {
+    const draggedSession = () => {
+      const el = containerRef.current?.querySelector("[data-tab-dragging]");
+      const key = el?.getAttribute("data-tab-key") ?? el?.querySelector("[data-tab-key]")?.getAttribute("data-tab-key");
+      return key?.startsWith("term:") ? key.slice(5) : null;
+    };
+    const overSide = (e: PointerEvent) => {
+      const side = document.querySelector("[data-side-panel]")?.getBoundingClientRect();
+      if (side && side.width) return e.clientX >= side.left && e.clientX <= side.right && e.clientY >= side.top && e.clientY <= side.bottom;
+      const ws = containerRef.current?.getBoundingClientRect();
+      return !!ws && e.clientX >= ws.right - 48 && e.clientX <= ws.right && e.clientY >= ws.top && e.clientY <= ws.bottom;
+    };
+    const move = (e: PointerEvent) => {
+      if (!e.buttons) return;
+      const next = draggedSession() ? (overSide(e) ? "over" : "can") : "none";
+      setSideDrop((was) => (was === next ? was : next));
+    };
+    const up = (e: PointerEvent) => {
+      const session = draggedSession();
+      setSideDrop("none");
+      // After the library has finished with the drop (which it rejects out there).
+      if (session && overSide(e)) setTimeout(() => moveTerminalToSide(session), 0);
+    };
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    return () => {
+      window.removeEventListener("pointermove", move, true);
+      window.removeEventListener("pointerup", up, true);
+    };
+  }, [moveTerminalToSide]);
 
   /** Collapses every tabset without the chat to a thin strip, or expands them again. */
   const toggleTerminals = useCallback(() => {
@@ -757,6 +1029,48 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   //   ⌘1…⌘8 go to tab, ⌘9 last tab   ⌘⇧[ ⌘⇧] previous / next tab
   //   ⌘⌥←↑→↓ focus the pane in that direction
   //   ⌘D split right, ⌘⇧D split down   ⌘⇧↩ maximize / restore pane   ⌘J hide / show terminals
+  // The side panel opens and shuts with its contents sliding in and out (index.css,
+  // .side-enter / .side-leave). Its width itself snaps (set by the layout library, so it's
+  // always exactly the saved width): only a transform animates, which costs no layout.
+  // Switching tasks jumps straight to that task's panel.
+  const sidePanelRef = usePanelRef();
+  const draggingSide = useRef(false);
+  useEffect(() => {
+    const up = () => (draggingSide.current = false);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+    return () => {
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+    };
+  }, []);
+  const sideContent = useRef<HTMLDivElement>(null);
+  const shownTask = useRef(task.id);
+  useEffect(() => {
+    const side = sidePanelRef.current;
+    if (!side) return;
+    const sameTask = shownTask.current === task.id;
+    shownTask.current = task.id;
+    const shut = side.isCollapsed();
+    if (panel.open === !shut) return;
+    const el = sideContent.current;
+    const play = (name: string, ms: number) => {
+      if (!el) return;
+      el.classList.remove("side-enter", "side-leave");
+      void el.offsetWidth; // restart the animation
+      el.classList.add(name);
+      setTimeout(() => el.classList.remove(name), ms);
+    };
+    if (panel.open) {
+      side.resize(savedPanelWidth());
+      if (sameTask) play("side-enter", 260);
+    } else if (sameTask && el) {
+      play("side-leave", 170);
+      // Collapsed once its contents have slid out (unless it was opened again meanwhile).
+      setTimeout(() => !panelOf(task.id).open && sidePanelRef.current?.collapse(), 150);
+    } else side.collapse();
+  }, [panel.open, task.id, sidePanelRef]);
+
   /**
    * ⌘; or the header's button: opens the side panel (a side chat if it has nothing
    * open), or closes it and puts focus back in the workspace.
@@ -811,10 +1125,34 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         handled();
         const last = closedChatsRef.current[0];
         if (last) reopenChat(last);
-      } else if (code === "KeyT" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
-        // In the side panel: its + menu (pick with the arrows or Tab, then Enter).
+      } else if (code === "KeyF" && !shift && !alt) {
+        // ⌘F: find in what has focus. In the side panel, the tab showing (its terminal or
+        // page has its own find); otherwise the focused terminal, or the chat.
         handled();
-        window.dispatchEvent(new CustomEvent("ao:side-add"));
+        const p = panelOf(task.id);
+        if (p.open && sideFocusedRef.current) {
+          const t = p.tabs.find((x) => x.id === p.active);
+          if (t?.kind === "terminal" && t.session) requestFind(`term:${task.id}:${t.session}`);
+          else if (t?.kind === "browser") requestFind(`browser:${task.id}:${t.id}`);
+          else if (t) requestFind(`side:${task.id}`);
+        } else if (focusedTabKind() === "terminal" && selected?.data.kind === "terminal") {
+          requestFind(`term:${task.id}:${selected.data.session}`);
+        } else {
+          const chatTab = allTabs(model.root).find((x) => x.data.kind === "chat");
+          const key = chatTab?.data.kind === "chat" ? (chatTab.data.chatId ?? "main") : "main";
+          requestFind(`chat:${task.id}:${key}`);
+        }
+      } else if (code === "KeyT" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
+        // In the side panel: another side chat, terminal or browser like the one showing;
+        // otherwise its + menu (pick with the arrows or Tab, then Enter).
+        handled();
+        const p = panelOf(task.id);
+        const kind = p.tabs.find((t) => t.id === p.active)?.kind;
+        window.dispatchEvent(new CustomEvent("ao:side-add", { detail: kind && MULTI_KINDS.includes(kind) ? { kind } : null }));
+      } else if (code === "Enter" && shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
+        // In the side panel: full screen over the workspace, or back.
+        handled();
+        setPanelFull(task.id, !panelOf(task.id).full);
       } else if (code === "KeyW" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
         // In the side panel: close its tab (a side chat ends), leaving the list if it was the last.
         handled();
@@ -831,11 +1169,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         }
       } else if (code === "KeyT" && !shift && !alt) {
         handled();
-        const kind = focusedTabKind();
-        if (kind === "terminal") void addTerminal();
-        else if (kind === "browser") addBrowser();
-        else addChat();
+        // A terminal: another one beside it. The chat: a new task (one chat per task).
+        if (focusedTabKind() === "terminal") void addTerminal();
+        else onNewTask();
       } else if (code === "KeyB" && shift && !alt) {
+        // A browser tab, in the side panel.
         handled();
         addBrowser();
       } else if ((code === "Equal" || code === "Minus" || code === "Digit0") && !alt) {
@@ -844,6 +1182,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         zoomFocused(code === "Equal" ? 1 : code === "Minus" ? -1 : 0);
       } else if (code === "KeyW" && !shift && !alt) {
         handled(); // always swallow ⌘W so it never closes the window
+        // The chat is the task (one chat per task): closing it removes the task, asking first.
+        if (selected?.data.kind === "chat" && focusedTabKind() === "chat") return onRemove();
         if (!tabset || !selected || selected.disableClose) return;
         // If this closes the pane's last tab, focus moves to a neighbouring pane.
         const neighbour = (["left", "up", "right", "down"] as Direction[])
@@ -896,10 +1236,10 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       } else if (code === "KeyD" && !alt && tabsetId) {
         handled();
         const region = shift ? "bottom" : "right";
-        const kind = focusedTabKind();
-        if (kind === "terminal") void addTerminal({ tabsetId, region });
-        else if (kind === "browser") addBrowser(tabsetId, region);
-        else addChat(tabsetId, region);
+        // From a terminal: split it. From the chat: right is the side panel, down the terminal row.
+        if (focusedTabKind() === "terminal") void addTerminal({ tabsetId, region });
+        else if (shift) addTerminalBelow();
+        else void addSideTerminal();
       } else if (code === "Enter" && shift && !alt && tabsetId) {
         handled();
         if (model.maximizedTabsetId) ws.restoreTabset();
@@ -908,7 +1248,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
-  }, [addTerminal, addChat, addBrowser, reopenChat, toggleTerminals, toggleSidePanel, toggleSideKind, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [addTerminal, addSideTerminal, addTerminalBelow, onNewTask, addBrowser, reopenChat, toggleTerminals, toggleSidePanel, toggleSideKind, activeTabsetId, focusTabset, workspaceRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Which kind of tab has focus: the element with focus first, else the active tabset's selected tab. */
   const focusedTabKind = (): TabData["kind"] => {
@@ -925,6 +1265,33 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
 
   return (
     <div className="flex h-full flex-col">
+      {confirmHandoff && (
+        <AlertDialog open onOpenChange={(o) => !o && setConfirmHandoff(null)}>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Continue in a new chat?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Claude writes a handoff from this chat (the goal, what's decided and done, what's left, the files changed) and a
+                fresh chat starts with it in the message box, for you to check before sending. This chat moves to Previous chats:
+                you can still read it, or switch back to it.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <Button
+                autoFocus
+                onClick={() => {
+                  const c = confirmHandoff;
+                  setConfirmHandoff(null);
+                  void continueInNewChat(c);
+                }}
+              >
+                Continue in new chat
+              </Button>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
+      )}
       <TaskHeader
         task={task}
         showLabel={!sidebarOpen}
@@ -938,15 +1305,30 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       />
       {/* The workspace, and beside it the side panel (⌘;), the full height, terminals included. */}
       <div className="min-h-0 flex-1">
-      <ResizablePanelGroup orientation="horizontal">
+      {/* Side panel full screen: the workspace and the divider are hidden (still mounted:
+          terminals keep their size, as they skip fitting while hidden). */}
+      <ResizablePanelGroup orientation="horizontal" className={cn(panel.open && panel.full && "side-full")}>
       <ResizablePanel id="workspace" minSize={320}>
       {/* Focus back in the workspace: the side panel stops showing it. */}
-      <div ref={containerRef} className="h-full min-h-0" onFocus={() => setSideFocused(false)} onPointerDown={() => setSideFocused(false)}>
+      <div ref={containerRef} className="relative h-full min-h-0" onFocus={() => setSideFocused(false)} onPointerDown={() => setSideFocused(false)}>
+        {/* A terminal being dragged: with the side panel closed, its right edge takes it there. */}
+        {sideDrop !== "none" && !panel.open && (
+          <div
+            data-covers-app
+            className={cn(
+              "pointer-events-none absolute inset-y-0 right-0 z-50 flex w-12 items-center justify-center border-l-2 border-dashed duration-150 animate-in fade-in-0",
+              sideDrop === "over" ? "border-sky-500/80 bg-sky-500/15" : "border-sky-500/30 bg-sky-500/5",
+            )}
+          >
+            <ArrowRightToLine className="size-4 text-sky-300" />
+          </div>
+        )}
         <Workspace<TabData>
           key={task.id}
           workspaceRef={workspaceRef}
           defaultModel={initialModel}
           onModelChanged={onModelChanged}
+          disableDrop={dropBlocked}
           hiddenTabBehavior="keep-mounted"
           className="h-full w-full"
           classNames={{
@@ -956,6 +1338,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                 CLASS_NAMES.tabset,
                 t.id === focusedId && !(panel.open && sideFocused) && "is-focused",
                 isHidden(t) && "is-collapsed",
+                // The chat's pane: its tab bar floats over the conversation (index.css, .is-chat).
+                t.tabs.some((x) => x.data.kind === "chat") && "is-chat",
                 tabsCut[t.id]?.left && "tabs-cut-left",
                 tabsCut[t.id]?.right && "tabs-cut-right",
                 // Focused: an accent edge round the pane, so it reads as a mode, not the whole layout.
@@ -1022,6 +1406,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                     <ContextMenuItem onSelect={() => openInTerminalApp(session)}>
                       <AppWindow /> Open in Terminal app
                     </ContextMenuItem>
+                    <ContextMenuItem onSelect={() => moveTerminalToSide(session)}>
+                      <ArrowRightToLine /> Move to the side panel
+                    </ContextMenuItem>
                     {!tab.disableClose && (
                       <>
                         <ContextMenuSeparator />
@@ -1077,23 +1464,18 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             );
           }}
           renderTabsetToolbar={(tabset: TabsetNode<TabData>) => {
-            // Each pane only offers what fits it: chat panes add chats, terminal
-            // panes add terminals and can be hidden. Splits work from either.
+            // The chat's pane holds just the chat (one per task): it opens a browser in the
+            // side panel and a terminal below. Terminal panes add terminals, split, and hide.
             const terminalsOnly = tabset.tabs.length > 0 && tabset.tabs.every((t) => t.data.kind === "terminal");
-            // "+" right after the tabs (like a browser): a new tab of the kind this pane shows.
             const selected = tabset.tabs.find((t) => t.id === tabset.selectedId) ?? tabset.tabs[0];
-            const kind = terminalsOnly ? "terminal" : (selected?.data.kind ?? "chat");
-            const newHere = () =>
-              kind === "terminal"
-                ? void addTerminal({ tabsetId: tabset.id })
-                : kind === "browser"
-                  ? addBrowser(tabset.id)
-                  : addChat(tabset.id);
             return (
             <div className="flex min-w-0 flex-1 items-center gap-0.5 px-1">
-              <ToolbarButton title={`New ${kind === "browser" ? "browser tab" : kind} (⌘T)`} onClick={newHere}>
-                <Plus className="size-4" />
-              </ToolbarButton>
+              {/* "+" right after the tabs (like a browser): another terminal. */}
+              {terminalsOnly && (
+                <ToolbarButton title="New terminal (⌘T)" onClick={() => void addTerminal({ tabsetId: tabset.id })}>
+                  <Plus className="size-4" />
+                </ToolbarButton>
+              )}
               {/* Empty space: clicking it on a collapsed pane opens it, as the strip used to. */}
               <div
                 className="h-full flex-1"
@@ -1104,13 +1486,6 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   else if (tabset.collapsed) ws.expandTabset(tabset.id);
                 }}
               />
-              {!terminalsOnly && closedChats.length > 0 && (
-                <ClosedChatsMenu
-                  chats={closedChats}
-                  onReopen={(c) => reopenChat(c, tabset.id)}
-                  onDelete={(c) => void daemon.removeChat(c.id).catch((err) => onError(errorText(err)))}
-                />
-              )}
               <TabListMenu
                 tabset={tabset}
                 onCut={onTabsCut}
@@ -1134,21 +1509,35 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   </ToolbarButton>
                 ) : null;
               })()}
-              <ToolbarButton title="New browser tab (⌘⇧B)" onClick={() => addBrowser(tabset.id)}>
-                <Globe className="size-3.5" />
-              </ToolbarButton>
-              <ToolbarButton
-                title="New terminal to the right (⌘D)"
-                onClick={() => void addTerminal({ tabsetId: tabset.id, region: "right" })}
-              >
-                <Columns2 className="size-3.5" />
-              </ToolbarButton>
-              <ToolbarButton
-                title="New terminal below (⌘⇧D)"
-                onClick={() => void addTerminal({ tabsetId: tabset.id, region: "bottom" })}
-              >
-                <Rows2 className="size-3.5" />
-              </ToolbarButton>
+              {terminalsOnly ? (
+                <>
+                  <ToolbarButton
+                    title="New terminal to the right (⌘D)"
+                    onClick={() => void addTerminal({ tabsetId: tabset.id, region: "right" })}
+                  >
+                    <Columns2 className="size-3.5" />
+                  </ToolbarButton>
+                  <ToolbarButton
+                    title="New terminal below (⌘⇧D)"
+                    onClick={() => void addTerminal({ tabsetId: tabset.id, region: "bottom" })}
+                  >
+                    <Rows2 className="size-3.5" />
+                  </ToolbarButton>
+                </>
+              ) : (
+                <>
+                  {closedChats.length > 0 && <PreviousChats chats={closedChats} onView={viewPastChat} onSwitch={reopenChat} onDelete={deletePastChat} />}
+                  <ToolbarButton title="New browser tab, in the side panel (⌘⇧B)" onClick={() => addBrowser()}>
+                    <Globe className="size-3.5" />
+                  </ToolbarButton>
+                  <ToolbarButton
+                    title="New terminal below (⌘⇧D)"
+                    onClick={addTerminalBelow}
+                  >
+                    <Rows2 className="size-3.5" />
+                  </ToolbarButton>
+                </>
+              )}
               {terminalsOnly && (
                 <ToolbarButton
                   title={`${terminalsHidden ? "Show" : "Hide"} terminals (⌘J)`}
@@ -1202,6 +1591,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               <ChatView
                 zoom={tab.data.zoom ?? 1}
                 onOpenInTerminal={openChatInTerminal}
+                onContinue={setConfirmHandoff}
+                handingOff={!!handingOff}
                 onShowTerminal={showTerminal}
                 task={task}
                 repos={repos}
@@ -1230,18 +1621,96 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         />
       </div>
       </ResizablePanel>
-      {panel.open && (
-        <>
-          <ResizableHandle />
-          <ResizablePanel id="side" defaultSize={savedPanelWidth()} minSize={300} onResize={(size) => savePanelWidth(size.asPercentage)}>
+      {/* Always there (collapsed to nothing when closed), so opening and closing can
+          slide, and its browser pages and terminals stay loaded while it's closed. */}
+          <ResizableHandle className={cn(!panel.open && "hidden")} onPointerDown={() => (draggingSide.current = true)} />
+          <ResizablePanel
+            id="side"
+            panelRef={sidePanelRef}
+            collapsible
+            collapsedSize={0}
+            defaultSize={panel.open ? savedPanelWidth() : 0}
+            minSize={300}
+            onResize={(size) => {
+              // Your width, from dragging the divider (not the sizes it passes through opening or closing).
+              if (draggingSide.current) savePanelWidth(size.asPercentage);
+              // Dragged shut (past its smallest width): it's closed. Only while dragging the
+              // divider: opening reports a size of 0 before the panel has grown.
+              if (size.asPercentage === 0 && draggingSide.current && panelOf(task.id).open) setPanelOpen(task.id, false);
+            }}
+          >
             <LinkOpenerContext.Provider value={(url, opts) => openLink(url, "", opts)}>
-              <div className="h-full" onFocus={() => setSideFocused(true)} onPointerDown={() => setSideFocused(true)}>
-                <SidePanel task={task} chats={openChats} sideModel={sideModel} focused={sideFocused} approvals={approvals.filter((a) => taskChats.some((c) => c.id === a.chatId))} />
+              <div ref={sideContent} className="relative h-full" onFocus={() => setSideFocused(true)} onPointerDown={() => setSideFocused(true)}>
+                {/* A terminal being dragged from under the chat: dropping it here moves it into the panel. */}
+                {sideDrop !== "none" && (
+                  <div
+                    data-covers-app
+                    className={cn(
+                      "pointer-events-none absolute inset-1 z-50 flex items-center justify-center rounded-xl border-2 border-dashed text-sm duration-150 animate-in fade-in-0",
+                      sideDrop === "over" ? "border-sky-500/80 bg-sky-500/15 text-sky-200" : "border-sky-500/30 bg-sky-500/5 text-sky-300/70",
+                    )}
+                  >
+                    Move to the side panel
+                  </div>
+                )}
+                <SidePanel
+                  task={task}
+                  chats={openChats}
+                  sideModel={sideModel}
+                  focused={sideFocused}
+                  approvals={approvals.filter((a) => taskChats.some((c) => c.id === a.chatId))}
+                  newTerminal={freeSession}
+                  onMoveToRow={moveTerminalToRow}
+                  onDragTerminal={dragTerminalFromSide}
+                  allChats={taskChats}
+                  previousCount={closedChats.length}
+                  renderPrevious={() => (
+                    <div className="h-full overflow-y-auto p-2">
+                      <div className="px-2 pt-1 pb-2 text-xs text-muted-foreground">
+                        This task's earlier chats. A click opens one to read; ↺ switches back to it.
+                      </div>
+                      <PreviousChatsList chats={closedChats} onView={viewPastChat} onSwitch={reopenChat} onDelete={deletePastChat} />
+                    </div>
+                  )}
+                  renderPast={(chatId) => {
+                    const c = taskChats.find((x) => x.id === chatId);
+                    if (!c) return <p className="p-6 text-sm text-muted-foreground">This chat was deleted.</p>;
+                    return (
+                      <ChatView
+                        readOnly
+                        zoom={1}
+                        onOpenInTerminal={() => {}}
+                        onShowTerminal={showTerminal}
+                        task={task}
+                        repos={repos}
+                        tabKey={c.tabKey}
+                        chats={chats}
+                        approvals={[]}
+                        onError={onError}
+                        header={
+                          openChatKeys.has(c.tabKey) ? undefined : (
+                            <button
+                              onClick={() => reopenChat(c)}
+                              title="Make this the task's chat again; the current one becomes a previous chat"
+                              className="flex items-center gap-1.5 rounded-full border bg-background/85 px-2.5 py-1 text-[11px] text-muted-foreground shadow-sm backdrop-blur hover:text-foreground"
+                            >
+                              <RotateCcw className="size-3" /> Read-only · Switch back to this chat
+                            </button>
+                          )
+                        }
+                      />
+                    );
+                  }}
+                  onPageFocus={() => {
+                    pageFocused.current = true;
+                    setSideFocused(true);
+                  }}
+                  onError={onError}
+                  chatNeedsYou={taskChats.some((c) => unread.has(c.id) || c.status === "needs_approval")}
+                />
               </div>
             </LinkOpenerContext.Provider>
           </ResizablePanel>
-        </>
-      )}
       </ResizablePanelGroup>
       </div>
     </div>
@@ -1315,43 +1784,76 @@ function chatKeys(model: Model): Set<string> {
 }
 
 /** "Closed chats": chats whose tab was closed, newest first. Their history and session are kept. */
-function ClosedChatsMenu({ chats, onReopen, onDelete }: { chats: Chat[]; onReopen: (c: Chat) => void; onDelete: (c: Chat) => void }) {
-  const [open, setOpen] = useState(false);
+/**
+ * The task's earlier chats (handed off, or switched away from): a click opens one
+ * read-only in the side panel; ↺ makes it the task's chat again (the current one
+ * becomes a previous chat in turn). In the chat's toolbar and the side panel.
+ */
+export function PreviousChatsList({
+  chats,
+  onView,
+  onSwitch,
+  onDelete,
+}: {
+  chats: Chat[];
+  onView: (c: Chat) => void;
+  onSwitch: (c: Chat) => void;
+  onDelete: (c: Chat) => void;
+}) {
   const [confirming, setConfirming] = useState<string | null>(null);
+  if (!chats.length) return <p className="px-2 py-3 text-xs text-muted-foreground">No previous chats.</p>;
   return (
-    <Popover open={open} onOpenChange={(o) => { setOpen(o); setConfirming(null); }}>
+    <div>
+      {chats.map((c) => (
+        <div key={c.id} className="group/closed flex items-center gap-1 rounded-md transition-colors hover:bg-muted">
+          <button onClick={() => onView(c)} title="Read it in the side panel" className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left">
+            <span className="min-w-0 flex-1 truncate text-sm">{c.title ?? "Untitled chat"}</span>
+            <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(c.updatedAt)}</span>
+          </button>
+          <button
+            onClick={() => onSwitch(c)}
+            title="Switch back to this chat (⌘⇧T for the latest): Claude picks up where it left off"
+            className="flex h-6 shrink-0 items-center justify-center rounded px-1 text-muted-foreground opacity-0 transition-colors group-hover/closed:opacity-100 hover:text-foreground"
+          >
+            <RotateCcw className="size-3.5" />
+          </button>
+          <button
+            onClick={() => (confirming === c.id ? onDelete(c) : setConfirming(c.id))}
+            title={confirming === c.id ? "Click again to delete this chat's history for good" : "Delete"}
+            className={cn(
+              "mr-1 flex h-6 shrink-0 items-center justify-center rounded px-1 text-muted-foreground opacity-0 transition-colors group-hover/closed:opacity-100 hover:text-red-400",
+              confirming === c.id && "bg-red-500/15 text-red-400 opacity-100",
+            )}
+          >
+            {confirming === c.id ? <span className="text-[11px]">Delete?</span> : <Trash2 className="size-3.5" />}
+          </button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/** The chat toolbar's history button: the task's previous chats, from a list. */
+function PreviousChats(props: { chats: Chat[]; onView: (c: Chat) => void; onSwitch: (c: Chat) => void; onDelete: (c: Chat) => void }) {
+  const [open, setOpen] = useState(false);
+  const close = <T,>(fn: (c: T) => void) => (c: T) => {
+    setOpen(false);
+    fn(c);
+  };
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button className={TOOLBAR_BUTTON} title={`Closed chats (${chats.length}) · ⌘⇧T reopens the last one`}>
+        <button className={TOOLBAR_BUTTON} title={`Previous chats (${props.chats.length}): read one, or switch back to it`}>
           <History className="size-3.5" />
         </button>
       </PopoverTrigger>
-      <PopoverContent align="end" className="w-72 gap-0 p-1">
-        <div className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">Closed chats</div>
+      <PopoverContent align="end" className="w-80 gap-0 p-1">
+        <div className="px-2 pt-1 pb-1.5 text-xs text-muted-foreground">Previous chats</div>
         <div className="max-h-80 overflow-y-auto">
-          {chats.map((c) => (
-            <div key={c.id} className="group/closed flex items-center gap-1 rounded-md transition-colors hover:bg-muted">
-              <button
-                onClick={() => { setOpen(false); onReopen(c); }}
-                className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-              >
-                <span className="min-w-0 flex-1 truncate text-sm">{c.title ?? "Untitled chat"}</span>
-                <span className="shrink-0 text-[11px] text-muted-foreground">{timeAgo(c.updatedAt)}</span>
-              </button>
-              <button
-                onClick={() => (confirming === c.id ? onDelete(c) : setConfirming(c.id))}
-                title={confirming === c.id ? "Click again to delete this chat's history for good" : "Delete"}
-                className={cn(
-                  "mr-1 flex h-6 shrink-0 items-center justify-center rounded px-1 text-muted-foreground opacity-0 transition-colors group-hover/closed:opacity-100 hover:text-red-400",
-                  confirming === c.id && "bg-red-500/15 text-red-400 opacity-100",
-                )}
-              >
-                {confirming === c.id ? <span className="text-[11px]">Delete?</span> : <Trash2 className="size-3.5" />}
-              </button>
-            </div>
-          ))}
+          <PreviousChatsList chats={props.chats} onView={close(props.onView)} onSwitch={close(props.onSwitch)} onDelete={props.onDelete} />
         </div>
         <div className="mt-1 border-t px-2 pt-1.5 pb-0.5 text-[10px] text-muted-foreground">
-          Reopening brings back the history; Claude picks up where it left off.
+          A click opens it to read in the side panel. ↺ switches back to it, and this chat becomes a previous one.
         </div>
       </PopoverContent>
     </Popover>
@@ -1409,19 +1911,21 @@ const CLASS_NAMES = {
   // initial 24 rows stretch the tabset, it gets clipped, and fit() keeps 24 rows.
   // The focused tabset gets an accent outline (drawn on top, so it isn't hidden by
   // the terminal) and a brighter header; the others' headers are dimmed.
+  // `isolate` keeps each pane's layers (the chat's floating message box is z-20)
+  // inside it: in focus mode the focused pane is drawn over the others at z-index 1.
   tabset:
-    "group/tabset relative flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-background " +
+    "group/tabset relative isolate flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-background " +
     "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0 " +
     // The outline only flashes when a pane gains focus; the tab's accent bar stays.
     "pane-focus-flash",
   // Collapsed (terminals hidden), the bar usually sits on the window's bottom edge: it grows
   // by 6px of padding to clear the rounded corners, without a bottom line, so it reads as one bar.
   header:
-    "flex h-8 shrink-0 items-stretch border-b bg-sidebar " +
+    "ao-header flex h-8 shrink-0 items-stretch border-b bg-sidebar " +
     "group-[.is-collapsed]/tabset:h-[38px] group-[.is-collapsed]/tabset:border-b-0 group-[.is-collapsed]/tabset:pb-1.5",
   // Never narrower than its buttons (+, all tabs, split…): when tabs don't fit,
   // the tab list shrinks and scrolls instead. It grows to fill the rest.
-  toolbar: "flex flex-[1_0_auto] items-center",
+  toolbar: "ao-toolbar flex flex-[1_0_auto] items-center",
   // Scrolls sideways (trackpad, wheel, or the tab list menu) without a scrollbar
   // in the way of the close buttons.
   // ao-tablist: faded at an edge with tabs scrolled out of view (index.css, tabs-cut-*).

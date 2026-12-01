@@ -69,6 +69,15 @@ export function SideChat({
   useEffect(() => {
     if (active) requestAnimationFrame(() => input.current?.focus());
   }, [active]);
+  const sizer = useRef<HTMLDivElement>(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const el = sizer.current;
+    if (!el) return;
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // Follow the answer while it streams, unless scrolled up to read.
   useLayoutEffect(() => {
@@ -163,10 +172,14 @@ export function SideChat({
         <div className="relative mx-auto max-w-3xl rounded-xl border border-input bg-transparent transition-colors focus-within:border-sky-500/70 dark:bg-input/30">
           <div className="flex px-1.5 pt-1.5">
             <div
+              ref={sizer}
               className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden *:col-start-1 *:row-start-1"
               style={{ zoom: 1 / zoom, maxHeight: 240 * zoom }}
             >
-              <div aria-hidden className="invisible whitespace-pre-wrap [overflow-wrap:anywhere]" style={typing}>
+              {/* The hidden copy that gives the box its height. Rebuilt when the width changes:
+                  the panel stays mounted at zero width while closed, and WebKit keeps the
+                  height measured then (every letter on its own line) once it opens. */}
+              <div key={width} aria-hidden className="invisible whitespace-pre-wrap [overflow-wrap:anywhere]" style={typing}>
                 {(draft || PLACEHOLDER) + " "}
               </div>
               <textarea

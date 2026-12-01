@@ -117,10 +117,12 @@ export function Sidebar({
 
   const visibleRepos = repos.filter((r) => !q || r.name.toLowerCase().includes(q));
 
-  // ⌘F focuses search (unless a terminal has focus; it may want the key).
+  // ⌘K focuses search; so does ⌘F when no task is open (in a task, ⌘F finds in the chat,
+  // terminal or page, and the task stops it reaching here). Not while a terminal has focus.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (!e.metaKey || e.key.toLowerCase() !== "f" || document.activeElement?.closest(".xterm")) return;
+      const k = e.key.toLowerCase();
+      if (!e.metaKey || e.shiftKey || (k !== "f" && k !== "k") || e.defaultPrevented || document.activeElement?.closest(".xterm")) return;
       e.preventDefault();
       searchRef.current?.focus();
       searchRef.current?.select();
@@ -429,7 +431,7 @@ export function Sidebar({
                 e.currentTarget.blur();
               }
             }}
-            placeholder="Search  ⌘F"
+            placeholder="Search  ⌘K"
             className="h-full min-w-0 flex-1 bg-transparent px-1.5 text-xs outline-none placeholder:text-muted-foreground/70"
           />
           {query && (
@@ -765,7 +767,7 @@ export function SidebarRail({
         <PanelLeftOpen className="size-4" />
       </RailButton>
       <div className="my-1 h-px w-6 bg-border" />
-      <RailButton title="Search (⌘F)" onClick={onSearch}>
+      <RailButton title="Search (⌘K)" onClick={onSearch}>
         <Search className="size-4" />
       </RailButton>
       <RailButton title="New task (⌘N)" onClick={onNewTask}>
