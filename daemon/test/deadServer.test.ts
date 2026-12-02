@@ -26,9 +26,14 @@ async function waitUntil(check: () => boolean) {
   assert.ok(check(), "timed out");
 }
 
-test("the server really is lost: a plain new session lands in the dead folder", () => {
+// Whether this tmux shows the problem: 3.8 on macOS does; Linux CI's older tmux honours
+// -c anyway. Without it, the checks that need a lost shell to start with are skipped.
+let lostServer = false;
+
+test("the server is lost: a plain new session lands in the dead folder", (t) => {
   tmuxTest("new-session", "-d", "-s", "plain", "-c", home);
-  assert.match(pathOf("plain"), /tauri_updated_app/);
+  lostServer = /tauri_updated_app/.test(pathOf("plain"));
+  if (!lostServer) t.skip(`tmux ${tmuxTest("-V")} still honours -c here`);
 });
 
 test("a new task's terminal starts in the task's folder anyway", async () => {
@@ -42,7 +47,8 @@ test("another terminal for the task does too", async () => {
   await waitUntil(() => pathOf(session) === realpathSync(task.folderPath));
 });
 
-test("a terminal already in the dead folder is moved when it's opened", async () => {
+test("a terminal already in the dead folder is moved when it's opened", async (t) => {
+  if (!lostServer) return t.skip("this tmux doesn't lose shells");
   const task = await tasks.createTask({ title: "Already lost", repoIds: [] });
   // Like the work Mac's: made by an older Kuroko, before this fix.
   tmuxTest("kill-session", "-t", `=${task.tmuxSession}`);
