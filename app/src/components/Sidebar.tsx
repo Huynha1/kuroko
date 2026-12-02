@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
 import { NO_PROJECT, isShown, singleProject } from "@/lib/projectFilter";
 import { moveProject, useProjectSort } from "@/lib/projectOrder";
 import { Button } from "@/components/ui/button";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
@@ -228,13 +229,25 @@ export function Sidebar({
   };
   const slotLine = <div className="pointer-events-none -my-1 h-0.5 rounded-full bg-sky-500 duration-100 animate-in fade-in-0" />;
 
-  const dropZone = (projectId: string | null) => {
+  /**
+   * A group a task can be dropped on. While a task is dragged, the others it could go to
+   * get a faint dashed outline; the one under the pointer lights up and swells a touch.
+   */
+  const dropZone = (projectId: string | null, className?: string) => {
     const key = projectId ?? "none";
+    const can = !!dragged && key !== (dragged.projectId ?? "none");
     return {
       "data-drop-project": key,
-      className: cn("rounded-md transition-colors duration-150", dropOn === key && "bg-sky-500/10 ring-1 ring-sky-500/60"),
+      className: cn(
+        "rounded-md outline outline-1 outline-offset-2 outline-transparent transition-[background-color,outline-color,scale,box-shadow] duration-200 ease-out",
+        can && "outline-dashed outline-sky-500/30",
+        dropOn === key && "scale-[1.02] bg-sky-500/10 shadow-[0_0_0_1px_rgb(14_165_233/0.7),0_4px_16px_-4px_rgb(14_165_233/0.35)] outline-transparent",
+        className,
+      ),
     };
   };
+  // Where the dragged task would land, for its label.
+  const dropProject = dropOn && dropOn !== "none" ? projects.find((p) => p.id === dropOn) : null;
 
   const [collapsed, setCollapsed] = useState<Set<string>>(() => {
     try {
@@ -444,9 +457,16 @@ export function Sidebar({
             </button>
           )}
         </div>
-        <Button variant="ghost" size="icon" className="size-8 shrink-0" title="New project" onClick={onNewProject}>
-          <FolderPlus className="size-4" />
-        </Button>
+        <Tooltip delayDuration={300}>
+          <TooltipTrigger asChild>
+            <Button variant="ghost" size="icon" className="size-8 shrink-0" aria-label="New project" onClick={onNewProject}>
+              <FolderPlus className="size-4" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent side="bottom" sideOffset={4}>
+            New project <kbd className="font-sans opacity-60">⌘⌥N</kbd>
+          </TooltipContent>
+        </Tooltip>
       </div>
 
       {/* What the project filter shows when it's narrowed to one (or nothing): the
@@ -516,10 +536,31 @@ export function Sidebar({
             )}
             {dragged && dragAt && (
               <div
-                className="pointer-events-none fixed z-50 max-w-56 truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
+                className={cn(
+                  "pointer-events-none fixed z-50 flex max-w-60 flex-col gap-0.5 rounded-md border bg-popover px-2 py-1 text-xs shadow-lg transition-colors duration-150 animate-in fade-in-0 zoom-in-90",
+                  dropOn && "border-sky-500/70",
+                )}
                 style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
               >
-                {dragged.title}
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <ItemIcon icon={dragged.icon} color={dragged.icon ? dragged.color : null} fallback={MessageSquare} hideWhenUnset className="size-3" />
+                  <span className="truncate">{dragged.title || "Untitled task"}</span>
+                </span>
+                {/* Where it goes if let go here. */}
+                {dropOn && (
+                  <span key={dropOn} className="flex min-w-0 items-center gap-1 text-[11px] text-sky-400 duration-150 animate-in fade-in-0 slide-in-from-top-1">
+                    <ArrowRight className="size-3 shrink-0" />
+                    {dropProject ? (
+                      <>
+                        <span className="shrink-0">Move to</span>
+                        <ItemIcon icon={dropProject.icon} color={dropProject.color} className="size-3" />
+                        <span className="truncate font-medium">{dropProject.title}</span>
+                      </>
+                    ) : (
+                      <span>Take out of its project</span>
+                    )}
+                  </span>
+                )}
               </div>
             )}
 
@@ -532,8 +573,7 @@ export function Sidebar({
                   {projectSlot === groupIndex && slotLine}
                   <div
                     data-project-group
-                    {...dropZone(project.id)}
-                    className={cn(movingProject?.id === project.id && "opacity-40")}
+                    {...dropZone(project.id, cn(movingProject?.id === project.id && "opacity-40"))}
                   >
                     <ProjectMenu
                       project={project}
@@ -773,7 +813,7 @@ export function SidebarRail({
       <RailButton title="New task (⌘N)" onClick={onNewTask}>
         <Plus className="size-4" />
       </RailButton>
-      <RailButton title="New project" onClick={onNewProject}>
+      <RailButton title="New project (⌘⌥N)" onClick={onNewProject}>
         <FolderPlus className="size-4" />
       </RailButton>
       <div className="flex-1" />

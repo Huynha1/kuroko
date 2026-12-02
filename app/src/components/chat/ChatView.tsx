@@ -17,6 +17,7 @@ import {
   Search,
   ShieldAlert,
   Square,
+  Type,
   SquareTerminal,
   Wrench,
   X,
@@ -29,6 +30,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { McpDialog } from "@/components/chat/McpDialog";
 import { SkillsDialog } from "@/components/chat/SkillsDialog";
 import { CopyButton } from "@/components/chat/CopyButton";
+import { FormatBar, applyFormat, continueList, formatForKey, keepLineBreaks, looksLikeMarkdown, useFormattingMode } from "@/components/chat/Formatting";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import {
   MessageFiles,
@@ -530,7 +532,12 @@ const TimelineItem = memo(function TimelineItem({
           <MessageFiles chatId={chatId} files={item.attachments.filter((a) => !a.label || !item.text.includes(`[${a.label}]`))} />
           {item.text.trim() && (
             <UserBubble text={item.text}>
-              <TextWithRefs chatId={chatId} text={item.text} files={item.attachments} />
+              {/* Markdown you typed shows formatted; a message pointing to its files keeps its tags. */}
+              {looksLikeMarkdown(item.text) && !item.attachments.some((a) => a.label && item.text.includes(`[${a.label}]`)) ? (
+                <Markdown text={keepLineBreaks(item.text)} drafts={false} className="whitespace-normal text-foreground [&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+              ) : (
+                <TextWithRefs chatId={chatId} text={item.text} files={item.attachments} />
+              )}
             </UserBubble>
           )}
         </div>
@@ -1281,6 +1288,8 @@ function Composer({
   onStop: () => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  // Formatting on (Teams-style): a toolbar over the text, ↩ a new line, ⌘↩ or the button sends.
+  const [formatting, toggleFormatting] = useFormattingMode();
 
   // The "/" menu: open while the box holds just "/word".
   const [commands, setCommands] = useState<ChatCommand[] | null>(null);
@@ -1346,7 +1355,9 @@ function Composer({
     ? "Tell Claude what to do instead (declines the request)…"
     : busy
       ? "Add a follow-up (sent when Claude is ready)…"
-      : "Message Claude… (/ for commands, ⇧↩ for a new line)";
+      : formatting
+        ? "Message Claude… (Markdown works; ⌘↩ to send)"
+        : "Message Claude… (/ for commands, ⇧↩ for a new line)";
   return (
     <div className="shrink-0 px-6 pt-3 pb-2" style={zoom !== 1 ? { zoom } : undefined}>
       {/* One box, like Claude's apps: files on top, the text, then a row with attach, the chat's settings and send. */}
@@ -1367,6 +1378,7 @@ function Composer({
             onHover={setPicked}
           />
         )}
+        {formatting && <FormatBar disabled={disabled} onFormat={(f) => ref.current && applyFormat(ref.current, f)} />}
         <PendingFiles files={files} onRemove={onRemoveFile} />
         {/* The text, full width. */}
         <div className="flex px-1.5 pt-1.5">
@@ -1419,7 +1431,22 @@ function Composer({
               setDismissed(draft);
               return;
             }
-            if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+            const f = formatting ? formatForKey(e) : null;
+            if (f) {
+              // Here ⌘B bolds rather than folding the sidebar.
+              e.preventDefault();
+              e.stopPropagation();
+              applyFormat(e.currentTarget, f);
+              return;
+            }
+            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+              // ⌘↩ sends, formatting on or off.
+              e.preventDefault();
+              void submit();
+            } else if (e.key === "Enter" && formatting && !e.nativeEvent.isComposing) {
+              // ↩ is a new line, carrying on a list or quote.
+              if (!e.shiftKey && continueList(e.currentTarget)) e.preventDefault();
+            } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
               void submit();
             } else if (e.key === "Escape" && busy && !draft) {
@@ -1443,6 +1470,21 @@ function Composer({
           >
             <Paperclip className="size-4" />
           </button>
+          <button
+            onClick={() => {
+              toggleFormatting();
+              ref.current?.focus();
+            }}
+            disabled={disabled}
+            aria-pressed={formatting}
+            title={formatting ? "Hide formatting (↩ sends again)" : "Formatting: a toolbar, and ↩ makes a new line (send with ⌘↩ or the button)"}
+            className={cn(
+              "flex size-8 shrink-0 items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
+              formatting && "bg-muted text-foreground",
+            )}
+          >
+            <Type className="size-4" />
+          </button>
           <div className="ml-auto min-w-0">{controls}</div>
           {showStop ? (
             // Round, like the send button; red so it reads as "stop" at a glance. Swapping
@@ -1462,7 +1504,7 @@ function Composer({
               className="size-7.5 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
               onClick={() => void submit()}
               disabled={(!draft.trim() && !files.length) || disabled}
-              title="Send (↩)"
+              title={formatting ? "Send (⌘↩)" : "Send (↩)"}
             >
               <ArrowUp className="size-4" />
             </Button>

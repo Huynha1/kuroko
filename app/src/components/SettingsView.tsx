@@ -43,6 +43,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     group: "General",
     items: [
       ["⌘N", "New task"],
+      ["⌘⌥N", "New project"],
       ["⌘T", "New chat (when no task is open)"],
       ["⌘⌫", "Remove the open task (asks first; not while typing)"],
       ["⌘K", "Search tasks and repos (⌘F too, when no task is open)"],

@@ -35,11 +35,14 @@ export function CopyButton({
         // Its own GPU layer: copy buttons fade in and out on hover, and WebKit could leave a
         // scrap of the hover background behind mid-fade (a stray rounded corner).
         "flex size-6 transform-gpu items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground",
-        copied && "text-emerald-400 hover:text-emerald-400",
         className,
       )}
     >
-      {copied ? <Check className="size-3.5 duration-150 animate-in zoom-in-50" /> : <Copy className="size-3.5" />}
+      {/* Both icons stay put and cross-fade, so the tick eases out instead of vanishing. */}
+      <span className="relative size-3.5">
+        <Copy className={cn("absolute inset-0 size-3.5 transition-[opacity,scale] duration-300 ease-out", copied ? "scale-50 opacity-0" : "scale-100 opacity-100")} />
+        <Check className={cn("absolute inset-0 size-3.5 text-emerald-400 transition-[opacity,scale] duration-300 ease-out", copied ? "scale-100 opacity-100" : "scale-50 opacity-0")} />
+      </span>
     </button>
   );
 }

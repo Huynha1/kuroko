@@ -1,12 +1,14 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Check, FolderGit2, FolderOpen, Loader2, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, FolderGit2, FolderOpen, Loader2, MessageSquare, Pencil, Plus, Trash2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { StatusDot } from "@/components/StatusBadge";
+import { Markdown } from "@/components/chat/Markdown";
+import { cn } from "@/lib/utils";
 import { daemon, errorText } from "@/lib/daemon";
 import type { Project, Repo, Task } from "@/types";
 
@@ -29,6 +31,8 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
   const [notes, setNotes] = useState<string | null>(null);
   const [savedNotes, setSavedNotes] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Shown formatted; click it (or Edit) to change the Markdown underneath.
+  const [editing, setEditing] = useState(false);
 
   useEffect(() => {
     setTitle(project.title);
@@ -36,6 +40,7 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
 
   useEffect(() => {
     setNotes(null);
+    setEditing(false);
     daemon
       .getProjectNotes(project.id)
       .then((n) => {
@@ -169,21 +174,45 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
                   </span>
                 ) : null}
               </span>
+              {notes !== null && (
+                <Button variant="ghost" size="sm" className="-my-1 -mr-2 h-7 gap-1.5 text-xs"
+                  // Keep the box focused until the click lands (WebKit doesn't focus buttons, so its blur would close the box first).
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => (editing ? (void saveNotes(), setEditing(false)) : setEditing(true))}>
+                  {editing ? <Check className="size-3.5" /> : <Pencil className="size-3.5" />}
+                  {editing ? "Done" : "Edit"}
+                </Button>
+              )}
             </div>
+            {!editing && notes !== null ? (
+              <NotesPreview text={notes} onEdit={() => setEditing(true)} />
+            ) : (
             <Textarea
+              autoFocus={editing}
+              // Opened to edit: the cursor at the end, ready to add to it.
+              onFocus={(e) => editing && e.currentTarget.setSelectionRange(e.currentTarget.value.length, e.currentTarget.value.length)}
               value={notes ?? ""}
               disabled={notes === null}
               onChange={(e) => setNotes(e.target.value)}
-              onBlur={() => void saveNotes()}
+              onBlur={(e) => {
+                void saveNotes();
+                // Back to the formatted view, unless focus moved within the box.
+                if (!e.currentTarget.closest(".rounded-lg")?.contains(e.relatedTarget as Node | null)) setEditing(false);
+              }}
               onKeyDown={(e) => {
                 if (e.metaKey && e.key === "s") {
                   e.preventDefault();
                   saveNotes();
+                } else if (e.key === "Escape") {
+                  e.preventDefault();
+                  void saveNotes();
+                  setEditing(false);
                 }
               }}
               placeholder={notes === null ? "Loading…" : ""}
               className="min-h-64 resize-y rounded-none border-0 px-4 py-3 font-mono text-xs leading-relaxed shadow-none focus-visible:ring-0 dark:bg-transparent"
             />
+            )}
           </div>
 
           {/* Reference files */}
@@ -266,6 +295,8 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
                       className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-muted/50"
                     >
                       <StatusDot status={t.status} />
+                      {/* An empty slot without an icon, so the titles line up. */}
+                      {t.icon ? <ItemIcon icon={t.icon} color={t.color} fallback={MessageSquare} /> : <span className="size-3.5 shrink-0" />}
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-muted-foreground" title={t.branch || "No changes yet, so no branch yet"}>
                         {t.branch || "no branch yet"}
@@ -282,6 +313,66 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
           </p>
         </div>
       </ScrollArea>
+    </div>
+  );
+}
+
+/** Instructions this tall or less show whole; taller ones fold to their start. */
+const FOLD_AT = 260;
+const FOLDED = 180;
+
+/**
+ * The shared instructions, formatted. Long ones fold to their start, faded, with
+ * "Show all" to open them. Clicking the text (not a link) edits it.
+ */
+function NotesPreview({ text, onEdit }: { text: string; onEdit: () => void }) {
+  const inner = useRef<HTMLDivElement>(null);
+  const [height, setHeight] = useState(0);
+  const [open, setOpen] = useState(false);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!el) return;
+    setHeight(el.offsetHeight);
+    const ro = new ResizeObserver(() => setHeight(el.offsetHeight));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+  const long = height > FOLD_AT;
+  if (!text.trim()) {
+    return (
+      <button onClick={onEdit} className="block w-full px-4 py-6 text-left text-sm text-muted-foreground transition-colors hover:bg-muted/30">
+        No shared instructions yet. Click to write some (Markdown works).
+      </button>
+    );
+  }
+  return (
+    <div>
+      <div
+        style={long ? { maxHeight: open ? height : FOLDED } : undefined}
+        className={cn(
+          "cursor-text overflow-hidden transition-[max-height] duration-300 ease-in-out motion-reduce:transition-none",
+          long && !open && "[mask-image:linear-gradient(to_bottom,black_50%,transparent)]",
+        )}
+        onClick={(e) => {
+          // A link or selected text: not a request to edit.
+          if ((e.target as HTMLElement).closest("a, button") || String(window.getSelection() ?? "")) return;
+          onEdit();
+        }}
+        title="Click to edit"
+      >
+        <div ref={inner} className="px-4 py-3">
+          <Markdown text={text} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+        </div>
+      </div>
+      {long && (
+        <button
+          onClick={() => setOpen((o) => !o)}
+          className="flex w-full items-center justify-center gap-1 border-t py-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted/30 hover:text-foreground"
+        >
+          {open ? "Show less" : "Show all"}
+          <ChevronDown className={cn("size-3.5 transition-transform duration-300", open && "rotate-180")} />
+        </button>
+      )}
     </div>
   );
 }

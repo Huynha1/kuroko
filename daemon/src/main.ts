@@ -460,10 +460,12 @@ async function handle(req: Request): Promise<unknown> {
       return null;
 
     case "script.run": {
-      // The status line's custom command (Settings → Status line), in the task's folder.
-      const task = db.getTask(str(p, "taskId"));
-      if (!task) throw new Error("Task not found");
-      return runScript(str(p, "command"), existsSync(task.folderPath) ? task.folderPath : homedir(), p.input);
+      // The status line's custom command (Settings → Status line), in the task's folder;
+      // with no task (Settings trying it out), in the home folder.
+      const taskId = typeof p.taskId === "string" ? p.taskId : null;
+      const task = taskId ? db.getTask(taskId) : null;
+      if (taskId && !task) throw new Error("Task not found");
+      return runScript(str(p, "command"), task && existsSync(task.folderPath) ? task.folderPath : homedir(), p.input);
     }
 
     case "terminals.run": {

@@ -73,7 +73,7 @@ export function StatusLine({
             <Script chat={chat} task={task} s={settings} onShowTerminal={onShowTerminal} />
           )
         ) : (
-          segment(id, chat.usage, limits, task, settings, now, git)
+          segment(id, chat.usage ?? freshUsage(chat.model), limits, task, settings, now, git)
         ),
     }))
     .filter((s): s is { id: SegmentId; node: ReactNode } => s.node != null);
@@ -316,7 +316,7 @@ function Script({ chat, task, s, onShowTerminal }: { chat: Chat; task: Task; s: 
           : undefined
       }
       className={cn(!result.ok && "text-red-400/80", clickable && "cursor-pointer hover:underline")}
-      data-tip={`${result.ok ? "" : "The command failed: "}${command}${clickable ? `\nClick to run: ${onClick}` : ""}`}
+      data-tip={`${result.ok ? "" : `The command failed: ${result.text}\n`}${command}${clickable ? `\nClick to run: ${onClick}` : ""}\n(Settings → Status line runs it and shows what it prints.)`}
     >
       {result.ok ? <Ansi text={result.text} /> : "⚠ command failed"}
     </span>
@@ -328,7 +328,7 @@ const ANSI_COLORS: Record<number, string> = {
   30: "#71717a", 31: "#f87171", 32: "#34d399", 33: "#facc15", 34: "#60a5fa", 35: "#c084fc", 36: "#22d3ee", 37: "#e4e4e7",
   90: "#a1a1aa", 91: "#fca5a5", 92: "#6ee7b7", 93: "#fde047", 94: "#93c5fd", 95: "#d8b4fe", 96: "#67e8f9", 97: "#fafafa",
 };
-function Ansi({ text }: { text: string }) {
+export function Ansi({ text }: { text: string }) {
   const parts: ReactNode[] = [];
   let style: { color?: string; fontWeight?: number; opacity?: number } = {};
   let i = 0;
@@ -577,19 +577,48 @@ function Limit({ label, name, w, plan, now, gauge }: { label: string; name: stri
   );
 }
 
+/**
+ * A chat before its first reply: everything at zero, so the line is there from the start
+ * rather than appearing after the first prompt. (Through a gateway such as Portkey there
+ * are no plan limits, so without this a new chat's line was almost empty.) The context
+ * window is known only when the chat names its model; it's filled in after the first turn.
+ */
+function freshUsage(model: string | null): ChatUsage {
+  return {
+    model,
+    contextTokens: 0,
+    contextWindow: model ? (/\[1m\]/i.test(model) ? 1_000_000 : 200_000) : null,
+    costUsd: 0,
+    turnCostUsd: 0,
+    inputTokens: 0,
+    outputTokens: 0,
+    cacheReadTokens: 0,
+    cacheWriteTokens: 0,
+    turnInputTokens: 0,
+    turnOutputTokens: 0,
+    turns: 0,
+    workMs: 0,
+    apiMs: 0,
+    lastTurnMs: 0,
+    at: "",
+  };
+}
+
 function Context({ u, s }: { u: ChatUsage; s: StatusLineSettings }) {
   if (u.contextTokens == null) return null;
-  const pct = u.contextWindow ? Math.min(100, (u.contextTokens / u.contextWindow) * 100) : null;
+  // Nothing used yet is 0%, even before the window is known (a new chat on Default).
+  const pct = u.contextWindow ? Math.min(100, (u.contextTokens / u.contextWindow) * 100) : u.contextTokens === 0 ? 0 : null;
   const tokens = `${formatTokens(u.contextTokens)}${u.contextWindow ? `/${formatTokens(u.contextWindow)}` : ""}`;
   const percent = pct == null ? null : `${Math.round(pct)}%`;
+  const fresh = u.contextTokens === 0 && !u.contextWindow;
   return (
     <span
       className="flex items-center gap-1.5"
-      data-tip={`Context: ${u.contextTokens.toLocaleString()}${u.contextWindow ? ` of ${u.contextWindow.toLocaleString()} tokens` : " tokens"}${percent ? ` (${percent})` : ""}\nClaude Code compacts the conversation when it gets close to full.`}
+      data-tip={fresh ? "Context: nothing used yet. The model's window shows after the first reply.\nClaude Code compacts the conversation when it gets close to full." : `Context: ${u.contextTokens.toLocaleString()}${u.contextWindow ? ` of ${u.contextWindow.toLocaleString()} tokens` : " tokens"}${percent ? ` (${percent})` : ""}\nClaude Code compacts the conversation when it gets close to full.`}
     >
       {pct != null && <Meter percent={pct} style={s.gauges.context} />}
       {percent && s.contextFormat !== "tokens" && <span className={levelColor(pct!).text}>{percent}</span>}
-      {(s.contextFormat !== "percent" || !percent) && (
+      {(s.contextFormat !== "percent" || !percent) && !fresh && (
         <span className={cn(percent && s.contextFormat === "both" && "text-muted-foreground/70")}>
           {tokens}
         </span>

@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, GripVertical, Pencil, Plus, RotateCcw, X } from "lucide-react";
-import { PreviewSegment, StatusLine, type StatusLinePreview } from "@/components/chat/StatusLine";
+import { ChevronLeft, ChevronRight, GripVertical, Loader2, Pencil, Play, Plus, RotateCcw, X } from "lucide-react";
+import { Ansi, PreviewSegment, StatusLine, type StatusLinePreview } from "@/components/chat/StatusLine";
+import { daemon, errorText } from "@/lib/daemon";
 import { ChoiceRow, NumberRow, TextRow } from "@/components/SettingsList";
 import { useGlide } from "@/lib/glide";
 import {
@@ -67,6 +68,38 @@ const samplePreview = (): StatusLinePreview => ({
   },
 });
 
+// ── The custom command, tried for real ──────────────────────────────────────
+// Settings runs your command (in your home folder) and shows what it prints, or why it
+// failed, both in the preview and under the command. (It used to show sample output,
+// which looked fine whatever the command did.)
+type Trial = { command: string; running: boolean; result: { text: string; ok: boolean; ms: number } | null };
+let trial: Trial = { command: "", running: false, result: null };
+const trialListeners = new Set<() => void>();
+const setTrial = (t: Trial) => {
+  trial = t;
+  trialListeners.forEach((l) => l());
+};
+function runTrial(command: string) {
+  if (!command.trim()) return setTrial({ command, running: false, result: null });
+  setTrial({ command, running: true, result: trial.command === command ? trial.result : null });
+  const started = Date.now();
+  const input = { session_id: "settings", cwd: "~", model: { id: null, display_name: null }, workspace: { current_dir: "~", project_dir: "~" }, cost: { total_cost_usd: 0 }, context_window: {} };
+  void daemon
+    .runScript(null, command, input)
+    .catch((err) => ({ text: errorText(err), ok: false }))
+    .then((r) => trial.command === command && setTrial({ command, running: false, result: { ...r, ms: Date.now() - started } }));
+}
+function useTrial(command: string): Trial {
+  const t = useSyncExternalStore(
+    (l) => (trialListeners.add(l), () => void trialListeners.delete(l)),
+    () => trial,
+  );
+  useEffect(() => {
+    if (trial.command !== command) runTrial(command);
+  }, [command]);
+  return t;
+}
+
 const labelOf = (id: SegmentId) => SEGMENTS.find((x) => x.id === id)?.label ?? id;
 
 /**
@@ -77,7 +110,14 @@ const labelOf = (id: SegmentId) => SEGMENTS.find((x) => x.id === id)?.label ?? i
  */
 export function StatusLineEditor() {
   const s = useStatusLine();
-  const [preview] = useState(samplePreview);
+  const [sample] = useState(samplePreview);
+  const tried = useTrial(s.script.command);
+  // Your command's real first line in the preview (or its error), once it has run.
+  const preview = useMemo<StatusLinePreview>(() => {
+    const r = tried.result;
+    if (!r) return sample;
+    return { ...sample, script: r.ok ? r.text || "\u001b[2m(prints nothing)\u001b[0m" : `\u001b[31m⚠ ${r.text}\u001b[0m` };
+  }, [sample, tried.result]);
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<SegmentId | null>(null);
   /** The order while dragging, committed on release. */
@@ -437,6 +477,7 @@ function Options({ id, s }: { id: SegmentId; s: StatusLineSettings }) {
           value={s.script.command}
           onSave={(command) => setStatusLine({ script: { ...s.script, command } })}
         />
+        <TrialRow command={s.script.command} />
         <NumberRow
           label="Run every"
           suffix="seconds"
@@ -455,7 +496,7 @@ function Options({ id, s }: { id: SegmentId; s: StatusLineSettings }) {
           Runs in the task's folder through your login shell, at the interval and after each of Claude's turns, and shows the
           first line it prints. ANSI colours work. Like Claude Code's own status line command, it gets JSON on stdin (session,
           model, folder, cost, context), so a script written for that can be reused. On click runs its command in one of the
-          task's terminals, e.g. to renew a key. The preview shows sample output.
+          task's terminals, e.g. to renew a key. Here it's tried in your home folder.
         </p>
       </>
     );
@@ -479,6 +520,37 @@ function Options({ id, s }: { id: SegmentId; s: StatusLineSettings }) {
 }
 
 /** The ‹ › on the selected figure: moves it one place. */
+/** What the command prints when run now (or why it failed), with a button to run it again. */
+function TrialRow({ command }: { command: string }) {
+  const t = useTrial(command);
+  if (!command.trim()) return null;
+  const r = t.command === command ? t.result : null;
+  return (
+    <div className="flex min-h-10 items-center gap-3 px-3 py-2 text-xs">
+      <span className="w-28 shrink-0 text-muted-foreground">Prints</span>
+      <span className="min-w-0 flex-1 truncate font-mono">
+        {t.running && !r ? (
+          <span className="flex items-center gap-1.5 text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" /> Running…
+          </span>
+        ) : !r ? null : r.ok ? (
+          r.text ? <Ansi text={r.text} /> : <span className="text-amber-400">Nothing: the status line will leave it out</span>
+        ) : (
+          <span className="text-red-400" title={r.text}>⚠ {r.text}</span>
+        )}
+      </span>
+      {r && <span className="shrink-0 text-muted-foreground/70 tabular-nums">{(r.ms / 1000).toFixed(1)}s</span>}
+      <button
+        onClick={() => runTrial(command)}
+        disabled={t.running}
+        className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
+      >
+        {t.running ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />} Run again
+      </button>
+    </div>
+  );
+}
+
 function NudgeButton({ title, disabled, onClick, children }: { title: string; disabled: boolean; onClick: () => void; children: React.ReactNode }) {
   return (
     <button

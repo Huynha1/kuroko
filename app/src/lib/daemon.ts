@@ -86,7 +86,8 @@ export const daemon = {
   chatCommands: (chatId: string) => request<ChatCommand[]>("chats.commands", { chatId }),
   /** Models this chat can use (starts its process if needed; no tokens). */
   /** The status line's custom command, in the task's folder; `input` goes to its stdin as JSON. */
-  runScript: (taskId: string, command: string, input: unknown) => request<{ text: string; ok: boolean }>("script.run", { taskId, command, input }),
+  /** Runs the status line's command (no task: from Settings, in the home folder). */
+  runScript: (taskId: string | null, command: string, input: unknown) => request<{ text: string; ok: boolean }>("script.run", { taskId, command, input }),
   /** Runs a command in one of the task's terminals; returns that terminal's session. */
   runInTerminal: (taskId: string, command: string) => request<string>("terminals.run", { taskId, command }),
   /** Settings → MCP servers: Claude Code's servers outside any chat. */

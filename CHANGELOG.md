@@ -7,6 +7,31 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Formatting in the message box** (the T button): a Markdown toolbar over the text, and
+  ↩ makes a new line (send with ⌘↩ or the button), as in Teams. Lists carry on as you
+  type; ⌘B, ⌘I, ⌘E, ⌘⇧X and ⌘⇧K format. Markdown you send shows formatted in your bubble.
+- **⌘⌥N makes a new project**; the folder button's tooltip says so.
+- **Shared instructions on a project page show formatted**: click or Edit to change the
+  Markdown; long ones fold, with "Show all".
+- 21 more icon colours (pale, deep and neutrals).
+- Settings → Status line runs your custom command and shows what it prints, or why it failed.
+
+### Changed
+- Dragging a task onto a project shows where it will go: the group lights up and the label
+  says "Move to …"; the other places it could go are outlined.
+- A new chat's status line starts at zero instead of appearing after the first reply
+  (through a gateway like Portkey there are no plan limits to fill it).
+- The project page's task list shows each task's icon.
+- The copy tick fades in and out instead of vanishing.
+- Drafts set off by a lead-in ("Here's a message you can send:") get their own copy button
+  even when Claude doesn't quote them; side chats are asked to quote drafts too.
+- The status line's custom command gets 15 s (was 5), and its error shows on hover.
+
+### Fixed
+- ⌘N and ⌘T on a project's page make the task in that project, including one just created
+  (opening a new project used to jump to another task).
+
 ## v0.1.10 (2026-12-02)
 
 ### Changed

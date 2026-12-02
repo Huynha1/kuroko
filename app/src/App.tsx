@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { usePanelRef } from "react-resizable-panels";
 import { MessageSquarePlus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -126,13 +126,26 @@ export default function App() {
     if (selectedTaskId && connection === "connected") void daemon.syncBranches(selectedTaskId).catch(() => {});
   }, [selectedTaskId, connection]);
 
+  // Something just created and opened: the list it belongs to may not have it yet.
+  const awaiting = useRef<string | null>(null);
+  const openNew = (s: NonNullable<Selection>) => {
+    awaiting.current = s.id;
+    setSelection(s);
+  };
+
   // Keep a valid selection as tasks and repos come and go.
   useEffect(() => {
-    if (task || repo || project || connection !== "connected") return;
+    if (task || repo || project) {
+      awaiting.current = null;
+      return;
+    }
+    // Wait for it rather than jumping to the first task (a new project's page, then ⌘N,
+    // used to land in whatever task that was).
+    if (connection !== "connected" || (selection && selection.id === awaiting.current)) return;
     if (tasks.length) setSelection({ kind: "task", id: tasks[0].id });
     else if (repos.length) setSelection({ kind: "repo", id: repos[0].id });
     else setSelection(null);
-  }, [task, repo, project, tasks, repos, connection]);
+  }, [task, repo, project, tasks, repos, connection, selection]);
 
   // Settings cover the whole window; what you had open stays loaded underneath
   // (terminals attached, tabs as they were), so Back (or Esc) is instant.
@@ -152,8 +165,8 @@ export default function App() {
 
   /**
    * The New task dialog, starting empty: no project or repos unless the place it was
-   * opened from says so (a project's + or page, a repo's page). The general New task
-   * (the sidebar's top +, ⌘N) doesn't guess from what happens to be selected.
+   * opened from says so (a project's + or page, a repo's page; ⌘N on a project's page).
+   * The sidebar's top + doesn't guess from what happens to be selected.
    */
   const openNewTask = (repoId?: string, projectId?: string) => {
     setNewTask({ projectId: projectId ?? null, repoIds: repoId ? [repoId] : undefined });
@@ -168,7 +181,7 @@ export default function App() {
     try {
       const t = await daemon.createTask("", [], projectId);
       reveal(projectId);
-      setSelection({ kind: "task", id: t.id });
+      openNew({ kind: "task", id: t.id });
     } catch (err) {
       setError(errorText(err));
     }
@@ -180,7 +193,7 @@ export default function App() {
       const t = await daemon.createChat();
       // New chats have no project, so make sure "No project" is shown in the sidebar.
       reveal(null);
-      setSelection({ kind: "task", id: t.id });
+      openNew({ kind: "task", id: t.id });
     } catch (err) {
       setError(errorText(err));
     }
@@ -237,11 +250,19 @@ export default function App() {
     // e.code, not e.key: shortcuts pressed inside a browser tab's page arrive as
     // synthetic events that only carry the code.
     const onKey = (e: KeyboardEvent) => {
+      // ⌘⌥N: a new project (⌘⇧N is the side panel's notes).
+      if (e.metaKey && e.altKey && !e.ctrlKey && !e.shiftKey && e.code === "KeyN") {
+        e.preventDefault();
+        setNewProjectOpen(true);
+        return;
+      }
       if (!e.metaKey || e.ctrlKey || e.altKey) return;
       if (e.code === "KeyT" && !e.shiftKey && !task && connection === "connected") {
         // With a task open, its workspace handles ⌘T (a terminal, or a new task in its project).
         e.preventDefault();
-        void newChat();
+        // On a project's page: a task in that project; elsewhere a chat with no project.
+        if (project) void quickTask(project.id);
+        else void newChat();
       } else if (e.code === "KeyR" && e.shiftKey) {
         // ⌘⇧R reloads the app's interface (⌘R alone is for reloading a web page tab).
         // Agents keep running: they live in the background process.
@@ -249,7 +270,8 @@ export default function App() {
         window.location.reload();
       } else if (e.code === "KeyN" && !e.shiftKey) {
         e.preventDefault();
-        openNewTask();
+        // On a project's page, the new task starts in that project.
+        openNewTask(undefined, project?.id);
       } else if (e.code === "Comma" && !e.shiftKey) {
         e.preventDefault();
         openSettings();
@@ -429,7 +451,7 @@ export default function App() {
         defaultRepoIds={newTask?.repoIds}
         onCreated={(t) => {
           reveal(t.projectId);
-          setSelection({ kind: "task", id: t.id });
+          openNew({ kind: "task", id: t.id });
         }}
       />
       <NewProjectDialog
@@ -437,7 +459,7 @@ export default function App() {
         onOpenChange={setNewProjectOpen}
         onCreated={(p) => {
           reveal(p.id);
-          setSelection({ kind: "project", id: p.id });
+          openNew({ kind: "project", id: p.id });
         }}
       />
       <AppearanceDialog

@@ -483,6 +483,8 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return { path, text, binary: false, truncated: false, size: text.length };
     }
     case "script.run":
+      // A command naming a missing file fails, as a real one would.
+      if (/missing|does-not-exist/.test(String(p.command))) return { text: `zsh:1: no such file or directory: ${String(p.command)}`, ok: false };
       return { text: "\x1b[33mPK: 11d\x1b[0m", ok: true };
     case "terminals.run":
       return `${findTask(p.taskId).tmuxSession}__2`;
@@ -521,6 +523,10 @@ function handle(method: string, p: Record<string, unknown>): unknown {
           "> The checkout total now counts quantities properly. Two of the same item used to be charged once; that's fixed and rounding happens once at the end.\n\n" +
           "And a longer one, set apart with rules (as Claude sometimes does):\n\n---\n\n" +
           "Hey team, the checkout fix is in. What changed:\n\n- quantities are counted\n- rounding happens once\n\n---\n\n" +
+          // As a CLAUDE.md asking for plain text after a lead-in gets it (no quote, no rules).
+          "Here's a message you can send:\n\n" +
+          "Portkey is an AI gateway. It sits between your app and providers like Anthropic and Bedrock, so you call one API and it routes each request.\n\n" +
+          "On top of that it logs every request and tracks cost.\n\n" +
           "Want me to add a test for the quantity case so it can't come back?";
         const pieces = reply.match(/\S+\s*/g) ?? [];
         const thought = "The user wants to know why the total was off. Checking how the basket sums each line, then whether rounding happens per line or once.";

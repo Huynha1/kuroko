@@ -6,7 +6,8 @@
 
 import { spawn } from "node:child_process";
 
-const TIMEOUT_MS = 5_000;
+// A login shell can be slow to start (a work Mac's profile), and some commands ask a server.
+const TIMEOUT_MS = 15_000;
 const MAX_OUTPUT = 4_000;
 
 export interface ScriptResult {
@@ -23,7 +24,7 @@ export function runScript(command: string, cwd: string, input: unknown): Promise
     let err = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      resolve({ text: "timed out", ok: false });
+      resolve({ text: `timed out after ${TIMEOUT_MS / 1000}s`, ok: false });
     }, TIMEOUT_MS);
     child.stdout.on("data", (d: Buffer) => (out = (out + d.toString()).slice(0, MAX_OUTPUT)));
     child.stderr.on("data", (d: Buffer) => (err = (err + d.toString()).slice(0, MAX_OUTPUT)));
