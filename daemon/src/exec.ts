@@ -2,7 +2,8 @@
 // so task names and paths can't inject commands.
 
 import { execFile, spawn } from "node:child_process";
-import { existsSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
+import { homedir } from "node:os";
 import { promisify } from "node:util";
 import { delimiter, join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -36,8 +37,40 @@ export async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 export async function tmux(...args: string[]): Promise<string> {
-  const { stdout } = await run(TMUX_BIN, ["-L", TMUX_SOCKET, "-f", TMUX_CONF, ...args]);
+  // From the home folder: the first command starts the tmux server, which stays in the
+  // folder it was started from for good. The daemon's own folder is inside the app, and
+  // an update replaces it (or ran it from a temporary copy, since deleted).
+  const { stdout } = await run(TMUX_BIN, ["-L", TMUX_SOCKET, "-f", TMUX_CONF, ...args], { cwd: homedir() });
   return stdout.trim();
+}
+
+/** A terminal session for a task, its shell in the task's folder. */
+export async function tmuxNewSession(session: string, folder: string, port: number) {
+  // A shell started in a folder that isn't there starts lost ("getcwd: cannot access parent directories").
+  mkdirSync(folder, { recursive: true });
+  await tmux("new-session", "-d", "-s", session, "-c", folder, "-e", `PORT=${port}`);
+  await tmuxFindShell(session, folder);
+}
+
+/**
+ * Restarts a terminal's shell in `folder` if it's in one that no longer exists, and is
+ * idle (at a prompt; something still running is left alone). Says whether it did.
+ *
+ * A tmux server whose own folder was deleted (one started from an update's temporary
+ * copy of the app) ignores -c: every shell it starts lands in that dead folder. So the
+ * shell is started with an explicit cd instead, which works either way.
+ */
+export async function tmuxFindShell(session: string, folder: string): Promise<boolean> {
+  const path = await tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_current_path}").catch(() => "");
+  if (!path || existsSync(path) || !(await tmuxIsIdle(session))) return false;
+  mkdirSync(folder, { recursive: true });
+  await tmux("respawn-pane", "-k", "-t", `=${session}:`, "-c", folder, shellIn(folder));
+  return true;
+}
+
+/** A command that starts the user's login shell in `folder`. */
+export function shellIn(folder: string): string {
+  return `cd -- '${folder.replaceAll("'", `'\\''`)}' && exec "\${SHELL:-/bin/zsh}" -l`;
 }
 
 export async function tmuxHasSession(name: string): Promise<boolean> {

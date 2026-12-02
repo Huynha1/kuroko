@@ -20,7 +20,7 @@ import * as chats from "./chats.ts";
 import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
 import { cloneDir } from "./settings.ts";
-import { EXTRA_SEPARATOR, errorMessage, gh, git, openInTerminal, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames } from "./exec.ts";
+import { EXTRA_SEPARATOR, errorMessage, gh, git, openInTerminal, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames, tmuxFindShell, tmuxNewSession } from "./exec.ts";
 import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
 
 const PORT_BASE = 4100;
@@ -341,7 +341,7 @@ export async function createTask(params: {
     writeTaskNotes(task);
 
     // 2. One terminal for the whole task, opened in the task folder.
-    await tmux("new-session", "-d", "-s", tmuxSession, "-c", folderPath, "-e", `PORT=${port}`);
+    await tmuxNewSession(tmuxSession, folderPath, port);
     tmuxStarted = true;
 
     // 3. Record it.
@@ -849,9 +849,7 @@ export function setTaskNotes(taskId: string, content: string) {
 
 
 async function startSession(task: Task, session: string) {
-  // A shell started in a folder that isn't there starts lost ("getcwd: cannot access parent directories").
-  mkdirSync(task.folderPath, { recursive: true });
-  await tmux("new-session", "-d", "-s", session, "-c", task.folderPath, "-e", `PORT=${task.port}`);
+  await tmuxNewSession(session, task.folderPath, task.port);
 }
 
 /**
@@ -863,10 +861,7 @@ async function startSession(task: Task, session: string) {
  */
 export async function reviveLostShells(task: Task, sessions?: string[]) {
   for (const session of sessions ?? (await taskSessions(task))) {
-    const path = await tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_current_path}").catch(() => "");
-    if (!path || existsSync(path) || !(await tmuxIsIdle(session))) continue;
-    mkdirSync(task.folderPath, { recursive: true });
-    await tmux("respawn-pane", "-k", "-t", `=${session}:`, "-c", task.folderPath).catch(() => {});
+    await tmuxFindShell(session, task.folderPath).catch(() => false);
   }
 }
 
@@ -968,8 +963,7 @@ export async function reconcile() {
       continue;
     }
     if (!(await tmuxHasSession(task.tmuxSession))) {
-      await tmux("new-session", "-d", "-s", task.tmuxSession, "-c", task.folderPath, "-e", `PORT=${task.port}`)
-        .catch(() => {});
+      await tmuxNewSession(task.tmuxSession, task.folderPath, task.port).catch(() => {});
     }
     // The app writes this file: refreshed at start, so older tasks get what's new in it.
     try {

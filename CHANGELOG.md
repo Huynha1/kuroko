@@ -7,6 +7,17 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- The sidebar's **Repos** section is now **Repositories**, and has no + while it's empty:
+  the "Add a git repository" button below it does the same.
+
+### Fixed
+- **Terminals stuck with "getcwd: cannot access parent directories" after an update.**
+  An auto-update could start Kuroko's tmux server from a temporary copy of the app,
+  since deleted; such a server puts every new shell in that dead folder. Shells now
+  start in their task's folder anyway, ones already lost move there when opened, and
+  a new tmux server starts from your home folder.
+
 ## v0.1.12 (2026-12-02)
 
 ### Added

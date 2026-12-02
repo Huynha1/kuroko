@@ -677,11 +677,15 @@ export function Sidebar({
 
           {/* Repos registered with the app */}
           <section>
-            <SectionHeader title="Repos" action={{ label: "Add repo", onClick: addRepo }} />
+            {/* No + while the big "Add a git repository" button below does the same. */}
+            <SectionHeader
+              title="Repositories"
+              action={connection === "connected" && repos.length === 0 ? undefined : { label: "Add repository", onClick: addRepo }}
+            />
             {connection === "connected" && repos.length === 0 && (
               <div className="px-2 py-2">
                 <Button size="sm" variant="outline" onClick={addRepo} className="w-full gap-1.5">
-                  <FolderGit2 className="size-3.5" /> Add a git repo
+                  <FolderGit2 className="size-3.5" /> Add a git repository
                 </Button>
               </div>
             )}
@@ -754,12 +758,13 @@ function SectionHeader({
   action,
 }: {
   title: string;
-  action: { label: string; onClick: () => void; disabled?: boolean };
+  action?: { label: string; onClick: () => void; disabled?: boolean };
 }) {
   return (
-    <div className="flex items-center justify-between px-2 pb-1">
+    // As tall with or without the button, so the list below doesn't shift.
+    <div className="flex min-h-7 items-center justify-between px-2 pb-1">
       <span className="text-xs font-semibold text-muted-foreground">{title}</span>
-      <Button
+      {action && <Button
         variant="ghost"
         size="icon"
         className="size-6"
@@ -768,7 +773,7 @@ function SectionHeader({
         onClick={action.onClick}
       >
         <Plus className="size-3.5" />
-      </Button>
+      </Button>}
     </div>
   );
 }
