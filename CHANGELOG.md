@@ -7,6 +7,16 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Markdown shows as you type in the message box**, as in Obsidian: **bold**, _italic_,
+  `code`, links, headings, lists and quotes show formatted, their markup hidden until the
+  cursor is in them (backspace into **bold** and the stars come back to edit).
+- Removing a project asks first.
+
+### Changed
+- A chat's message box has the cursor ready when it opens (a new task, ⌘T, a task picked
+  in the sidebar), unless you're typing somewhere else.
+
 ## v0.1.11 (2026-12-02)
 
 ### Added

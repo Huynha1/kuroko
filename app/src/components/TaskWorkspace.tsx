@@ -537,7 +537,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     setSideFocused(false);
     requestAnimationFrame(() => {
       const el = containerRef.current?.querySelector(`[data-tabset-id="${CSS.escape(tabsetId)}"]`);
-      const targets = el?.querySelectorAll<HTMLElement>("[data-tab-content] .xterm-helper-textarea, [data-tab-content] textarea");
+      const targets = el?.querySelectorAll<HTMLElement>("[data-tab-content] .xterm-helper-textarea, [data-tab-content] textarea, [data-tab-content] .cm-content");
       const visible = [...(targets ?? [])].find((t) => t.closest("[data-tab-content]")?.getClientRects().length);
       const page = [...(el?.querySelectorAll<HTMLElement>("[data-tab-content] [data-browser-page]") ?? [])].find((p) => p.getClientRects().length);
       // A web page is a native view: give it macOS's keyboard focus. Otherwise take focus

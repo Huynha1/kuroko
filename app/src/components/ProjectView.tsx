@@ -7,6 +7,7 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { Textarea } from "@/components/ui/textarea";
 import { StatusDot } from "@/components/StatusBadge";
+import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
 import { Markdown } from "@/components/chat/Markdown";
 import { cn } from "@/lib/utils";
 import { daemon, errorText } from "@/lib/daemon";
@@ -105,17 +106,13 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
       .updateProject(project.id, { defaultRepoIds: project.defaultRepoIds.filter((id) => id !== repoId) })
       .catch((err) => onError(errorText(err)));
 
-  const remove = async () => {
-    try {
-      await daemon.removeProject(project.id);
-      onRemoved();
-    } catch (err) {
-      onError(errorText(err));
-    }
-  };
+  // Removing asks first.
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const remove = () => setConfirmRemove(true);
 
   return (
     <div className="flex h-full flex-col">
+      <RemoveProjectDialog project={confirmRemove ? project : null} onOpenChange={setConfirmRemove} onRemoved={onRemoved} />
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
         <button
           onClick={onEditAppearance}

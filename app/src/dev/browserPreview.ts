@@ -47,7 +47,8 @@ const task = (
     ? `/Users/you/.agent-orchestrator/projects/${projectId}/tasks/${name}`
     : `/Users/you/.agent-orchestrator/tasks/${name}`;
   return {
-    id: `t-${name}`, // stable across reloads, so saved tab layouts still apply
+    // Stable across reloads, so saved tab layouts still apply; untitled ones (⌘T) each get their own.
+    id: name ? `t-${name}` : `t-untitled-${Math.random().toString(36).slice(2, 8)}`,
     name,
     title,
     ticketKey: /^[A-Z]+-\d+/.exec(title)?.[0] ?? null,

@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ItemIcon } from "@/lib/appearance";
 import { AppWindow, CircleAlert, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
@@ -17,6 +17,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { completeTask } from "@/components/CompleteTaskDialog";
+import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
 import { daemon, errorText } from "@/lib/daemon";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
@@ -201,7 +202,10 @@ export function ProjectMenu({
   children: ReactNode;
 }) {
   const fail = (err: unknown) => onError(errorText(err));
+  const [confirmRemove, setConfirmRemove] = useState(false);
   return (
+    <>
+    <RemoveProjectDialog project={confirmRemove ? project : null} onOpenChange={setConfirmRemove} onRemoved={onRemoved} />
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-56">
@@ -229,11 +233,13 @@ export function ProjectMenu({
         <ContextMenuItem
           variant="destructive"
           disabled={taskCount > 0}
-          onSelect={() => daemon.removeProject(project.id).then(onRemoved, fail)}
+          // Asks first (the dialog opens once the menu has closed).
+          onSelect={() => setConfirmRemove(true)}
         >
-          <Trash2 /> {taskCount > 0 ? "Remove project (has tasks)" : "Remove project"}
+          <Trash2 /> {taskCount > 0 ? "Remove project (has tasks)" : "Remove project…"}
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+    </>
   );
 }

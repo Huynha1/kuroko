@@ -34,22 +34,20 @@ export type Format = "bold" | "italic" | "strike" | "code" | "link" | "heading" 
 const WRAP: Partial<Record<Format, string>> = { bold: "**", italic: "_", strike: "~~", code: "`" };
 const PREFIX: Partial<Record<Format, string>> = { heading: "## ", bullet: "- ", quote: "> " };
 
-/**
- * Replaces [start, end) with `text` and selects [selStart, selEnd) after. Goes through the
- * browser's own editing (insertText), so ⌘Z undoes it and the box's onChange runs.
- */
-function replace(el: HTMLTextAreaElement, start: number, end: number, text: string, selStart: number, selEnd: number) {
-  el.focus();
-  el.setSelectionRange(start, end);
-  if (!document.execCommand("insertText", false, text)) {
-    el.setRangeText(text, start, end, "end");
-    el.dispatchEvent(new Event("input", { bubbles: true }));
-  }
-  el.setSelectionRange(selStart, selEnd);
+/** What the formats work on: the message box's text and selection (MarkdownEditor). */
+export interface TextTarget {
+  value: string;
+  selectionStart: number;
+  selectionEnd: number;
+  /** Replaces [start, end) with `text`, then selects [selStart, selEnd); one undo step. */
+  replace: (start: number, end: number, text: string, selStart: number, selEnd: number) => void;
 }
 
+const replace = (el: TextTarget, start: number, end: number, text: string, selStart: number, selEnd: number) =>
+  el.replace(start, end, text, selStart, selEnd);
+
 /** Applies a format to the box's selection (or at the cursor); a second press takes it off. */
-export function applyFormat(el: HTMLTextAreaElement, f: Format) {
+export function applyFormat(el: TextTarget, f: Format) {
   const v = el.value;
   const s = el.selectionStart;
   const e = el.selectionEnd;
@@ -103,7 +101,7 @@ export function applyFormat(el: HTMLTextAreaElement, f: Format) {
  * ↩ inside a list or quote while formatting: the next line carries it on ("- ", "2. ", "> ").
  * On an empty item it ends the list instead. Returns false when the line isn't one.
  */
-export function continueList(el: HTMLTextAreaElement): boolean {
+export function continueList(el: TextTarget): boolean {
   const v = el.value;
   const s = el.selectionStart;
   if (s !== el.selectionEnd) return false;

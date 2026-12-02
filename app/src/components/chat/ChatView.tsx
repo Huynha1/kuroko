@@ -30,6 +30,7 @@ import { Markdown } from "@/components/chat/Markdown";
 import { McpDialog } from "@/components/chat/McpDialog";
 import { SkillsDialog } from "@/components/chat/SkillsDialog";
 import { CopyButton } from "@/components/chat/CopyButton";
+import { MarkdownEditor, type MarkdownEditorHandle } from "@/components/chat/MarkdownEditor";
 import { FormatBar, applyFormat, continueList, formatForKey, keepLineBreaks, looksLikeMarkdown, useFormattingMode } from "@/components/chat/Formatting";
 import { QuestionCard } from "@/components/chat/QuestionCard";
 import {
@@ -467,6 +468,7 @@ export function ChatView({
       ) : (
       <Composer
         zoom={zoom}
+        autoFocus
         controls={
           current && (
             <ChatControls
@@ -1266,7 +1268,10 @@ function Composer({
   waiting,
   onSend,
   onStop,
+  autoFocus,
 }: {
+  /** Focus the box when it appears, if nothing else has focus (a new task, ⌘T). */
+  autoFocus?: boolean;
   /** Model, effort and mode, in the box's bottom row. */
   controls?: ReactNode;
   /** The status line, under the box. */
@@ -1287,7 +1292,7 @@ function Composer({
   onPickFiles: () => void;
   onStop: () => void;
 }) {
-  const ref = useRef<HTMLTextAreaElement>(null);
+  const ref = useRef<MarkdownEditorHandle>(null);
   // Formatting on (Teams-style): a toolbar over the text, ↩ a new line, ⌘↩ or the button sends.
   const [formatting, toggleFormatting] = useFormattingMode();
 
@@ -1378,87 +1383,79 @@ function Composer({
             onHover={setPicked}
           />
         )}
-        {formatting && <FormatBar disabled={disabled} onFormat={(f) => ref.current && applyFormat(ref.current, f)} />}
+        {formatting && <FormatBar disabled={disabled} onFormat={(f) => {
+            const t = ref.current?.target();
+            if (t) applyFormat(t, f);
+          }} />}
         <PendingFiles files={files} onRemove={onRemoveFile} />
         {/* The text, full width. */}
         <div className="flex px-1.5 pt-1.5">
-        {/* Grows with the text without measuring it: an invisible copy of the text sets
-            the height (measuring breaks under ⌘+ / ⌘− zoom). Scrolls past 15 lines. */}
-        <div
-          className="grid min-w-0 flex-1 grid-cols-[minmax(0,1fr)] overflow-hidden *:col-start-1 *:row-start-1"
-          // WebKit lays out a textarea wrongly under CSS zoom (offset text, scrollbars), so
-          // this part cancels the box's zoom and scales its text and spacing directly.
-          style={{ zoom: 1 / zoom, maxHeight: 240 * zoom }}
-        >
-          <div aria-hidden className="invisible whitespace-pre-wrap [overflow-wrap:anywhere]" style={typing}>
-            {(draft || placeholder) + " "}
-          </div>
-        <textarea
+        {/* Markdown shows formatted as you type (MarkdownEditor). It grows with the text and
+            scrolls past about 15 lines. WebKit lays text editing out wrongly under CSS zoom,
+            so this part cancels the box's zoom and scales its text and spacing directly. */}
+        <MarkdownEditor
           ref={ref}
-          onPaste={(e) => {
-            // Pasted files (e.g. a screenshot) become attachments; pasted text stays text.
-            if (e.clipboardData.files.length) {
-              e.preventDefault();
-              onPasteFiles(e.clipboardData.files, { start: e.currentTarget.selectionStart, end: e.currentTarget.selectionEnd });
-            }
-          }}
           value={draft}
-          rows={1}
+          onChange={setDraft}
+          onPasteFiles={onPasteFiles}
+          placeholder={placeholder}
           disabled={disabled}
-          onChange={(e) => setDraft(e.target.value)}
-          onKeyDown={(e) => {
+          focusKey={autoFocus ? (chatId ?? null) : null}
+          className="flex-1 [overflow-wrap:anywhere]"
+          style={{ ...typing, zoom: 1 / zoom, maxHeight: 240 * zoom }}
+          onKeyDown={(e, t) => {
+            const handled = () => {
+              e.preventDefault();
+              return true;
+            };
             if (menuOpen && matches.length) {
               if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-                e.preventDefault();
                 const n = matches.length;
                 setPicked((i) => (i + (e.key === "ArrowDown" ? 1 : n - 1)) % n);
-                return;
+                return handled();
               }
               if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
-                e.preventDefault();
                 choose(matches[Math.min(picked, matches.length - 1)], e.key === "Enter");
-                return;
+                return handled();
               }
             }
             if (e.key === "Tab" && e.shiftKey) {
               // Like Claude Code: ⇧Tab cycles the permission mode.
-              e.preventDefault();
               onCycleMode();
-              return;
+              return handled();
             }
             if (menuOpen && e.key === "Escape") {
-              e.preventDefault();
               setDismissed(draft);
-              return;
+              return handled();
             }
             const f = formatting ? formatForKey(e) : null;
             if (f) {
               // Here ⌘B bolds rather than folding the sidebar.
-              e.preventDefault();
               e.stopPropagation();
-              applyFormat(e.currentTarget, f);
-              return;
+              applyFormat(t, f);
+              return handled();
             }
-            if (e.key === "Enter" && (e.metaKey || e.ctrlKey) && !e.nativeEvent.isComposing) {
+            if (e.key !== "Enter" || e.isComposing) {
+              if (e.key === "Escape" && busy && !draft) {
+                onStop();
+                return handled();
+              }
+              return false;
+            }
+            if (e.metaKey || e.ctrlKey) {
               // ⌘↩ sends, formatting on or off.
-              e.preventDefault();
               void submit();
-            } else if (e.key === "Enter" && formatting && !e.nativeEvent.isComposing) {
-              // ↩ is a new line, carrying on a list or quote.
-              if (!e.shiftKey && continueList(e.currentTarget)) e.preventDefault();
-            } else if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              void submit();
-            } else if (e.key === "Escape" && busy && !draft) {
-              e.preventDefault();
-              onStop();
+              return handled();
             }
+            if (formatting || e.shiftKey) {
+              // A new line (with formatting on, carrying on a list or quote).
+              if (!(formatting && !e.shiftKey && continueList(t))) t.newline();
+              return handled();
+            }
+            void submit();
+            return handled();
           }}
-          placeholder={placeholder}
-          style={typing}
-          className="block h-full w-full min-w-0 resize-none overflow-x-hidden overflow-y-auto bg-transparent [overflow-wrap:anywhere] outline-none placeholder:text-muted-foreground"
         />
-        </div>
         </div>
         {/* Attach on the left; model, effort and mode, then send, on the right. */}
         <div className="flex items-center gap-1 px-1.5 pb-1.5">

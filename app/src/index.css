@@ -380,3 +380,29 @@
 .is-chat .chat-find {
   top: 48px;
 }
+
+/* The message box's live Markdown (components/chat/MarkdownEditor.tsx): formatting shows as
+   you type, its markup hidden until the cursor is in it. */
+.md-input .cm-md-strong { font-weight: 600; }
+.md-input .cm-md-em { font-style: italic; }
+.md-input .cm-md-strike { text-decoration: line-through; text-decoration-color: color-mix(in oklab, currentColor 60%, transparent); }
+.md-input .cm-md-code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: color-mix(in oklab, var(--muted) 85%, transparent);
+  border-radius: 4px;
+  padding: 0.05em 0.25em;
+}
+.md-input .cm-md-link { color: rgb(56 189 248); text-decoration: underline; text-underline-offset: 2px; }
+.md-input .cm-md-h1 { font-size: 1.3em; font-weight: 600; }
+.md-input .cm-md-h2 { font-size: 1.15em; font-weight: 600; }
+.md-input .cm-md-h3 { font-weight: 600; }
+.md-input .cm-md-mark, .md-input .cm-md-listmark { color: var(--muted-foreground); }
+.md-input .cm-md-bullet { color: var(--muted-foreground); }
+.md-input .cm-md-quote { border-left: 2px solid color-mix(in oklab, var(--muted-foreground) 50%, transparent); padding-left: 0.6em !important; color: var(--muted-foreground); }
+.md-input .cm-md-codeblock {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.9em;
+  background: color-mix(in oklab, var(--muted) 60%, transparent);
+  padding: 0 0.5em !important;
+}
