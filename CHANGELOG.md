@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.11 (2026-12-02)
+
 ### Added
 - **Formatting in the message box** (the T button): a Markdown toolbar over the text, and
   ↩ makes a new line (send with ⌘↩ or the button), as in Teams. Lists carry on as you

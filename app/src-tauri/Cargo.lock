@@ -2137,7 +2137,7 @@ dependencies = [
 
 [[package]]
 name = "kuroko"
-version = "0.1.10"
+version = "0.1.11"
 dependencies = [
  "portable-pty",
  "serde",
