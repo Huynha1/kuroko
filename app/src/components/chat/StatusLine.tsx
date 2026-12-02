@@ -5,9 +5,12 @@ import {
   formatCountdown,
   formatDuration,
   formatTokens,
+  commandOf,
   levelColor,
+  textColor,
   usePlanLimits,
   useStatusLine,
+  type CustomCommand,
   type GaugeStyle,
   type SegmentId,
   type StatusLineSettings,
@@ -61,21 +64,25 @@ export function StatusLine({
   const hoverTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   if (!settings.visible && !preview) return null;
   const shown = settings.segments
-    .map((id) => ({
-      id,
-      node:
-        id === "mcp" ? (
-          <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
-        ) : id === "script" ? (
-          !settings.script.command.trim() ? null : preview ? (
-            <span data-tip={`${settings.script.command}\n(In a chat, this shows the command's first line of output.)`}><Ansi text={preview.script} /></span>
+    .map((id) => {
+      const cmd = commandOf(settings, id);
+      return {
+        id,
+        node: id.startsWith("cmd:") ? (
+          !cmd?.command.trim() ? null : preview ? (
+            <span data-tip={`${cmd.command}\n(In a chat, this shows the command's first line of output.)`}>
+              <CommandText cmd={cmd} text={preview.scripts[cmd.id] ?? ""} />
+            </span>
           ) : (
-            <Script chat={chat} task={task} s={settings} onShowTerminal={onShowTerminal} />
+            <Script chat={chat} task={task} cmd={cmd} onShowTerminal={onShowTerminal} />
           )
+        ) : id === "mcp" ? (
+          <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
         ) : (
           segment(id, chat.usage ?? freshUsage(chat.model), limits, task, settings, now, git)
         ),
-    }))
+      };
+    })
     .filter((s): s is { id: SegmentId; node: ReactNode } => s.node != null);
 
   // Each figure's details: on hover (after a moment), or kept open by a click for
@@ -261,12 +268,31 @@ function Mcp({ chat, onOpen, sample }: { chat: Chat; onOpen?: () => void; sample
 /** Last output per chat and command, so a re-render (or another tab) doesn't start blank. */
 const scriptCache = new Map<string, { text: string; ok: boolean; at: number }>();
 
+/** A command's figure: its label (in its colour), then the first line it printed. */
+export function CommandText({ cmd, text }: { cmd: Pick<CustomCommand, "label" | "labelColor" | "color">; text: string }) {
+  const label = cmd.label.trim();
+  return (
+    <span className="inline-flex items-center gap-1">
+      {label && (
+        <span className="font-medium" style={{ color: textColor(cmd.labelColor) }}>
+          {label}
+        </span>
+      )}
+      {text && (
+        <span style={{ color: textColor(cmd.color) }}>
+          <Ansi text={text} />
+        </span>
+      )}
+    </span>
+  );
+}
+
 /**
- * The custom command: run in the task's folder every few minutes and after each
+ * One of your commands: run in the task's folder every few minutes and after each
  * turn, with Claude Code's status line JSON on stdin; shows its first line.
  */
-function Script({ chat, task, s, onShowTerminal }: { chat: Chat; task: Task; s: StatusLineSettings; onShowTerminal?: (session: string) => void }) {
-  const { command, everySec, onClick } = s.script;
+function Script({ chat, task, cmd, onShowTerminal }: { chat: Chat; task: Task; cmd: CustomCommand; onShowTerminal?: (session: string) => void }) {
+  const { command, everySec, onClick } = cmd;
   const key = `${chat.id}\n${command}`;
   const [result, setResult] = useState(() => scriptCache.get(key) ?? null);
   const turnAt = chat.usage?.at ?? null;
@@ -318,7 +344,7 @@ function Script({ chat, task, s, onShowTerminal }: { chat: Chat; task: Task; s: 
       className={cn(!result.ok && "text-red-400/80", clickable && "cursor-pointer hover:underline")}
       data-tip={`${result.ok ? "" : `The command failed: ${result.text}\n`}${command}${clickable ? `\nClick to run: ${onClick}` : ""}\n(Settings → Status line runs it and shows what it prints.)`}
     >
-      {result.ok ? <Ansi text={result.text} /> : "⚠ command failed"}
+      {result.ok ? <CommandText cmd={cmd} text={result.text} /> : `⚠ ${cmd.label.trim() || cmd.name.trim() || "command"} failed`}
     </span>
   );
 }
@@ -631,16 +657,19 @@ function Context({ u, s }: { u: ChatUsage; s: StatusLineSettings }) {
 export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; chat: Chat; task: Task; preview: StatusLinePreview }) {
   const settings = useStatusLine();
   const now = useMinuteClock();
+  if (id.startsWith("cmd:")) {
+    const cmd = commandOf(settings, id);
+    return cmd && (cmd.command.trim() || cmd.label.trim()) ? <CommandText cmd={cmd} text={cmd.command.trim() ? (preview.scripts[cmd.id] ?? "") : ""} /> : null;
+  }
   if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
-  if (id === "script") return settings.script.command.trim() ? <Ansi text={preview.script} /> : null;
   return <>{segment(id, chat.usage, preview.limits, task, settings, now, preview.git)}</>;
 }
 
 export interface StatusLinePreview {
   limits: PlanLimits;
   mcp: McpServer[];
-  /** Stands in for the custom command's output. */
-  script: string;
+  /** What each of your commands printed when Settings ran it, by command id. */
+  scripts: Record<string, string>;
   git: TaskGit;
 }
 
@@ -654,9 +683,9 @@ function formatKey(id: SegmentId, s: StatusLineSettings): string {
       return s.gauges[id];
     case "cost":
       return `${s.costFormat}-${s.costWarn}`;
-    case "script":
-      return s.script.command;
-    default:
-      return "";
+    default: {
+      const c = commandOf(s, id);
+      return c ? `${c.command}-${c.label}-${c.labelColor}-${c.color}` : "";
+    }
   }
 }

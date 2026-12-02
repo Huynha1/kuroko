@@ -1,4 +1,5 @@
-# Builds Kuroko for Apple Silicon when a version tag (v1.2.3) is pushed, and opens
+# Builds Kuroko for Apple Silicon when a version tag (v1.2.3) is pushed (once the
+# typecheck and tests in ci.yml pass), and opens
 # a DRAFT release with the .dmg and the signed update files (latest.json and the
 # .app.tar.gz). Publishing the draft is what makes installed apps update.
 name: Release
@@ -15,7 +16,12 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Typecheck and tests first (ci.yml): a release that fails them isn't built.
+  checks:
+    uses: ./.github/workflows/ci.yml
+
   macos:
+    needs: checks
     runs-on: macos-latest # Apple Silicon
     timeout-minutes: 45
     steps:

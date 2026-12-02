@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Check, ChevronDown, Layers, Minus, Plus, Settings2, Trash2 } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { daemon, errorText } from "@/lib/daemon";
+import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
 import { cn } from "@/lib/utils";
 import { ItemIcon } from "@/lib/appearance";
 import { NO_PROJECT, isShown } from "@/lib/projectFilter";
@@ -21,7 +21,6 @@ export function ProjectPicker({
   onNewTaskInProject,
   onNewProject,
   onProjectRemoved,
-  onError,
 }: {
   projects: Project[];
   tasks: Task[];
@@ -31,11 +30,12 @@ export function ProjectPicker({
   onNewTaskInProject: (id: string) => void;
   onNewProject: () => void;
   onProjectRemoved: (id: string) => void;
-  onError: (message: string) => void;
+  /** Not used here any more (the removal dialog shows its own errors); kept for callers. */
+  onError?: (message: string) => void;
 }) {
   const [open, setOpen] = useState(false);
-  // Remove asks once: the first click arms it, the second removes.
-  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  // Removing asks first, in a dialog (what to do with its tasks, if it has any).
+  const [removing, setRemoving] = useState<Project | null>(null);
 
   const keys = [...projects.map((p) => p.id), NO_PROJECT];
   const shownCount = keys.filter((k) => isShown(value, k === NO_PROJECT ? null : k)).length;
@@ -66,23 +66,23 @@ export function ProjectPicker({
     fn();
   };
 
-  const remove = async (p: Project) => {
-    if (confirmingId !== p.id) return setConfirmingId(p.id);
-    setConfirmingId(null);
-    try {
-      await daemon.removeProject(p.id);
-      onProjectRemoved(p.id);
-    } catch (err) {
-      onError(errorText(err));
-    }
+  const remove = (p: Project) => {
+    setOpen(false);
+    setRemoving(p);
   };
 
   return (
+    <>
+    <RemoveProjectDialog
+      project={removing}
+      tasks={removing ? tasks.filter((t) => t.projectId === removing.id) : []}
+      onOpenChange={(o) => !o && setRemoving(null)}
+      onRemoved={() => removing && onProjectRemoved(removing.id)}
+    />
     <Popover
       open={open}
       onOpenChange={(o) => {
         setOpen(o);
-        if (!o) setConfirmingId(null);
       }}
     >
       <PopoverTrigger asChild>
@@ -113,7 +113,6 @@ export function ProjectPicker({
 
         {projects.map((p) => {
           const count = tasks.filter((t) => t.projectId === p.id).length;
-          const confirming = confirmingId === p.id;
           return (
             <Row
               key={p.id}
@@ -131,20 +130,16 @@ export function ProjectPicker({
                   <RowButton
                     title={
                       count > 0
-                        ? `Has ${count} task${count === 1 ? "" : "s"}: delete or move them out first`
-                        : confirming
-                          ? "Click again to remove (the folder stays on disk)"
-                          : "Remove project (the folder stays on disk)"
+                        ? `Remove project: keep its ${count === 1 ? "task" : `${count} tasks`} or delete ${count === 1 ? "it" : "them"} too`
+                        : "Remove project (the folder stays on disk)"
                     }
-                    disabled={count > 0}
                     destructive
-                    onClick={() => void remove(p)}
+                    onClick={() => remove(p)}
                   >
-                    {confirming ? <span className="px-1 text-[11px] font-medium text-destructive">Remove?</span> : <Trash2 className="size-3.5" />}
+                    <Trash2 className="size-3.5" />
                   </RowButton>
                 </>
               }
-              keepActionsVisible={confirming}
             >
               <ItemIcon icon={p.icon} color={p.color} />
               <span className="truncate">{p.title}</span>
@@ -171,6 +166,7 @@ export function ProjectPicker({
         </Row>
       </PopoverContent>
     </Popover>
+    </>
   );
 }
 

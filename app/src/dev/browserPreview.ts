@@ -483,10 +483,30 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       const text = SAMPLE_FILES[path] ?? `// ${path}\n` + Array.from({ length: 40 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n") + "\n";
       return { path, text, binary: false, truncated: false, size: text.length };
     }
+    case "files.image": {
+      // A local image: a small drawn chart for any path with "chart" in it; otherwise missing.
+      const path = String(p.path);
+      if (!/chart/.test(path)) throw new Error(`No file at ${path}.`);
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="#1e293b"/>${[60, 120, 90, 180, 150].map((h, i) => `<rect x="${40 + i * 85}" y="${220 - h}" width="60" height="${h}" fill="#38bdf8"/>`).join("")}</svg>`;
+      return { mediaType: "image/svg+xml", data: btoa(svg) };
+    }
     case "script.run":
       // A command naming a missing file fails, as a real one would.
       if (/missing|does-not-exist/.test(String(p.command))) return { text: `zsh:1: no such file or directory: ${String(p.command)}`, ok: false };
+      if (/days left/.test(String(p.command))) return { text: "7 days left", ok: true };
       return { text: "\x1b[33mPK: 11d\x1b[0m", ok: true };
+    case "script.suggest":
+      // Claude writing a command takes a moment.
+      return new Promise((r) => setTimeout(() => r({
+        name: "Portkey key",
+        label: "PK",
+        labelColor: "yellow",
+        color: "default",
+        command: 'echo "$(( ($(~/bin/portkey-expiry) + 86399) / 86400 )) days left"',
+        everySec: 300,
+        onClick: "update-portkey",
+        note: "Uses your ~/bin/portkey-expiry; clicking runs update-portkey in a terminal.",
+      }), 1200));
     case "terminals.run":
       return `${findTask(p.taskId).tmuxSession}__2`;
     case "chats.history":
@@ -677,9 +697,15 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       if (Array.isArray(p.defaultRepoIds)) pr.defaultRepoIds = p.defaultRepoIds as string[];
       return pr;
     }
-    case "projects.remove":
+    case "projects.remove": {
+      // As the daemon: its tasks kept (out of any project) or deleted with it.
+      const own = tasks.filter((t) => t.projectId === p.projectId);
+      if (own.length && !p.tasks) throw new Error("Remove this project's tasks first.");
+      if (p.tasks === "delete") for (const t of own) tasks.splice(tasks.indexOf(t), 1);
+      else for (const t of own) t.projectId = null;
       projects.splice(projects.findIndex((x) => x.id === p.projectId), 1);
       return null;
+    }
     case "storage.usage": {
       const MB = 1048576;
       return new Promise((r) => setTimeout(r, 600)).then(() => ({

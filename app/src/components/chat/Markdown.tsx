@@ -4,11 +4,13 @@ import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { Code2 } from "lucide-react";
 import { languageName, resolveLang, useHighlighted } from "@/lib/highlight";
 import { iconColor, languageIcon } from "@/lib/languageIcons";
-import ReactMarkdown, { type Components } from "react-markdown";
+import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { isWebUrl, openExternally, useOpenLink } from "@/lib/links";
 import { cn } from "@/lib/utils";
+import { nodeText, rehypeDrafts, type HastNode } from "@/lib/drafts";
+import { ReplyImage } from "@/components/chat/ReplyImage";
 
 /**
  * A link in Claude's text. Click: opens in the app's browser (where is a
@@ -62,6 +64,7 @@ const COMPONENTS: Components = {
   section: ({ node, children, ...props }) =>
     node?.properties && "dataDraft" in node.properties ? <Draft>{children}</Draft> : <section {...props}>{children}</section>,
   a: ({ href, children }) => <Link href={href}>{children}</Link>,
+  img: ({ src, alt }) => <ReplyImage src={typeof src === "string" ? src : undefined} alt={alt} />,
   pre: ({ node }) => <CodeBlock node={node as HastNode | undefined} />,
   code: ({ className, children }) =>
     // Fenced blocks get a language class and sit inside <pre>; inline code doesn't.
@@ -141,64 +144,13 @@ function Draft({ children }: { children?: ReactNode }) {
   );
 }
 
-/** Wraps what sits between each pair of top-level rules (---) in a section marked as a draft. */
-function rehypeDrafts() {
-  type Node = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: Node[] };
-  return (tree: Node) => {
-    const kids = tree.children ?? [];
-    const out: Node[] = [];
-    let open: Node[] | null = null;
-    for (const k of kids) {
-      if (k.type === "element" && k.tagName === "hr") {
-        if (open && open.some((n) => n.type === "element")) {
-          out.push({ type: "element", tagName: "section", properties: { dataDraft: "" }, children: open });
-          out.push(k);
-          open = null;
-        } else {
-          if (open) out.push(...open);
-          out.push(k);
-          open = [];
-        }
-        continue;
-      }
-      if (open) open.push(k);
-      else out.push(k);
-    }
-    if (open) out.push(...open);
-    tree.children = leadIns(out);
-  };
-}
-
 /**
- * A lead-in like "Here's a message you can send:" with the draft as plain paragraphs
- * after it (Claude doesn't always quote it as asked): what follows, up to a rule or
- * heading, is the draft. A closing question ("Want it shorter?") stays outside.
+ * Links as react-markdown makes them safe, except an image's inline data and file:// paths,
+ * which it would blank out: ReplyImage shows those (a file is read by the daemon).
  */
-const LEAD_IN = /\b(message|email|e-mail|reply|response|text|dm|post|tweet|description|draft|announcement|caption|blurb|intro|bio|letter|pitch)\b.{0,60}:$/i;
-// …and it's offered for sending, not describing something ("The response has three fields:").
-const CUE = /^(here['’]?s|here is|draft|suggested|something like|you could|try)\b|\b(send|paste|copy|post|share|forward|use)\b/i;
-function leadIns(kids: HastNode[]): HastNode[] {
-  const isEl = (n: HastNode) => n.type === "element";
-  const out: HastNode[] = [];
-  for (let i = 0; i < kids.length; i++) {
-    const k = kids[i];
-    out.push(k);
-    const lead = isEl(k) && k.tagName === "p" ? nodeText(k).trim() : "";
-    if (!lead || lead.length > 140 || !LEAD_IN.test(lead) || !CUE.test(lead)) continue;
-    let end = i + 1;
-    while (end < kids.length && !(isEl(kids[end]) && /^(hr|h[1-6]|section|blockquote|pre)$/.test(kids[end].tagName!))) end++;
-    const body = kids.slice(i + 1, end);
-    const els = body.filter(isEl);
-    // A trailing question to the user isn't part of it.
-    while (els.length > 1 && els[els.length - 1].tagName === "p" && nodeText(els[els.length - 1]).trim().endsWith("?")) {
-      const last = els.pop()!;
-      body.splice(body.indexOf(last));
-    }
-    if (!els.length || !els.every((n) => /^(p|ul|ol)$/.test(n.tagName!))) continue;
-    out.push({ type: "element", tagName: "section", properties: { dataDraft: "" }, children: body });
-    i += body.length;
-  }
-  return out;
+function urlTransform(url: string, key: string, node: { tagName?: string }): string {
+  if (node.tagName === "img" && key === "src" && /^(data:image\/|file:\/\/)/i.test(url)) return url;
+  return defaultUrlTransform(url);
 }
 
 /** A quote's text as the user would paste it: paragraphs a blank line apart, nothing trailing. */
@@ -207,11 +159,6 @@ function quoteText(el: HTMLElement | null): string {
   return el.innerText.replace(/\n{3,}/g, "\n\n").trim();
 }
 
-/** A fenced code block, with a copy button in its corner. */
-type HastNode = { type: string; value?: string; tagName?: string; properties?: Record<string, unknown>; children?: HastNode[] };
-
-/** A node's text, all of it (a streaming reply's chunks are spans inside it). */
-const nodeText = (n: HastNode | undefined): string => (!n ? "" : n.type === "text" ? (n.value ?? "") : (n.children ?? []).map(nodeText).join(""));
 
 /**
  * A fenced code block: a header with its language (logo and name) and a copy button,
@@ -326,7 +273,7 @@ export const Markdown = memo(function Markdown({
     // Body text a touch softer than white (as T3 Code does): long replies are easier on
     // the eyes, and headings and bold, at full white, stand out from it.
     <div className={cn("md-body text-sm text-foreground/90 transition-colors duration-200 [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={COMPONENTS}>
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={COMPONENTS} urlTransform={urlTransform}>
         {text}
       </ReactMarkdown>
     </div>

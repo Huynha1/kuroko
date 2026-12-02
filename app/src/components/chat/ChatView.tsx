@@ -48,6 +48,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChatControls, MODES } from "@/components/chat/ChatControls";
 import { StatusLine } from "@/components/chat/StatusLine";
+import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
@@ -396,6 +397,7 @@ export function ChatView({
                 </p>
               </div>
             )}
+            <ImageTaskContext.Provider value={task.id}>
             <TaskPaths.Provider value={paths}>
             <SubagentContext.Provider value={subagents}>
             <div className="chat-items space-y-3">
@@ -442,6 +444,7 @@ export function ChatView({
             </div>
             </SubagentContext.Provider>
             </TaskPaths.Provider>
+            </ImageTaskContext.Provider>
           </div>
         </div>
         {showJump && (

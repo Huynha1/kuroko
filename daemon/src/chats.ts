@@ -23,7 +23,7 @@ import { retryLogins } from "./mcp.ts";
 import { generateTitle } from "./titles.ts";
 import { writeHandoff } from "./handoff.ts";
 import { transcript } from "./side.ts";
-import { DRAFT_RULE } from "./prompts.ts";
+import { DRAFT_RULE, IMAGE_RULE } from "./prompts.ts";
 import { getSettings } from "./settings.ts";
 import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
@@ -940,7 +940,8 @@ const REPO_PROMPT =
   "(the user names a repo, project or app, or you'd otherwise look for one on disk), call the use_repo tool first " +
   "with that name: it finds the repo (cloning it if needed), gives this task its own copy, and returns the folder to " +
   "work in. Don't search the disk for repos, and never edit the user's own checkout. " +
-  DRAFT_RULE;
+  DRAFT_RULE +
+  IMAGE_RULE;
 
 /**
  * An agent editing a file in a git repo outside the task (usually the user's own

@@ -17,6 +17,8 @@ export const daemon = {
   taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
   listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
   readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),
+  /** An image a reply shows by its path (relative: in the task's folder), as base64. */
+  readImage: (taskId: string | null, path: string) => request<{ mediaType: string; data: string }>("files.image", { taskId, path }),
   /** Each repo's branch, what isn't pushed, and its pull request (for the header). */
   shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
   /** Commit message and PR title/description per repo, drafted by a small model. */
@@ -32,7 +34,9 @@ export const daemon = {
     request<Project>("projects.create", { title, description, defaultRepoIds }),
   updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[] }) =>
     request<Project>("projects.update", { projectId, ...changes }),
-  removeProject: (projectId: string) => request<void>("projects.remove", { projectId }),
+  /** With tasks: keep them (moved out of the project) or delete them with it. */
+  removeProject: (projectId: string, opts: { tasks?: "keep" | "delete"; force?: boolean } = {}) =>
+    request<void>("projects.remove", { projectId, ...opts }),
   /** Where cloned repos go (the setting, with ~ expanded) and whether that folder exists yet. */
   cloneDirInfo: () => request<{ path: string; exists: boolean }>("settings.cloneDir"),
   /** Stops one subagent a chat started (its task id from the SDK); the chat carries on. */
@@ -87,6 +91,9 @@ export const daemon = {
   /** Models this chat can use (starts its process if needed; no tokens). */
   /** The status line's custom command, in the task's folder; `input` goes to its stdin as JSON. */
   /** Runs the status line's command (no task: from Settings, in the home folder). */
+  /** Settings → Status line → "Describe it": a command Claude writes from what you ask. */
+  suggestScript: (ask: string, current: unknown) =>
+    request<{ name: string; label: string; labelColor: string; color: string; command: string; everySec: number; onClick: string; note: string }>("script.suggest", { request: ask, current }),
   runScript: (taskId: string | null, command: string, input: unknown) => request<{ text: string; ok: boolean }>("script.run", { taskId, command, input }),
   /** Runs a command in one of the task's terminals; returns that terminal's session. */
   runInTerminal: (taskId: string, command: string) => request<string>("terminals.run", { taskId, command }),

@@ -182,7 +182,7 @@ export function RepoMenu({
 /** Right-click menu for a project group header in the sidebar. */
 export function ProjectMenu({
   project,
-  taskCount,
+  tasks,
   onOpen,
   onFilter,
   onAppearance,
@@ -192,7 +192,8 @@ export function ProjectMenu({
   children,
 }: {
   project: Project;
-  taskCount: number;
+  /** The project's tasks. */
+  tasks: Task[];
   onOpen: () => void;
   onFilter: () => void;
   onAppearance: () => void;
@@ -205,7 +206,7 @@ export function ProjectMenu({
   const [confirmRemove, setConfirmRemove] = useState(false);
   return (
     <>
-    <RemoveProjectDialog project={confirmRemove ? project : null} onOpenChange={setConfirmRemove} onRemoved={onRemoved} />
+    <RemoveProjectDialog project={confirmRemove ? project : null} tasks={tasks} onOpenChange={setConfirmRemove} onRemoved={onRemoved} />
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
       <ContextMenuContent className="w-56">
@@ -229,14 +230,13 @@ export function ProjectMenu({
           <Copy /> Copy folder path
         </ContextMenuItem>
         <ContextMenuSeparator />
-        {/* Only unregisters it: the folder with CLAUDE.md and docs stays on disk. */}
+        {/* The folder with CLAUDE.md and docs stays on disk; the dialog asks what happens to its tasks. */}
         <ContextMenuItem
           variant="destructive"
-          disabled={taskCount > 0}
           // Asks first (the dialog opens once the menu has closed).
           onSelect={() => setConfirmRemove(true)}
         >
-          <Trash2 /> {taskCount > 0 ? "Remove project (has tasks)" : "Remove project…"}
+          <Trash2 /> Remove project…
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

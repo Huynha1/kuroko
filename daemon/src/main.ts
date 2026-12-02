@@ -13,6 +13,8 @@ import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { homedir } from "node:os";
 import { runScript } from "./scripts.ts";
+import { readImage } from "./attachments.ts";
+import { suggestCommand } from "./scriptSuggest.ts";
 import * as mcp from "./mcp.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
@@ -153,7 +155,12 @@ async function handle(req: Request): Promise<unknown> {
       );
 
     case "projects.remove":
-      return mutate(async () => tasks.removeProject(str(p, "projectId")));
+      return mutate(async () => {
+        const projectId = str(p, "projectId");
+        const how = p.tasks === "keep" || p.tasks === "delete" ? p.tasks : undefined;
+        if (how === "delete") for (const t of db.listTasks()) if (t.projectId === projectId) side.closeTask(t.id);
+        return tasks.removeProject(projectId, { tasks: how, force: p.force === true });
+      });
 
     case "projects.getNotes":
       return tasks.getProjectNotes(str(p, "projectId"));
@@ -270,6 +277,11 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     case "files.read":
       return workspace.read(str(p, "taskId"), str(p, "path"));
+    case "files.image": {
+      // An image a reply shows by its path; relative paths are in the task's folder.
+      const task = typeof p.taskId === "string" ? db.getTask(p.taskId) : undefined;
+      return readImage(task?.folderPath ?? homedir(), str(p, "path"));
+    }
     // ── Ship ──
     case "ship.status":
       return ship.status(str(p, "taskId"), p.prs !== false);
@@ -467,6 +479,10 @@ async function handle(req: Request): Promise<unknown> {
       if (taskId && !task) throw new Error("Task not found");
       return runScript(str(p, "command"), task && existsSync(task.folderPath) ? task.folderPath : homedir(), p.input);
     }
+
+    case "script.suggest":
+      // Settings → Status line → "Describe it": Claude writes a command from what you ask.
+      return suggestCommand(str(p, "request"), p.current ?? null);
 
     case "terminals.run": {
       // Runs a command in one of the task's terminals (an idle one, else a new one), e.g. renewing a key.

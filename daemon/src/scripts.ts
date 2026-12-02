@@ -17,15 +17,15 @@ export interface ScriptResult {
 }
 
 /** Runs `command` in a login shell (so PATH from ~/.zprofile applies) in `cwd`, with `input` on stdin. */
-export function runScript(command: string, cwd: string, input: unknown): Promise<ScriptResult> {
+export function runScript(command: string, cwd: string, input: unknown, timeoutMs = TIMEOUT_MS): Promise<ScriptResult> {
   return new Promise((resolve) => {
     const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", command], { cwd, stdio: ["pipe", "pipe", "pipe"] });
     let out = "";
     let err = "";
     const timer = setTimeout(() => {
       child.kill("SIGKILL");
-      resolve({ text: `timed out after ${TIMEOUT_MS / 1000}s`, ok: false });
-    }, TIMEOUT_MS);
+      resolve({ text: `timed out after ${timeoutMs / 1000}s`, ok: false });
+    }, timeoutMs);
     child.stdout.on("data", (d: Buffer) => (out = (out + d.toString()).slice(0, MAX_OUTPUT)));
     child.stderr.on("data", (d: Buffer) => (err = (err + d.toString()).slice(0, MAX_OUTPUT)));
     child.on("error", (e) => {

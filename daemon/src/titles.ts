@@ -96,10 +96,11 @@ async function titleWith(attempt: Attempt, conversation: string, cwd: string): P
     }
     text = msg.result;
   }
-  return clean(text);
+  return cleanTitle(text);
 }
 
-function clean(raw: string): string | null {
+/** The title in a model's reply: its first line, without "Title:", quotes or end punctuation. */
+export function cleanTitle(raw: string): string | null {
   const line = raw.split("\n").map((l) => l.trim()).find(Boolean) ?? "";
   const t = line
     .replace(/^(title:\s*)/i, "")

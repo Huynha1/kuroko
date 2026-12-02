@@ -4,7 +4,8 @@
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "ping": "node src/client.ts ping",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test --disable-warning=ExperimentalWarning \"test/**/*.test.ts\""
   },
   "type": "module",
   "private": true,

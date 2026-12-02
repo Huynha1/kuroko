@@ -5,7 +5,8 @@
 // sees it too). Images are also sent to Claude as images and PDFs as
 // documents, so it can look at them directly.
 
-import { copyFileSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { basename, extname, join, relative, resolve, sep } from "node:path";
 import type { Attachment, AttachmentInput } from "./protocol.ts";
 
@@ -21,6 +22,9 @@ const TYPES: Record<string, string> = {
   ".jpeg": "image/jpeg",
   ".gif": "image/gif",
   ".webp": "image/webp",
+  ".svg": "image/svg+xml",
+  ".avif": "image/avif",
+  ".bmp": "image/bmp",
   ".pdf": "application/pdf",
 };
 const INLINE_IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
@@ -103,4 +107,25 @@ function formatSize(n: number): string {
   if (n < 1024) return `${n} B`;
   if (n < 1024 * 1024) return `${(n / 1024).toFixed(0)} KB`;
   return `${(n / 1024 / 1024).toFixed(1)} MB`;
+}
+
+/** The most an image in a reply is read for showing. */
+const MAX_SHOWN_IMAGE = 25 * 1024 * 1024;
+
+/**
+ * An image a reply shows by its path (`![chart](out/chart.png)`), for the app to draw: the
+ * web view can't open files itself. `~/` is the home folder; a relative path is inside the
+ * task's folder (`folder`). Only image files, and not huge ones.
+ */
+export function readImage(folder: string, path: string): { mediaType: string; data: string } {
+  let p = path.trim();
+  if (p.startsWith("file://")) p = decodeURIComponent(new URL(p).pathname);
+  if (p === "~" || p.startsWith("~/")) p = join(homedir(), p.slice(1));
+  const full = resolve(folder, p);
+  const mediaType = mediaTypeOf(full);
+  if (!mediaType.startsWith("image/")) throw new Error("Not an image.");
+  if (!existsSync(full)) throw new Error(`No file at ${full}.`);
+  const size = statSync(full).size;
+  if (size > MAX_SHOWN_IMAGE) throw new Error(`Too big to show (${formatSize(size)}).`);
+  return { mediaType, data: readFileSync(full).toString("base64") };
 }

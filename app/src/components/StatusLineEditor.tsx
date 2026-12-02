@@ -1,16 +1,25 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { createPortal } from "react-dom";
-import { ChevronLeft, ChevronRight, GripVertical, Loader2, Pencil, Play, Plus, RotateCcw, X } from "lucide-react";
-import { Ansi, PreviewSegment, StatusLine, type StatusLinePreview } from "@/components/chat/StatusLine";
+import { ChevronLeft, ChevronRight, GripVertical, Loader2, Pencil, Play, Plus, RotateCcw, Sparkles, Trash2, X } from "lucide-react";
+import { Ansi, CommandText, PreviewSegment, StatusLine, type StatusLinePreview } from "@/components/chat/StatusLine";
 import { daemon, errorText } from "@/lib/daemon";
 import { ChoiceRow, NumberRow, TextRow } from "@/components/SettingsList";
 import { useGlide } from "@/lib/glide";
 import {
   DEFAULT_STATUS_LINE,
   SEGMENTS,
+  TEXT_COLORS,
+  cmdSegment,
+  commandName,
+  commandOf,
+  newCommand,
+  removeCommand,
   resetStatusLine,
   setStatusLine,
+  updateCommand,
   useStatusLine,
+  type CustomCommand,
+  type TextColor,
   type ContextFormat,
   type CostFormat,
   type GaugeStyle,
@@ -54,7 +63,7 @@ const samplePreview = (): StatusLinePreview => ({
     { name: "context7", status: "connected", error: null, scope: "user", target: null, tools: 2 },
     { name: "vercel", status: "connected", error: null, scope: "plugin", target: null, tools: 9 },
   ],
-  script: "\u001b[33mPK: 11d\u001b[0m",
+  scripts: {},
   git: {
     changes: {
       files: 4, additions: 128, deletions: 37,
@@ -72,35 +81,41 @@ const samplePreview = (): StatusLinePreview => ({
 // Settings runs your command (in your home folder) and shows what it prints, or why it
 // failed, both in the preview and under the command. (It used to show sample output,
 // which looked fine whatever the command did.)
-type Trial = { command: string; running: boolean; result: { text: string; ok: boolean; ms: number } | null };
-let trial: Trial = { command: "", running: false, result: null };
+// One run per command text, shared by the preview and each command's "Prints" row.
+type TrialResult = { text: string; ok: boolean; ms: number };
+type Trial = { running: boolean; result: TrialResult | null };
+const trials = new Map<string, Trial>();
+let trialsVersion = 0;
 const trialListeners = new Set<() => void>();
-const setTrial = (t: Trial) => {
-  trial = t;
+const setTrial = (command: string, t: Trial) => {
+  trials.set(command, t);
+  trialsVersion++;
   trialListeners.forEach((l) => l());
 };
 function runTrial(command: string) {
-  if (!command.trim()) return setTrial({ command, running: false, result: null });
-  setTrial({ command, running: true, result: trial.command === command ? trial.result : null });
+  if (!command.trim()) return;
+  setTrial(command, { running: true, result: trials.get(command)?.result ?? null });
   const started = Date.now();
   const input = { session_id: "settings", cwd: "~", model: { id: null, display_name: null }, workspace: { current_dir: "~", project_dir: "~" }, cost: { total_cost_usd: 0 }, context_window: {} };
   void daemon
     .runScript(null, command, input)
     .catch((err) => ({ text: errorText(err), ok: false }))
-    .then((r) => trial.command === command && setTrial({ command, running: false, result: { ...r, ms: Date.now() - started } }));
+    .then((r) => setTrial(command, { running: false, result: { ...r, ms: Date.now() - started } }));
 }
-function useTrial(command: string): Trial {
-  const t = useSyncExternalStore(
+/** Each command's latest run here (run once when first seen). */
+function useTrials(commands: string[]): Map<string, Trial> {
+  useSyncExternalStore(
     (l) => (trialListeners.add(l), () => void trialListeners.delete(l)),
-    () => trial,
+    () => trialsVersion,
   );
+  const key = commands.join("\n");
   useEffect(() => {
-    if (trial.command !== command) runTrial(command);
-  }, [command]);
-  return t;
+    for (const c of commands) if (c.trim() && !trials.has(c)) runTrial(c);
+  }, [key]); // eslint-disable-line react-hooks/exhaustive-deps
+  return trials;
 }
 
-const labelOf = (id: SegmentId) => SEGMENTS.find((x) => x.id === id)?.label ?? id;
+const builtinLabel = (id: SegmentId) => SEGMENTS.find((x) => x.id === id)?.label ?? id;
 
 /**
  * Settings → Status line: the line itself, edited in place. Edit turns each
@@ -111,13 +126,18 @@ const labelOf = (id: SegmentId) => SEGMENTS.find((x) => x.id === id)?.label ?? i
 export function StatusLineEditor() {
   const s = useStatusLine();
   const [sample] = useState(samplePreview);
-  const tried = useTrial(s.script.command);
-  // Your command's real first line in the preview (or its error), once it has run.
-  const preview = useMemo<StatusLinePreview>(() => {
-    const r = tried.result;
-    if (!r) return sample;
-    return { ...sample, script: r.ok ? r.text || "\u001b[2m(prints nothing)\u001b[0m" : `\u001b[31m⚠ ${r.text}\u001b[0m` };
-  }, [sample, tried.result]);
+  const labelOf = (id: SegmentId) => {
+    const c = commandOf(s, id);
+    return c ? commandName(c) : builtinLabel(id);
+  };
+  const tried = useTrials(s.commands.map((c) => c.command));
+  // Your commands' real first lines in the preview (or their errors), once they've run.
+  const scripts = s.commands.map((c) => {
+    const r = tried.get(c.command)?.result;
+    return [c.id, !r ? "\u001b[2m…\u001b[0m" : r.ok ? r.text || "\u001b[2m(prints nothing)\u001b[0m" : `\u001b[31m⚠ ${r.text}\u001b[0m`] as const;
+  });
+  const scriptsKey = JSON.stringify(scripts);
+  const preview = useMemo<StatusLinePreview>(() => ({ ...sample, scripts: Object.fromEntries(scripts) }), [sample, scriptsKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const [editing, setEditing] = useState(false);
   const [selected, setSelected] = useState<SegmentId | null>(null);
   /** The order while dragging, committed on release. */
@@ -129,7 +149,13 @@ export function StatusLineEditor() {
   useGlide(root, editing);
 
   const line = live ?? s.segments;
-  const hidden = SEGMENTS.map((x) => x.id).filter((id) => !line.includes(id));
+  const hidden = [...SEGMENTS.map((x) => x.id), ...s.commands.map((c) => cmdSegment(c.id))].filter((id) => !line.includes(id));
+  /** A new command, straight into the line and selected, ready to set up. */
+  const addCommand = () => {
+    const c = newCommand();
+    setStatusLine({ commands: [...s.commands, c], segments: [...s.segments, cmdSegment(c.id)] });
+    setSelected(cmdSegment(c.id));
+  };
   const isDefault = JSON.stringify(s) === JSON.stringify(DEFAULT_STATUS_LINE);
 
   const hide = (id: SegmentId) => {
@@ -361,12 +387,18 @@ export function StatusLineEditor() {
             <div className="mb-1.5 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">Hidden</div>
             <div className="flex min-h-6 flex-wrap items-center gap-1.5 text-[11px]">
               {hidden.map((id) => chip(id, "hidden"))}
-              {hidden.length === 0 && <span className="text-xs text-muted-foreground/60 italic">Every figure is shown. Drag one here to hide it.</span>}
+              <button
+                onClick={addCommand}
+                title="Your own command: shows what it prints, e.g. how long an API key has left"
+                className="flex items-center gap-1 rounded-md border border-dashed border-sky-500/50 px-1.5 py-0.5 text-sky-400 transition-colors hover:bg-sky-500/10"
+              >
+                <Plus className="size-3" /> New command
+              </button>
             </div>
           </div>
           <div className="border-t">
             {selected ? (
-              <Options key={selected} id={selected} s={s} />
+              <Options key={selected} id={selected} s={s} onRemoved={() => setSelected(null)} />
             ) : (
               <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-muted-foreground">
                 <GripVertical className="size-3.5" /> Click a figure in the line to see what it shows and change how it looks.
@@ -383,7 +415,7 @@ export function StatusLineEditor() {
             className="pointer-events-none fixed z-50 flex scale-105 items-center gap-1.5 rounded-md border border-sky-500/70 bg-popover px-1.5 py-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums shadow-lg"
           >
             <PreviewSegment id={drag.id} chat={SAMPLE_CHAT} task={SAMPLE_TASK} preview={preview} />
-            {drag.id === "script" && !s.script.command.trim() && labelOf(drag.id)}
+            {drag.id.startsWith("cmd:") && !commandOf(s, drag.id)?.command.trim() && labelOf(drag.id)}
           </div>,
           document.body,
         )}
@@ -392,8 +424,11 @@ export function StatusLineEditor() {
 }
 
 /** What a figure shows, and its settings. */
-function Options({ id, s }: { id: SegmentId; s: StatusLineSettings }) {
-  const seg = SEGMENTS.find((x) => x.id === id)!;
+function Options({ id, s, onRemoved }: { id: SegmentId; s: StatusLineSettings; onRemoved: () => void }) {
+  const cmd = commandOf(s, id);
+  if (cmd) return <CommandOptions cmd={cmd} onRemoved={onRemoved} />;
+  const seg = SEGMENTS.find((x) => x.id === id);
+  if (!seg) return null;
   const gauge = (g: "context" | "fiveHour" | "weekly") => (
     <ChoiceRow<GaugeStyle>
       label="Gauge"
@@ -468,38 +503,6 @@ function Options({ id, s }: { id: SegmentId; s: StatusLineSettings }) {
         />
       </>
     );
-  } else if (id === "script") {
-    rows = (
-      <>
-        <TextRow
-          label="Command"
-          placeholder="e.g. ~/bin/key-days-left"
-          value={s.script.command}
-          onSave={(command) => setStatusLine({ script: { ...s.script, command } })}
-        />
-        <TrialRow command={s.script.command} />
-        <NumberRow
-          label="Run every"
-          suffix="seconds"
-          value={s.script.everySec}
-          min={10}
-          max={86400}
-          onChange={(everySec) => setStatusLine({ script: { ...s.script, everySec } })}
-        />
-        <TextRow
-          label="On click"
-          placeholder="optional, e.g. update-portkey"
-          value={s.script.onClick}
-          onSave={(onClick) => setStatusLine({ script: { ...s.script, onClick } })}
-        />
-        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-          Runs in the task's folder through your login shell, at the interval and after each of Claude's turns, and shows the
-          first line it prints. ANSI colours work. Like Claude Code's own status line command, it gets JSON on stdin (session,
-          model, folder, cost, context), so a script written for that can be reused. On click runs its command in one of the
-          task's terminals, e.g. to renew a key. Here it's tried in your home folder.
-        </p>
-      </>
-    );
   } else if (id === "mcp") {
     rows = (
       <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
@@ -519,17 +522,16 @@ function Options({ id, s }: { id: SegmentId; s: StatusLineSettings }) {
   );
 }
 
-/** The ‹ › on the selected figure: moves it one place. */
 /** What the command prints when run now (or why it failed), with a button to run it again. */
 function TrialRow({ command }: { command: string }) {
-  const t = useTrial(command);
+  const t = useTrials([command]).get(command);
   if (!command.trim()) return null;
-  const r = t.command === command ? t.result : null;
+  const r = t?.result ?? null;
   return (
     <div className="flex min-h-10 items-center gap-3 px-3 py-2 text-xs">
       <span className="w-28 shrink-0 text-muted-foreground">Prints</span>
       <span className="min-w-0 flex-1 truncate font-mono">
-        {t.running && !r ? (
+        {t?.running && !r ? (
           <span className="flex items-center gap-1.5 text-muted-foreground">
             <Loader2 className="size-3.5 animate-spin" /> Running…
           </span>
@@ -542,11 +544,171 @@ function TrialRow({ command }: { command: string }) {
       {r && <span className="shrink-0 text-muted-foreground/70 tabular-nums">{(r.ms / 1000).toFixed(1)}s</span>}
       <button
         onClick={() => runTrial(command)}
-        disabled={t.running}
+        disabled={t?.running}
         className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground disabled:opacity-50"
       >
-        {t.running ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />} Run again
+        {t?.running ? <Loader2 className="size-3 animate-spin" /> : <Play className="size-3" />} Run again
       </button>
+    </div>
+  );
+}
+
+/** One of your commands: describe it for Claude to write, or set it up by hand. */
+function CommandOptions({ cmd, onRemoved }: { cmd: CustomCommand; onRemoved: () => void }) {
+  const set = (change: Partial<CustomCommand>) => updateCommand(cmd.id, change);
+  const last = useTrials([cmd.command]).get(cmd.command)?.result;
+  const sampleText = last?.ok ? last.text : cmd.command.trim() ? "…" : "";
+  return (
+    <div className="duration-150 animate-in fade-in-0">
+      <div className="flex items-start gap-2 px-3 pt-2.5 pb-1">
+        <div className="min-w-0 flex-1">
+          <div className="font-medium">{commandName(cmd)}</div>
+          <p className="text-xs text-muted-foreground">Your own command: the status line shows its label and the first line it prints.</p>
+        </div>
+        <button
+          onClick={() => {
+            removeCommand(cmd.id);
+            onRemoved();
+          }}
+          title="Delete this command"
+          className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-400"
+        >
+          <Trash2 className="size-3" /> Delete
+        </button>
+      </div>
+      <div className="divide-y">
+        <DescribeRow cmd={cmd} onFill={set} />
+        <TextRow label="Name" placeholder="e.g. Portkey key" value={cmd.name} onSave={(name) => set({ name })} />
+        <div className="flex items-center gap-4 px-3 py-2">
+          <span className="w-32 shrink-0 text-muted-foreground">Label</span>
+          <LabelInput value={cmd.label} onSave={(label) => set({ label })} />
+          <ColorPicker value={cmd.labelColor} onChange={(labelColor) => set({ labelColor })} />
+        </div>
+        <TextRow label="Command" placeholder="e.g. ~/bin/key-days-left" value={cmd.command} onSave={(command) => set({ command })} />
+        <div className="flex items-center gap-4 px-3 py-2">
+          <span className="w-32 shrink-0 text-muted-foreground">Text colour</span>
+          <ColorPicker value={cmd.color} onChange={(color) => set({ color })} />
+          {(cmd.label.trim() || cmd.command.trim()) && (
+            <span className="ml-auto rounded-md border bg-background px-2 py-0.5 text-[11px] text-muted-foreground tabular-nums">
+              <CommandText cmd={cmd} text={sampleText} />
+            </span>
+          )}
+        </div>
+        <TrialRow command={cmd.command} />
+        <NumberRow label="Run every" suffix="seconds" value={cmd.everySec} min={10} max={86400} onChange={(everySec) => set({ everySec })} />
+        <TextRow label="On click" placeholder="optional, e.g. update-portkey" value={cmd.onClick} onSave={(onClick) => set({ onClick })} />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          Runs in the task's folder through your login shell, at the interval and after each of Claude's turns, and shows the
+          first line it prints after the label. ANSI colours in its output win over the text colour. Like Claude Code's own
+          status line command, it gets JSON on stdin (session, model, folder, cost, context), so a script written for that can
+          be reused. On click runs its command in one of the task's terminals, e.g. to renew a key. Here it's tried in your
+          home folder.
+        </p>
+      </div>
+    </div>
+  );
+}
+
+/** "Describe it": Claude writes the command, label and on-click from what you ask (it can look in your home folder). */
+function DescribeRow({ cmd, onFill }: { cmd: CustomCommand; onFill: (c: Partial<CustomCommand>) => void }) {
+  const [text, setText] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState<{ text: string; error: boolean } | null>(null);
+  const ask = () => {
+    const request = text.trim();
+    if (!request || busy) return;
+    setBusy(true);
+    setNote(null);
+    const last = trials.get(cmd.command)?.result;
+    const current = cmd.command.trim()
+      ? { name: cmd.name, label: cmd.label, labelColor: cmd.labelColor, color: cmd.color, command: cmd.command, everySec: cmd.everySec, onClick: cmd.onClick, lastOutput: last ? (last.ok ? last.text : `failed: ${last.text}`) : undefined }
+      : null;
+    daemon
+      .suggestScript(request, current)
+      .then((r) => {
+        const { note: why, ...fields } = r;
+        onFill({ ...fields, labelColor: fields.labelColor as TextColor, color: fields.color as TextColor });
+        setText("");
+        setNote({ text: why || "Filled in below. Check what it prints.", error: false });
+      })
+      .catch((err) => setNote({ text: errorText(err), error: true }))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <div className="px-3 py-2.5">
+      <div className="flex items-start gap-2">
+        <Sparkles className="mt-1.5 size-3.5 shrink-0 text-violet-400" />
+        <textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.shiftKey) {
+              e.preventDefault();
+              ask();
+            }
+          }}
+          rows={2}
+          disabled={busy}
+          placeholder={
+            cmd.command.trim()
+              ? "Describe a change, e.g. “show it as PK 7 days left, PK in yellow” or “it fails, fix it”"
+              : "Describe what to show, e.g. “days left on my Portkey key, labelled PK in yellow; clicking renews it”"
+          }
+          className="min-h-12 flex-1 resize-none rounded-md border bg-background px-2 py-1.5 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-violet-400/60 disabled:opacity-60"
+        />
+        <button
+          onClick={ask}
+          disabled={busy || !text.trim()}
+          className="flex h-7 shrink-0 items-center gap-1 rounded-md bg-violet-500/90 px-2.5 text-xs text-white transition-colors hover:bg-violet-500 disabled:opacity-40"
+        >
+          {busy ? <Loader2 className="size-3 animate-spin" /> : <Sparkles className="size-3" />}
+          {busy ? "Writing…" : cmd.command.trim() ? "Change" : "Write it"}
+        </button>
+      </div>
+      {(busy || note) && (
+        <p className={cn("mt-1.5 pl-5.5 text-xs", note?.error ? "text-red-400" : "text-muted-foreground")}>
+          {busy ? "Claude is looking at your scripts and writing the command…" : note?.text}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** The label typed in place: saved as you type, it's short. */
+function LabelInput({ value, onSave }: { value: string; onSave: (v: string) => void }) {
+  return (
+    <input
+      value={value}
+      maxLength={12}
+      onChange={(e) => onSave(e.target.value)}
+      placeholder="e.g. PK"
+      className="h-7 w-24 rounded-md border bg-background px-2 text-xs outline-none focus:border-sky-500/60"
+    />
+  );
+}
+
+/** A row of colour dots; Default follows the status line's own grey. */
+function ColorPicker({ value, onChange }: { value: TextColor; onChange: (c: TextColor) => void }) {
+  return (
+    <div className="flex items-center gap-1">
+      {(Object.keys(TEXT_COLORS) as TextColor[]).map((c) => (
+        <button
+          key={c}
+          type="button"
+          title={TEXT_COLORS[c].label}
+          aria-label={TEXT_COLORS[c].label}
+          onClick={() => onChange(c)}
+          className={cn(
+            "flex size-5 items-center justify-center rounded-full border transition-transform hover:scale-110",
+            value === c ? "border-foreground/70 ring-2 ring-foreground/20" : "border-transparent",
+          )}
+        >
+          <span
+            className={cn("size-3 rounded-full", c === "default" && "border border-muted-foreground/60 bg-transparent")}
+            style={{ backgroundColor: TEXT_COLORS[c].hex ?? undefined }}
+          />
+        </button>
+      ))}
     </div>
   );
 }

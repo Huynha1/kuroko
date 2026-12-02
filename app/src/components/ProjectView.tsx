@@ -112,7 +112,7 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
 
   return (
     <div className="flex h-full flex-col">
-      <RemoveProjectDialog project={confirmRemove ? project : null} onOpenChange={setConfirmRemove} onRemoved={onRemoved} />
+      <RemoveProjectDialog project={confirmRemove ? project : null} tasks={projectTasks} onOpenChange={setConfirmRemove} onRemoved={onRemoved} />
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
         <button
           onClick={onEditAppearance}
@@ -137,10 +137,9 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
           size="icon"
           className="size-7 shrink-0"
           onClick={remove}
-          disabled={projectTasks.length > 0}
           title={
             projectTasks.length
-              ? "Remove its tasks first"
+              ? "Remove project: keep its tasks or delete them too (its folder stays on disk)"
               : "Remove project (its folder with notes and docs stays on disk)"
           }
         >

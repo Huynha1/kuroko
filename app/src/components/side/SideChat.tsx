@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { ArrowUp, Eye, FileText, Globe, MessagesSquare, Search, Square, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/chat/Markdown";
@@ -99,6 +100,7 @@ export function SideChat({
   const names = chats.map((c) => c.title ?? (c.tabKey === "main" ? "Main chat" : "Untitled chat"));
 
   return (
+    <ImageTaskContext.Provider value={task.id}>
     <div className="flex h-full min-h-0 flex-col">
       {/* What it can see, so its answers make sense. */}
       <div
@@ -242,6 +244,7 @@ export function SideChat({
         </div>
       </div>
     </div>
+    </ImageTaskContext.Provider>
   );
 }
 

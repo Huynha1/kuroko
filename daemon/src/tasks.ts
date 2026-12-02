@@ -202,9 +202,32 @@ export function updateProject(params: { projectId: string; title?: string; defau
 }
 
 /** Unregisters the project. Its folder (notes, docs) stays on disk. */
-export function removeProject(id: string) {
+/**
+ * Removes a project. Its tasks, if it has any, either stay (moved out of the project) or are
+ * deleted with it, as a task is deleted on its own (working copies and branches). Deleting
+ * checks every task for uncommitted changes first and, unless `force`, stops before removing
+ * anything: "UNCOMMITTED_CHANGES:" and "task: repo" for each, for the dialog to warn about.
+ */
+export async function removeProject(id: string, opts: { tasks?: "keep" | "delete"; force?: boolean } = {}) {
   if (!db.getProject(id)) throw new Error("Project not found");
-  if (db.projectHasTasks(id)) throw new Error("Remove this project's tasks first.");
+  const list = db.listTasks().filter((t) => t.projectId === id);
+  if (list.length && !opts.tasks) throw new Error("Remove this project's tasks first.");
+  if (opts.tasks === "keep") {
+    for (const t of list) await setTaskProject(t.id, null);
+  } else if (opts.tasks === "delete") {
+    if (!opts.force) {
+      const dirty: string[] = [];
+      for (const t of list) {
+        for (const tr of t.repos) {
+          if (existsSync(tr.worktreePath) && (await git(tr.worktreePath, "status", "--porcelain").catch(() => ""))) {
+            dirty.push(`${t.title}: ${db.getRepo(tr.repoId)?.name ?? tr.worktreePath}`);
+          }
+        }
+      }
+      if (dirty.length) throw new Error(`UNCOMMITTED_CHANGES:${dirty.join("\n")}`);
+    }
+    for (const t of list) await removeTask({ taskId: t.id, force: true, deleteBranches: true });
+  }
   db.deleteProject(id);
 }
 
@@ -707,6 +730,8 @@ export async function restoreCopies(taskId: string, repoIds?: string[]) {
     }
   }
   writeTaskNotes(db.getTask(task.id)!);
+  // Terminals that were in a copy when it was freed are in a deleted folder now.
+  await reviveLostShells(db.getTask(task.id)!).catch(() => {});
   if (failed.length) throw new Error(`Couldn't bring back the copy of ${failed.join("; ")}`);
 }
 
@@ -824,7 +849,25 @@ export function setTaskNotes(taskId: string, content: string) {
 
 
 async function startSession(task: Task, session: string) {
+  // A shell started in a folder that isn't there starts lost ("getcwd: cannot access parent directories").
+  mkdirSync(task.folderPath, { recursive: true });
   await tmux("new-session", "-d", "-s", session, "-c", task.folderPath, "-e", `PORT=${task.port}`);
+}
+
+/**
+ * Terminals whose folder is gone, started again in the task's folder. A shell keeps the
+ * folder it's in even once that's deleted: e.g. a working copy freed when the task was
+ * completed and made again when it was reopened, or a folder removed by hand. Such a
+ * shell can't run anything there ("The current directory no longer exists"). Only idle
+ * ones (at a prompt); something still running is left alone.
+ */
+export async function reviveLostShells(task: Task, sessions?: string[]) {
+  for (const session of sessions ?? (await taskSessions(task))) {
+    const path = await tmux("display-message", "-p", "-t", `=${session}:`, "#{pane_current_path}").catch(() => "");
+    if (!path || existsSync(path) || !(await tmuxIsIdle(session))) continue;
+    mkdirSync(task.folderPath, { recursive: true });
+    await tmux("respawn-pane", "-k", "-t", `=${session}:`, "-c", task.folderPath).catch(() => {});
+  }
 }
 
 /** Opens another terminal for the task and returns its session name. */
@@ -850,7 +893,10 @@ export async function terminalForHandoff(taskId: string): Promise<{ session: str
   const taken = new Set(db.chatsOfTask(taskId).map((c) => c.terminal).filter(Boolean));
   for (const session of await taskSessions(task)) {
     if (taken.has(session)) continue;
-    if ((await tmuxHasSession(session)) && (await tmuxIsIdle(session))) return { session, created: false };
+    if ((await tmuxHasSession(session)) && (await tmuxIsIdle(session))) {
+      await reviveLostShells(task, [session]);
+      return { session, created: false };
+    }
   }
   return { session: await createTerminal(taskId), created: true };
 }
@@ -864,6 +910,7 @@ export async function terminalAttachCommand(taskId: string, session: string): Pr
   if (!task) throw new Error("Task not found");
   if (!isTaskSession(task, session)) throw new Error("That terminal doesn't belong to this task.");
   if (!(await tmuxHasSession(session))) await startSession(task, session);
+  else await reviveLostShells(task, [session]);
   return tmuxAttachCommand(session);
 }
 

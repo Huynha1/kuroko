@@ -1,0 +1,11 @@
+{
+  // The tests: the app's settings, plus Node's types (node:test) and newer built-ins.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2023", "DOM"],
+    "types": ["node"],
+    "paths": { "@/*": ["../src/*"] }
+  },
+  "include": ["**/*.ts", "../src"],
+  "references": []
+}

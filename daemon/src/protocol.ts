@@ -16,8 +16,8 @@ export const TASKS_DIR = join(STATE_DIR, "tasks");
 /** Projects: projects/<project>/{CLAUDE.md, docs/, tasks/<task>/<repo>/} */
 export const PROJECTS_DIR = join(STATE_DIR, "projects");
 
-/** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. */
-export const TMUX_SOCKET = "agent-orchestrator";
+/** Our own tmux server (`tmux -L <name>`), so we never touch the user's tmux or ~/.tmux.conf. (Tests use one of their own.) */
+export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchestrator";
 
 /**
  * Bump on every change the app relies on (a new request, event or field): the app

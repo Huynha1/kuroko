@@ -5,9 +5,17 @@
 import { useSyncExternalStore } from "react";
 import type { PlanLimits } from "@/types";
 
-export type SegmentId = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "script" | "mcp";
+export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
+/** A built-in figure, or one of your commands ("cmd:" and its id). */
+export type SegmentId = BuiltinSegment | `cmd:${string}`;
 
-export const SEGMENTS: { id: SegmentId; label: string; description: string }[] = [
+export const cmdSegment = (id: string): SegmentId => `cmd:${id}`;
+/** The command a segment shows, if it's one of yours. */
+export function commandOf(s: Pick<StatusLineSettings, "commands">, id: SegmentId): CustomCommand | null {
+  return id.startsWith("cmd:") ? (s.commands.find((c) => c.id === id.slice(4)) ?? null) : null;
+}
+
+export const SEGMENTS: { id: BuiltinSegment; label: string; description: string }[] = [
   { id: "context", label: "Context", description: "How full the context window is, with a small bar" },
   { id: "fiveHour", label: "5-hour limit", description: "Your Claude plan's 5-hour window: how much is used, and when it resets" },
   { id: "weekly", label: "Weekly limit", description: "Your Claude plan's weekly limit (all models), and when it resets" },
@@ -20,7 +28,6 @@ export const SEGMENTS: { id: SegmentId; label: string; description: string }[] =
   { id: "prs", label: "Pull requests", description: "The current branch's pull request and any others still open; click one to open it" },
   { id: "changes", label: "Changes", description: "Files changed in the task's repos, with lines added and removed" },
   { id: "mcp", label: "MCP servers", description: "Whether this chat's MCP servers are working: names the one that's down or needs a login; click for /mcp" },
-  { id: "script", label: "Custom command", description: "The first line your own command prints (set it up below), e.g. how long an API key has left" },
 ];
 
 export type ContextFormat = "percent" | "tokens" | "both";
@@ -47,18 +54,49 @@ export interface StatusLineSettings {
   costWarn: number;
   /** Bar, ring or nothing, per gauge segment. */
   gauges: Record<GaugeSegment, GaugeStyle>;
-  /** The custom command segment. */
-  script: ScriptSettings;
+  /** Your own commands, each a figure of its own ("cmd:<id>" in segments). */
+  commands: CustomCommand[];
 }
 
-export interface ScriptSettings {
-  /** Shell command; its first line of output is shown (ANSI colours work). Empty: the segment shows nothing. */
+/** Colours for a command's label and text. */
+export const TEXT_COLORS = {
+  default: { label: "Default", hex: null },
+  gray: { label: "Gray", hex: "#a1a1aa" },
+  red: { label: "Red", hex: "#f87171" },
+  orange: { label: "Orange", hex: "#fb923c" },
+  yellow: { label: "Yellow", hex: "#facc15" },
+  green: { label: "Green", hex: "#34d399" },
+  teal: { label: "Teal", hex: "#2dd4bf" },
+  blue: { label: "Blue", hex: "#60a5fa" },
+  purple: { label: "Purple", hex: "#c084fc" },
+  pink: { label: "Pink", hex: "#f472b6" },
+} as const;
+export type TextColor = keyof typeof TEXT_COLORS;
+export const textColor = (c: string | undefined): string | undefined => TEXT_COLORS[c as TextColor]?.hex ?? undefined;
+
+export interface CustomCommand {
+  id: string;
+  /** What it is, in Settings (e.g. "Portkey key"). */
+  name: string;
+  /** Shown before the output, e.g. "PK". */
+  label: string;
+  labelColor: TextColor;
+  /** The output's colour, where the command doesn't colour it itself (ANSI). */
+  color: TextColor;
+  /** Shell command; its first line of output is shown (ANSI colours work). Empty: the figure shows nothing. */
   command: string;
   /** Run again every this many seconds (and after each turn). */
   everySec: number;
-  /** Optional: clicking the segment runs this in one of the task's terminals (e.g. renewing a key). */
+  /** Optional: clicking the figure runs this in one of the task's terminals (e.g. renewing a key). */
   onClick: string;
 }
+
+export function newCommand(change: Partial<CustomCommand> = {}): CustomCommand {
+  return { id: Math.random().toString(36).slice(2, 8), name: "", label: "", labelColor: "default", color: "default", command: "", everySec: 300, onClick: "", ...change };
+}
+
+/** What a command is called in Settings. */
+export const commandName = (c: CustomCommand) => c.name.trim() || c.label.trim() || "New command";
 
 export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   visible: true,
@@ -69,7 +107,7 @@ export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   costFormat: "session",
   costWarn: 5,
   gauges: { context: "bar", fiveHour: "bar", weekly: "bar" },
-  script: { command: "", everySec: 300, onClick: "" },
+  commands: [],
 };
 
 /** Every segment the saved settings knew about, so segments added later show up by default. */
@@ -81,11 +119,36 @@ let current = load();
 
 function load(): StatusLineSettings {
   try {
-    const saved = JSON.parse(localStorage.getItem(KEY) ?? "null") as Partial<StatusLineSettings> | null;
+    return parseStatusLine(localStorage.getItem(KEY), localStorage.getItem(KNOWN_KEY));
+  } catch {
+    return DEFAULT_STATUS_LINE;
+  }
+}
+
+/**
+ * Saved settings as stored (`saved`), brought up to date: an old single command becomes the
+ * first of your commands, figures that no longer exist go, and figures added since they were
+ * saved (not in `known`, what that version knew about) are switched on after Context.
+ */
+export function parseStatusLine(raw: string | null, knownRaw: string | null): StatusLineSettings {
+  try {
+    const saved = JSON.parse(raw ?? "null") as (Partial<StatusLineSettings> & { script?: { command?: string; everySec?: number; onClick?: string } }) | null;
     if (!saved) return DEFAULT_STATUS_LINE;
-    const known = new Set(SEGMENTS.map((s) => s.id));
-    const seen = new Set(JSON.parse(localStorage.getItem(KNOWN_KEY) ?? "null") ?? ["context", "cost", "tokens", "cache", "time", "turns", "model", "branch"]);
-    const segments = (saved.segments ?? DEFAULT_STATUS_LINE.segments).filter((s) => known.has(s));
+    // Before there could be several: one "script", now the first of your commands.
+    let commands = (saved.commands ?? []).map((c) => newCommand(c));
+    let savedSegments = (saved.segments ?? DEFAULT_STATUS_LINE.segments) as string[];
+    if (!saved.commands) {
+      const old = saved.script;
+      if (old?.command?.trim()) {
+        const c = newCommand({ name: "Custom command", command: old.command, everySec: old.everySec ?? 300, onClick: old.onClick ?? "" });
+        commands = [c];
+        savedSegments = savedSegments.map((x) => (x === "script" ? cmdSegment(c.id) : x));
+      }
+    }
+    delete saved.script;
+    const known = new Set<string>([...SEGMENTS.map((s) => s.id), ...commands.map((c) => cmdSegment(c.id))]);
+    const seen = new Set(JSON.parse(knownRaw ?? "null") ?? ["context", "cost", "tokens", "cache", "time", "turns", "model", "branch"]);
+    const segments = savedSegments.filter((s): s is SegmentId => known.has(s));
     // New default segments go in after the context one.
     const added = DEFAULT_STATUS_LINE.segments.filter((s) => !seen.has(s) && !segments.includes(s));
     const at = segments[0] === "context" ? 1 : 0;
@@ -94,7 +157,7 @@ function load(): StatusLineSettings {
       ...DEFAULT_STATUS_LINE,
       ...saved,
       gauges: { ...DEFAULT_STATUS_LINE.gauges, ...saved.gauges },
-      script: { ...DEFAULT_STATUS_LINE.script, ...saved.script },
+      commands,
       segments: merged,
     };
   } catch {
@@ -113,8 +176,19 @@ export function setStatusLine(change: Partial<StatusLineSettings>) {
   for (const l of listeners) l();
 }
 
+/** Back to the defaults; your commands are kept (hidden), so their setup isn't lost. */
 export function resetStatusLine() {
-  setStatusLine(DEFAULT_STATUS_LINE);
+  setStatusLine({ ...DEFAULT_STATUS_LINE, commands: current.commands });
+}
+
+/** Changes one of your commands. */
+export function updateCommand(id: string, change: Partial<CustomCommand>) {
+  setStatusLine({ commands: current.commands.map((c) => (c.id === id ? { ...c, ...change } : c)) });
+}
+
+/** Deletes one of your commands (and its figure). */
+export function removeCommand(id: string) {
+  setStatusLine({ commands: current.commands.filter((c) => c.id !== id), segments: current.segments.filter((x) => x !== cmdSegment(id)) });
 }
 
 export function useStatusLine(): StatusLineSettings {

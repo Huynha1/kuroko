@@ -577,7 +577,7 @@ export function Sidebar({
                   >
                     <ProjectMenu
                       project={project}
-                      taskCount={liveTasks.filter((t) => t.projectId === project.id).length}
+                      tasks={liveTasks.filter((t) => t.projectId === project.id)}
                       onOpen={() => onSelect({ kind: "project", id: project.id })}
                       onFilter={() => onProjectFilter([project.id])}
                       onAppearance={() => onEditAppearance("project", project.id)}

@@ -129,7 +129,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "appearance", label: "Sort projects A to Z", words: "sidebar alphabetical order drag projects" },
   { section: "appearance", label: "Play a sound", words: "chime notification unread replies alert" },
   { section: "statusline", label: "Show the status line", words: "usage cost tokens context limits segments" },
-  { section: "statusline", label: "Custom command", words: "script portkey segment" },
+  { section: "statusline", label: "Custom commands", words: "script portkey segment label colour describe" },
   { section: "browser", label: "A click opens", words: "links open browser tab external" },
   { section: "browser", label: "Favourites", words: "favorites bookmarks websites sites star start page" },
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },

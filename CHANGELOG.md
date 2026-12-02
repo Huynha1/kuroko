@@ -11,9 +11,30 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 - **Markdown shows as you type in the message box**, as in Obsidian: **bold**, _italic_,
   `code`, links, headings, lists and quotes show formatted, their markup hidden until the
   cursor is in them (backspace into **bold** and the stars come back to edit).
-- Removing a project asks first.
+- Removing a project asks first, and **a project with tasks can be removed too**: keep
+  its tasks (they move out of the project) or delete them with it. Deleting lists the
+  tasks and warns about commits not pushed and changes not committed, as deleting a task
+  does.
+- **Several custom commands in the status line**, each a figure of its own (Settings →
+  Status line → New command), with a label before the output (e.g. **PK** in yellow) and a
+  colour for the text.
+- **Describe a command and Claude writes it**: what to show, its label and colours, and
+  what clicking it runs. It can look at your own scripts (read only), and Settings runs
+  what it wrote straight away so you can see what it prints.
+
+- **Images in replies**: from the web, and files on your Mac (a chart Claude made, a
+  screenshot), by path. Click one to see it full size. One that can't be shown says
+  what it was and why, instead of a broken-image icon. Claude is told it can show
+  images this way.
+
+### Fixed
+- A terminal whose folder was deleted under it (e.g. a working copy freed when the task
+  was completed, then made again when it was reopened) starts again in the task's folder
+  when you open it, instead of failing every command with "getcwd: cannot access parent
+  directories".
 
 ### Changed
+- Your old custom command carries over as the first of your commands.
 - A chat's message box has the cursor ready when it opens (a new task, ⌘T, a task picked
   in the sidebar), unless you're typing somewhere else.
 
