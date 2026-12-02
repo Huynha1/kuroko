@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.12 (2026-12-02)
+
 ### Added
 - **Markdown shows as you type in the message box**, as in Obsidian: **bold**, _italic_,
   `code`, links, headings, lists and quotes show formatted, their markup hidden until the
