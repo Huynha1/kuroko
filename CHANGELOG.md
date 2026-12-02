@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.13 (2026-12-02)
+
 ### Added
 - Two more icons for projects and tasks: a **pencil** and **Kuroko's own beam**.
 
