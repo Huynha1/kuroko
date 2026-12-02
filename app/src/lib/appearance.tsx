@@ -82,9 +82,16 @@ import {
   Film,
   Newspaper,
   Wand2,
+  Pencil,
+  createLucideIcon,
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+
+/** Kuroko's own mark: the beam from the app icon (src-tauri/icons/source/menubar.svg). */
+const KurokoBeam = createLucideIcon("kuroko", [
+  ["rect", { x: "10.5", y: "2.5", width: "3", height: "19", rx: "1.5", fill: "currentColor", key: "beam" }],
+]);
 
 export const ICONS: Record<string, LucideIcon> = {
   rocket: Rocket,
@@ -168,6 +175,8 @@ export const ICONS: Record<string, LucideIcon> = {
   film: Film,
   newspaper: Newspaper,
   wand: Wand2,
+  pencil: Pencil,
+  kuroko: KurokoBeam,
 };
 
 /** Other words an icon is found by in the picker's search (its name always counts). */
@@ -177,7 +186,9 @@ export const ICON_WORDS: Record<string, string> = {
   sparkles: "new ai magic",
   zap: "fast lightning power",
   flame: "fire hot urgent",
-  shield: "security safe",
+  shield: "security safe protect",
+  pencil: "edit write draft",
+  kuroko: "logo app beam",
   lock: "security private",
   database: "data sql storage",
   cloud: "server hosting",
@@ -234,48 +245,61 @@ export const ICON_WORDS: Record<string, string> = {
 };
 
 /** Colour name → icon (text) class and swatch (background) class. */
-// Order is the swatch order: around the colour wheel (red → rose), then neutrals.
-// Existing names keep their meaning (stored values); new ones are only added.
+// The picker lays them out by COLOR_ROWS. Names are stored values: existing ones keep
+// their meaning.
 export const COLORS: Record<string, { text: string; swatch: string; label: string }> = {
+  "pale-red": { text: "text-red-200", swatch: "bg-red-200", label: "Pale red" },
   red: { text: "text-red-400", swatch: "bg-red-400", label: "Red" },
+  "deep-red": { text: "text-red-600", swatch: "bg-red-600", label: "Deep red" },
+  "pale-orange": { text: "text-orange-200", swatch: "bg-orange-200", label: "Peach" },
   orange: { text: "text-orange-400", swatch: "bg-orange-400", label: "Orange" },
+  "deep-orange": { text: "text-orange-600", swatch: "bg-orange-600", label: "Burnt orange" },
   amber: { text: "text-amber-400", swatch: "bg-amber-400", label: "Amber" },
+  "deep-amber": { text: "text-amber-600", swatch: "bg-amber-600", label: "Gold" },
+  brown: { text: "text-amber-700", swatch: "bg-amber-700", label: "Brown" },
+  "pale-yellow": { text: "text-yellow-100", swatch: "bg-yellow-100", label: "Cream" },
   yellow: { text: "text-yellow-300", swatch: "bg-yellow-300", label: "Yellow" },
+  "pale-lime": { text: "text-lime-200", swatch: "bg-lime-200", label: "Pale lime" },
   lime: { text: "text-lime-400", swatch: "bg-lime-400", label: "Lime" },
+  "pale-green": { text: "text-emerald-200", swatch: "bg-emerald-200", label: "Mint" },
   green: { text: "text-emerald-400", swatch: "bg-emerald-400", label: "Green" },
+  "deep-green": { text: "text-green-600", swatch: "bg-green-600", label: "Forest" },
   teal: { text: "text-teal-400", swatch: "bg-teal-400", label: "Teal" },
+  "deep-teal": { text: "text-teal-600", swatch: "bg-teal-600", label: "Deep teal" },
   cyan: { text: "text-cyan-400", swatch: "bg-cyan-400", label: "Cyan" },
+  "pale-sky": { text: "text-sky-200", swatch: "bg-sky-200", label: "Pale blue" },
   sky: { text: "text-sky-400", swatch: "bg-sky-400", label: "Sky" },
   blue: { text: "text-blue-400", swatch: "bg-blue-400", label: "Blue" },
+  "deep-blue": { text: "text-blue-600", swatch: "bg-blue-600", label: "Deep blue" },
   indigo: { text: "text-indigo-400", swatch: "bg-indigo-400", label: "Indigo" },
+  "pale-violet": { text: "text-violet-200", swatch: "bg-violet-200", label: "Lavender" },
   violet: { text: "text-violet-400", swatch: "bg-violet-400", label: "Violet" },
+  "deep-violet": { text: "text-violet-600", swatch: "bg-violet-600", label: "Deep violet" },
   purple: { text: "text-purple-400", swatch: "bg-purple-400", label: "Purple" },
   fuchsia: { text: "text-fuchsia-400", swatch: "bg-fuchsia-400", label: "Fuchsia" },
-  pink: { text: "text-pink-400", swatch: "bg-pink-400", label: "Pink" },
-  rose: { text: "text-rose-400", swatch: "bg-rose-400", label: "Rose" },
-  // Pale, then deep (eight each, in hue order).
-  "pale-red": { text: "text-red-200", swatch: "bg-red-200", label: "Pale red" },
-  "pale-orange": { text: "text-orange-200", swatch: "bg-orange-200", label: "Peach" },
-  "pale-yellow": { text: "text-yellow-100", swatch: "bg-yellow-100", label: "Cream" },
-  "pale-lime": { text: "text-lime-200", swatch: "bg-lime-200", label: "Pale lime" },
-  "pale-green": { text: "text-emerald-200", swatch: "bg-emerald-200", label: "Mint" },
-  "pale-sky": { text: "text-sky-200", swatch: "bg-sky-200", label: "Pale blue" },
-  "pale-violet": { text: "text-violet-200", swatch: "bg-violet-200", label: "Lavender" },
   "pale-pink": { text: "text-pink-200", swatch: "bg-pink-200", label: "Pale pink" },
-  "deep-red": { text: "text-red-600", swatch: "bg-red-600", label: "Deep red" },
-  "deep-orange": { text: "text-orange-600", swatch: "bg-orange-600", label: "Burnt orange" },
-  "deep-amber": { text: "text-amber-600", swatch: "bg-amber-600", label: "Gold" },
-  "deep-green": { text: "text-green-600", swatch: "bg-green-600", label: "Forest" },
-  "deep-teal": { text: "text-teal-600", swatch: "bg-teal-600", label: "Deep teal" },
-  "deep-blue": { text: "text-blue-600", swatch: "bg-blue-600", label: "Deep blue" },
-  "deep-violet": { text: "text-violet-600", swatch: "bg-violet-600", label: "Deep violet" },
+  pink: { text: "text-pink-400", swatch: "bg-pink-400", label: "Pink" },
   "deep-pink": { text: "text-pink-600", swatch: "bg-pink-600", label: "Magenta" },
-  brown: { text: "text-amber-700", swatch: "bg-amber-700", label: "Brown" },
+  rose: { text: "text-rose-400", swatch: "bg-rose-400", label: "Rose" },
+  // Neutrals.
+  white: { text: "text-zinc-100", swatch: "bg-zinc-100", label: "White" },
   stone: { text: "text-stone-300", swatch: "bg-stone-300", label: "Sand" },
   slate: { text: "text-slate-400", swatch: "bg-slate-400", label: "Grey" },
   graphite: { text: "text-zinc-500", swatch: "bg-zinc-500", label: "Dark grey" },
-  white: { text: "text-zinc-100", swatch: "bg-zinc-100", label: "White" },
 };
+
+/**
+ * The picker, row by row. Each column is one hue (red, orange, yellow, green, teal, blue,
+ * violet, pink), lightest at the top; then the neutrals. Indigo isn't offered (it sits
+ * between blue and violet, and the columns are full): a task that has it keeps it.
+ */
+export const COLOR_ROWS: string[][] = [
+  ["pale-red", "pale-orange", "pale-yellow", "pale-lime", "pale-green", "pale-sky", "pale-violet", "pale-pink"],
+  ["rose", "orange", "yellow", "lime", "cyan", "sky", "violet", "fuchsia"],
+  ["red", "deep-orange", "amber", "green", "teal", "blue", "purple", "pink"],
+  ["deep-red", "brown", "deep-amber", "deep-green", "deep-teal", "deep-blue", "deep-violet", "deep-pink"],
+  ["white", "stone", "slate", "graphite"],
+];
 
 /**
  * (Tasks pass their colour only with an icon: a task with no icon shows none in

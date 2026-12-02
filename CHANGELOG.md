@@ -7,9 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- Two more icons for projects and tasks: a **pencil** and **Kuroko's own beam**.
+
 ### Changed
 - The sidebar's **Repos** section is now **Repositories**, and has no + while it's empty:
   the "Add a git repository" button below it does the same.
+- **Icon colours are sorted**: a column per hue (red to pink), lightest at the top, then
+  the neutrals. Indigo is no longer offered; tasks that have it keep it.
 
 ### Fixed
 - **Terminals stuck with "getcwd: cannot access parent directories" after an update.**

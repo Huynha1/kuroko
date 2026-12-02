@@ -3,7 +3,7 @@ import { Ban, Layers, MessageSquare, Search, type LucideIcon } from "lucide-reac
 import { Button } from "@/components/ui/button";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { COLORS, ICONS, ICON_WORDS, ItemIcon } from "@/lib/appearance";
+import { COLORS, ICONS, ICON_WORDS, ItemIcon, COLOR_ROWS } from "@/lib/appearance";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Project, Task } from "@/types";
@@ -99,16 +99,25 @@ export function AppearancePicker({
     <div className="space-y-4">
       <div className="space-y-2">
         <div className="text-xs font-medium text-muted-foreground">Colour</div>
-        {/* Eight per row: two of bright hues, pale, deep, then the neutrals ending with "no colour". */}
+        {/* A column per hue, lightest at the top, then the neutrals and "no colour": see COLOR_ROWS. */}
         <div className="grid grid-cols-8 justify-items-center gap-y-1.5">
-          {Object.entries(COLORS).map(([name, c]) => (
-            <Swatch key={name} title={c.label} selected={color === name} onClick={() => onChange(icon, name)}>
-              <span className={cn("size-4 rounded-full", c.swatch)} />
-            </Swatch>
-          ))}
+          {COLOR_ROWS.flatMap((row, i) =>
+            row.map((name, j) => (
+              // Each row starts on a new line, so a short last row doesn't run on.
+              <Swatch key={name} title={COLORS[name].label} selected={color === name} onClick={() => onChange(icon, name)} className={j === 0 && i > 0 ? "col-start-1" : undefined}>
+                <span className={cn("size-4 rounded-full", COLORS[name].swatch)} />
+              </Swatch>
+            )),
+          )}
           <Swatch title="No colour" selected={!color} onClick={() => onChange(icon, null)}>
             <Ban className="size-3.5 text-muted-foreground" />
           </Swatch>
+          {/* A colour no longer offered (indigo), still shown while it's the chosen one. */}
+          {color && COLORS[color] && !COLOR_ROWS.some((row) => row.includes(color)) && (
+            <Swatch title={COLORS[color].label} selected onClick={() => {}}>
+              <span className={cn("size-4 rounded-full", COLORS[color].swatch)} />
+            </Swatch>
+          )}
         </div>
       </div>
       <div className="space-y-2">
@@ -148,11 +157,13 @@ function Swatch({
   selected,
   onClick,
   children,
+  className,
 }: {
   title: string;
   selected: boolean;
   onClick: () => void;
   children: React.ReactNode;
+  className?: string;
 }) {
   return (
     <button
@@ -160,8 +171,10 @@ function Swatch({
       title={title}
       onClick={onClick}
       className={cn(
-        "flex size-7 items-center justify-center rounded-full ring-offset-2 ring-offset-popover transition-shadow",
+        // Round focus ring (not the browser's square outline) when reached by keyboard.
+        "flex size-7 items-center justify-center rounded-full ring-offset-2 ring-offset-popover transition-shadow outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60",
         selected ? "ring-2 ring-sky-500" : "hover:ring-1 hover:ring-border",
+        className,
       )}
     >
       {children}
