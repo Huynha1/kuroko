@@ -371,6 +371,30 @@ export interface ChatCommand {
   builtin?: boolean;
 }
 
+/** A skill as Settings → Skills shows it, with where it comes from. */
+export interface SkillInfo {
+  name: string;
+  description: string;
+  argumentHint: string;
+  /**
+   * yours: ~/.claude/skills or ~/.claude/commands (can be moved to the Trash);
+   * claude.ai: synced from your claude.ai account; plugin: part of an installed
+   * plugin (removed by uninstalling it); repo: in one of your repositories'
+   * .claude folder (can be moved to the Trash, a change to commit there);
+   * other: Claude Code didn't say.
+   */
+  source: "yours" | "claude.ai" | "plugin" | "repo" | "other";
+  /** The plugin's name, for plugin skills. */
+  plugin: string | null;
+  /** The plugin's install id ("vercel@claude-plugins-official"), for uninstalling it. */
+  pluginId: string | null;
+  /** The repository's id and name, for a repo's own skills. */
+  repoId?: string | null;
+  repo?: string | null;
+  /** The skill's folder, or the command's .md file. */
+  path: string | null;
+}
+
 export interface RepoInfo {
   branch: string;
   changedFiles: number;

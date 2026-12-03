@@ -225,6 +225,21 @@ export interface ChatCommand {
   builtin?: boolean;
 }
 
+/** A skill as Settings → Skills shows it, with where it comes from (see the daemon's protocol.ts). */
+export interface SkillInfo {
+  name: string;
+  description: string;
+  argumentHint: string;
+  source: "yours" | "claude.ai" | "plugin" | "repo" | "other";
+  plugin: string | null;
+  pluginId: string | null;
+  /** The repository's id and name, for a repo's own skills. */
+  repoId?: string | null;
+  repo?: string | null;
+  /** The skill's folder, or the command's .md file. */
+  path: string | null;
+}
+
 export interface RepoInfo {
   branch: string;
   changedFiles: number;

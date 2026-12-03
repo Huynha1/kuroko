@@ -7,6 +7,18 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Settings → Skills**: every skill Claude Code has outside a project, grouped by where it comes from (yours, synced from claude.ai, a plugin, or one of your repositories' `.claude` folder), with each one's folder. Your own and a repository's skills can be deleted (they go to the Trash; a repository's is then a change to commit), and a plugin can be uninstalled with all its skills.
+
+### Changed
+- **Settings is grouped**: General (Appearance, Notifications, Keyboard shortcuts), Claude (Claude & chats, Models, Skills, MCP servers), Workspace (Status line, Browser, Storage & folders) and About. **Models** has its own page, and the clone folder moved from the Claude page to **Storage & folders**.
+- The chime has its own **Settings → Notifications** page, with a **volume** slider and **four sounds** to pick from (Rise, the old one; Bell; Drop; Sparkle). It's also louder by default.
+
+### Fixed
+- **⌘N** with a task open starts the new task in that task's project (it was only on the project's own page).
+- A **collapsed project** in the sidebar shows what its tasks are waiting for, with a **bold** name: the amber shield for an approval, the plan icon for a plan, the blue ? for a question (the most pressing one), or the blue dot for a reply you haven't seen. So it's clear which project a chime came from.
+- The chime could go silent after the Mac slept or the sound output changed (AirPods, a display's speakers), until Kuroko was reopened.
+
 ## v0.1.13 (2026-12-02)
 
 ### Added

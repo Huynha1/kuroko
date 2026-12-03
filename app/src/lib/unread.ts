@@ -8,6 +8,8 @@ import type { Chat } from "@/types";
 
 const KEY = "kuroko.unread";
 const SOUND_KEY = "kuroko.sound";
+const VOLUME_KEY = "kuroko.soundVolume";
+const CHIME_KEY = "kuroko.chime";
 
 let unread = new Set<string>(load());
 const listeners = new Set<() => void>();
@@ -124,14 +126,97 @@ export function setSoundOn(on: boolean) {
   notify();
 }
 
-export function useSoundOn(): boolean {
-  return useSyncExternalStore(
+/** How loud the chime is, 0–100 (default 75). */
+export function soundVolume(): number {
+  try {
+    const v = Number(localStorage.getItem(VOLUME_KEY));
+    return localStorage.getItem(VOLUME_KEY) !== null && Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 75;
+  } catch {
+    return 75;
+  }
+}
+
+export function setSoundVolume(v: number) {
+  try {
+    localStorage.setItem(VOLUME_KEY, String(Math.round(Math.min(100, Math.max(0, v)))));
+  } catch {
+    // not remembered
+  }
+  notify();
+}
+
+/** One note of a chime: when it starts (s), its pitch (Hz), how long it rings (s), and its share of the volume. */
+type Note = { at: number; freq: number; ring: number; level: number; wave?: OscillatorType };
+
+/** The chimes to pick from (Settings → Notifications). All made here, no sound files. */
+export const CHIMES: { id: string; label: string; notes: Note[] }[] = [
+  {
+    id: "rise",
+    label: "Rise",
+    notes: [
+      { at: 0, freq: 880, ring: 0.45, level: 1 },
+      { at: 0.12, freq: 1318.5, ring: 0.45, level: 1 },
+    ],
+  },
+  {
+    // A struck bell: the note, plus a quieter, higher overtone that fades first.
+    id: "bell",
+    label: "Bell",
+    notes: [
+      { at: 0, freq: 1046.5, ring: 1.4, level: 1 },
+      { at: 0, freq: 2889, ring: 0.5, level: 0.25 },
+    ],
+  },
+  {
+    // Two falling wooden-sounding notes.
+    id: "drop",
+    label: "Drop",
+    notes: [
+      { at: 0, freq: 1318.5, ring: 0.25, level: 1, wave: "triangle" },
+      { at: 0.1, freq: 987.8, ring: 0.35, level: 1, wave: "triangle" },
+    ],
+  },
+  {
+    // Three quick notes going up (C, E, G).
+    id: "sparkle",
+    label: "Sparkle",
+    notes: [
+      { at: 0, freq: 1046.5, ring: 0.3, level: 0.8 },
+      { at: 0.08, freq: 1318.5, ring: 0.3, level: 0.8 },
+      { at: 0.16, freq: 1568, ring: 0.5, level: 0.8 },
+    ],
+  },
+];
+
+export function chimeId(): string {
+  try {
+    const id = localStorage.getItem(CHIME_KEY);
+    return CHIMES.some((c) => c.id === id) ? id! : "rise";
+  } catch {
+    return "rise";
+  }
+}
+
+export function setChimeId(id: string) {
+  try {
+    localStorage.setItem(CHIME_KEY, id);
+  } catch {
+    // not remembered
+  }
+  notify();
+}
+
+/** The sound settings, kept current (for Settings → Notifications). */
+export function useSoundSettings(): { on: boolean; volume: number; chime: string } {
+  const key = useSyncExternalStore(
     (l) => {
       listeners.add(l);
       return () => listeners.delete(l);
     },
-    soundOn,
+    () => `${soundOn() ? 1 : 0}|${soundVolume()}|${chimeId()}`,
   );
+  const [on, volume, chime] = key.split("|");
+  return { on: on === "1", volume: Number(volume), chime };
 }
 
 let audio: AudioContext | null = null;
@@ -139,10 +224,13 @@ let lastChime = 0;
 
 // WebKit only lets sound play once the page has had a click or key press: the
 // audio is set up on the first one, so a chime later (with no click) can play.
+// It also stops a context after the Mac sleeps or the output changes (AirPods,
+// a display's speakers): it's then "interrupted" or "suspended", so every chime
+// and click resumes it, and one that won't resume is replaced.
 const unlock = () => {
   try {
     audio ??= new AudioContext();
-    if (audio.state === "suspended") void audio.resume();
+    if (audio.state !== "running") void audio.resume().catch(() => {});
   } catch {
     // no audio
   }
@@ -150,28 +238,53 @@ const unlock = () => {
 window.addEventListener("pointerdown", unlock, { capture: true });
 window.addEventListener("keydown", unlock, { capture: true });
 
-/** Two soft notes, rising (made here, no sound file). At most one every 1.5 s. */
-export function chime(force = false) {
+// A function, so TypeScript doesn't assume the state can't change across an await.
+const isRunning = (c: AudioContext) => c.state === "running";
+
+/** A running audio context, or null if WebKit won't start one (no click yet). */
+async function runningAudio(): Promise<AudioContext | null> {
+  if (!audio || audio.state === "closed") audio = new AudioContext();
+  if (isRunning(audio)) return audio;
+  // resume() can hang on a context WebKit stopped: give it a moment, then start afresh.
+  await Promise.race([audio.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+  if (isRunning(audio)) return audio;
+  void audio.close().catch(() => {});
+  audio = new AudioContext();
+  await Promise.race([audio.resume().catch(() => {}), new Promise((r) => setTimeout(r, 300))]);
+  return isRunning(audio) ? audio : null;
+}
+
+/**
+ * The chosen chime at the chosen volume. At most one every 1.5 s, except
+ * `force` (Settings' preview), which can also name a chime or volume to try.
+ */
+export function chime(force = false, which?: { id?: string; volume?: number }) {
   if (!force && (!soundOn() || Date.now() - lastChime < 1500)) return;
   lastChime = Date.now();
-  try {
-    audio ??= new AudioContext();
-    if (audio.state === "suspended") void audio.resume();
-    const t = audio.currentTime;
-    for (const [i, freq] of [880, 1318.5].entries()) {
-      const osc = audio.createOscillator();
-      const gain = audio.createGain();
-      osc.type = "sine";
-      osc.frequency.value = freq;
-      const start = t + i * 0.12;
-      gain.gain.setValueAtTime(0, start);
-      gain.gain.linearRampToValueAtTime(0.08, start + 0.015);
-      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.45);
-      osc.connect(gain).connect(audio.destination);
-      osc.start(start);
-      osc.stop(start + 0.5);
-    }
-  } catch {
-    // no audio: the marks still show
-  }
+  const sound = CHIMES.find((c) => c.id === (which?.id ?? chimeId())) ?? CHIMES[0];
+  // Loudness is heard roughly as the square: 75 → 0.31 at the peak, 100 → 0.55.
+  const peak = 0.55 * ((which?.volume ?? soundVolume()) / 100) ** 2;
+  if (peak <= 0) return;
+  void runningAudio()
+    .then((ctx) => {
+      if (!ctx) return;
+      // Scheduled once it's running: notes set for a stopped context's time never play.
+      const t = ctx.currentTime + 0.02;
+      for (const n of sound.notes) {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = n.wave ?? "sine";
+        osc.frequency.value = n.freq;
+        const start = t + n.at;
+        gain.gain.setValueAtTime(0, start);
+        gain.gain.linearRampToValueAtTime(peak * n.level, start + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + n.ring);
+        osc.connect(gain).connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + n.ring + 0.05);
+      }
+    })
+    .catch(() => {
+      // no audio: the marks still show
+    });
 }

@@ -5,7 +5,7 @@
 
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { AgentSettings, ApprovalRequest, Chat, ChatEntry, Project, Repo, Snapshot, Task } from "@/types";
+import type { AgentSettings, ApprovalRequest, Chat, ChatEntry, Project, Repo, SkillInfo, Snapshot, Task } from "@/types";
 
 const now = new Date().toISOString();
 const id = () => crypto.randomUUID();
@@ -176,6 +176,16 @@ function subagentHistory(chat: Chat): ChatEntry[] {
 }
 
 const previewStart = Date.now();
+let previewSkills: SkillInfo[] = [
+  { name: "release-notes", description: "Write release notes from the commits since the last tag.", argumentHint: "[version]", source: "yours", plugin: null, pluginId: null, path: "/Users/you/.claude/skills/release-notes" },
+  { name: "standup", description: "Summarise yesterday's commits for standup.", argumentHint: "", source: "yours", plugin: null, pluginId: null, path: "/Users/you/.claude/commands/standup.md" },
+  { name: "deep-research", description: "Use this skill when the user's prompt requires researching a topic across multiple sources and synthesising it into a report.", argumentHint: "", source: "claude.ai", plugin: null, pluginId: null, path: "/Users/you/.claude/skills/synced/0a1b2c3d_4e5f/deep-research" },
+  { name: "pdf", description: "Use this skill whenever the user wants to do anything with PDF files.", argumentHint: "", source: "claude.ai", plugin: null, pluginId: null, path: "/Users/you/.claude/skills/synced/0a1b2c3d_4e5f/pdf" },
+  { name: "vercel:deploy", description: "Deploy the current project to Vercel. Pass prod for production.", argumentHint: "[prod]", source: "plugin", plugin: "vercel", pluginId: "vercel@claude-plugins-official", path: "/Users/you/.claude/plugins/cache/claude-plugins-official/vercel/0.56.0/commands/deploy.md" },
+  { name: "ship-check", description: "Run the checks CI runs before pushing.", argumentHint: "", source: "repo", plugin: null, pluginId: null, repoId: "r1", repo: "kuroko", path: "/Users/you/projects/kuroko/.claude/skills/ship-check" },
+  { name: "vercel:env", description: "Manage Vercel environment variables.", argumentHint: "<command>", source: "plugin", plugin: "vercel", pluginId: "vercel@claude-plugins-official", path: "/Users/you/.claude/plugins/cache/claude-plugins-official/vercel/0.56.0/commands/env.md" },
+];
+
 const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" | "pending" | "disabled"; error: string | null; scope: string | null; target: string | null; tools: number }[] = [
   { name: "github", status: "connected", error: null, scope: "user", target: "https://api.githubcopilot.com/mcp/", tools: 41 },
   { name: "context7", status: "failed", error: "timed out", scope: "user", target: "https://mcp.context7.com/mcp", tools: 0 },
@@ -369,6 +379,14 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         { name: "vercel:env", description: "Manage Vercel environment variables.", argumentHint: "<command>" },
         { name: "model", description: "Set the AI model", argumentHint: "", builtin: true },
       ];
+    case "skills.list":
+      return previewSkills;
+    case "skills.remove":
+      previewSkills = previewSkills.filter((x) => x.name !== p.name || (x.repoId ?? null) !== p.repoId);
+      return null;
+    case "skills.uninstallPlugin":
+      previewSkills = previewSkills.filter((x) => x.pluginId !== p.pluginId);
+      return null;
     case "chats.mcp":
     case "mcp.list": {
       const servers = previewMcp.map((x) => ({ ...x }));

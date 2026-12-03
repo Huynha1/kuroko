@@ -16,7 +16,7 @@ import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
 import { leaveAnimation, useLeaving } from "@/lib/leaving";
 import { chatWorkingSince, formatShort, useElapsed } from "@/lib/duration";
-import { WAIT, WaitIcon, waitKind } from "@/lib/waiting";
+import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/hooks/useDaemonState";
@@ -568,6 +568,13 @@ export function Sidebar({
             <div className="space-y-2">
               {projectGroups.map(({ project, tasks: groupTasks }, groupIndex) => {
                 const isCollapsed = collapsed.has(project.id) && !q; // searching shows every match
+                // Collapsed, its tasks with a reply you haven't seen show on the project instead, so it's
+                // clear which project the chime came from. Open, the tasks show their own.
+                // A task waiting on you (approval, then plan, then question) shows as that, like the task's own row.
+                const unseen = isCollapsed ? groupTasks.filter((t) => unreadTasks.has(t.id)).length : 0;
+                const waits = isCollapsed ? groupTasks.map(waitOf).filter((w): w is WaitKind => !!w) : [];
+                const projectWait = (["approval", "plan", "question"] as WaitKind[]).find((k) => waits.includes(k)) ?? null;
+                const marked = unseen > 0 || projectWait !== null;
                 return (
                   <Fragment key={project.id}>
                   {projectSlot === groupIndex && slotLine}
@@ -601,10 +608,24 @@ export function Sidebar({
                             className={cn("size-3.5 shrink-0 transition-transform duration-200", !isCollapsed && "rotate-90")}
                           />
                           <ItemIcon icon={project.icon} color={project.color} />
-                          <span className="truncate text-foreground/90">{project.title}</span>
+                          <span className={cn("truncate", marked ? "font-semibold text-foreground" : "text-foreground/90")}>{project.title}</span>
                           {/* The count only while collapsed: open, its tasks are right there. */}
                           {isCollapsed && <span className="shrink-0 font-normal text-muted-foreground/70 duration-150 animate-in fade-in-0">{groupTasks.length}</span>}
                         </button>
+                        {/* At the row's end, where the hover buttons go: they take its place on hover. */}
+                        <span className="relative flex shrink-0 items-center">
+                        {marked && (
+                          <span
+                            title={
+                              projectWait
+                                ? `${WAIT[projectWait].label}${waits.length > 1 ? ` (${waits.length} tasks waiting on you)` : ""}`
+                                : `${unseen} task${unseen === 1 ? "" : "s"} with a reply you haven't seen`
+                            }
+                            className="pointer-events-none absolute right-0.5 flex transition-opacity duration-150 group-hover:opacity-0"
+                          >
+                            {projectWait ? <WaitIcon kind={projectWait} className="m-px" /> : <UnreadDot />}
+                          </span>
+                        )}
                         <span className="flex shrink-0 items-center opacity-0 transition-opacity duration-150 group-hover:opacity-100">
                           <IconButton title="New task in this project" onClick={() => onNewTaskInProject(project.id)}>
                             <Plus className="size-3.5" />
@@ -615,6 +636,7 @@ export function Sidebar({
                           >
                             <Settings2 className="size-3.5" />
                           </IconButton>
+                        </span>
                         </span>
                       </div>
                     </ProjectMenu>

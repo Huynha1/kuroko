@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { ChoiceRow, Toggle } from "@/components/SettingsList";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Bot, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
+import { Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
 import { checkForUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -18,23 +18,28 @@ import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort } from "
 import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls";
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
+import { SkillsSection } from "@/components/SkillsSettings";
 import { StorageSection } from "@/components/StorageSettings";
 import { FavoritesSettings } from "@/components/FavoritesSettings";
 import { clearHistory, historySize } from "@/lib/browserHistory";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
-import { chime, setSoundOn, useSoundOn } from "@/lib/unread";
+import { CHIMES, chime, setChimeId, setSoundOn, setSoundVolume, useSoundSettings } from "@/lib/unread";
 
-type Section = "shortcuts" | "appearance" | "statusline" | "browser" | "mcp" | "claude" | "storage" | "about";
+type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "skills" | "mcp" | "statusline" | "browser" | "storage" | "about";
 
-const SECTIONS: { id: Section; label: string; icon: typeof Keyboard }[] = [
-  { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard },
-  { id: "appearance", label: "Appearance", icon: Palette },
-  { id: "statusline", label: "Status line", icon: Gauge },
-  { id: "browser", label: "Browser", icon: Globe },
-  { id: "mcp", label: "MCP servers", icon: Plug },
-  { id: "claude", label: "Claude & providers", icon: Bot },
-  { id: "storage", label: "Storage", icon: HardDrive },
-  { id: "about", label: "About", icon: Info },
+/** The sidebar, in groups: how the app looks and tells you things; how Claude runs; the workspace around a chat; the app itself. */
+const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: string }[] = [
+  { id: "appearance", label: "Appearance", icon: Palette, group: "General" },
+  { id: "notifications", label: "Notifications", icon: Bell, group: "General" },
+  { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, group: "General" },
+  { id: "claude", label: "Claude & chats", icon: Bot, group: "Claude" },
+  { id: "models", label: "Models", icon: Boxes, group: "Claude" },
+  { id: "skills", label: "Skills", icon: BookOpen, group: "Claude" },
+  { id: "mcp", label: "MCP servers", icon: Plug, group: "Claude" },
+  { id: "statusline", label: "Status line", icon: Gauge, group: "Workspace" },
+  { id: "browser", label: "Browser", icon: Globe, group: "Workspace" },
+  { id: "storage", label: "Storage & folders", icon: HardDrive, group: "Workspace" },
+  { id: "about", label: "About", icon: Info, group: "Kuroko" },
 ];
 
 /** Every shortcut in the app, grouped. Keep in sync with the handlers (App.tsx, TaskWorkspace.tsx, browser.rs). */
@@ -42,7 +47,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
   {
     group: "General",
     items: [
-      ["⌘N", "New task"],
+      ["⌘N", "New task, in the project of the task or project that's open"],
       ["⌘⌥N", "New project"],
       ["⌘T", "New chat (when no task is open)"],
       ["⌘⌫", "Remove the open task (asks first; not while typing)"],
@@ -127,7 +132,9 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "appearance", label: "Theme", words: "dark light mode colour" },
   { section: "appearance", label: "Animations", words: "motion reduce" },
   { section: "appearance", label: "Sort projects A to Z", words: "sidebar alphabetical order drag projects" },
-  { section: "appearance", label: "Play a sound", words: "chime notification unread replies alert" },
+  { section: "notifications", label: "Play a sound", words: "chime notification unread replies alert" },
+  { section: "notifications", label: "Sound", words: "chime bell drop sparkle rise tone" },
+  { section: "notifications", label: "Volume", words: "loud quiet chime sound level" },
   { section: "statusline", label: "Show the status line", words: "usage cost tokens context limits segments" },
   { section: "statusline", label: "Custom commands", words: "script portkey segment label colour describe" },
   { section: "browser", label: "A click opens", words: "links open browser tab external" },
@@ -135,11 +142,12 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
+  { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
   { section: "claude", label: "Login", words: "account plan sign in email" },
   { section: "claude", label: "New chats start with", words: "default model effort mode auto manual" },
   { section: "claude", label: "Side chat", words: "side panel model" },
-  { section: "claude", label: "Repositories", words: "clone folder repos" },
-  { section: "claude", label: "Models", words: "favourites rename custom gateway portkey bedrock picker" },
+  { section: "storage", label: "Clone into", words: "clone folder repos repositories" },
+  { section: "models", label: "Models", words: "favourites rename custom gateway portkey bedrock picker" },
   { section: "claude", label: "Agents at once", words: "limit cap parallel running saving tokens" },
   { section: "claude", label: "Compact chats at", words: "context compaction tokens window" },
   { section: "storage", label: "Storage", words: "disk space delete clean up worktrees" },
@@ -203,10 +211,11 @@ export function SettingsView({
   };
 
   // Help → Keyboard Shortcuts (or another link) can ask for a section.
-  // "claude#models" opens the section and scrolls to that part of it (id "settings-models"), briefly lit.
+  // "section#part" opens the section and scrolls to that part of it (id "settings-part"), briefly lit.
   useEffect(() => {
     if (!requested) return;
-    const [id, anchor] = requested.split("#");
+    // "claude#models" (from before Models had its own page) means the Models page.
+    const [id, anchor] = requested === "claude#models" ? ["models"] : requested.split("#");
     if (!SECTIONS.some((s) => s.id === id)) return;
     goTo(id as Section, undefined, anchor);
   }, [requested]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -306,10 +315,13 @@ export function SettingsView({
             </div>
           ) : (
             <>
-              <nav className="space-y-0.5 px-2 pt-2">
-                {SECTIONS.map(({ id, label, icon: Icon }) => (
+              <nav className="space-y-0.5 px-2 pt-2 pb-4">
+                {SECTIONS.map(({ id, label, icon: Icon, group }, i) => (
+                  <Fragment key={id}>
+                  {group !== SECTIONS[i - 1]?.group && (
+                    <div className={cn("px-2 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground/70 uppercase", i > 0 && "pt-4")}>{group}</div>
+                  )}
                   <button
-                    key={id}
                     onClick={() => goTo(id)}
                     className={cn(
                       "flex h-8 w-full items-center gap-2 rounded-md px-2 text-left text-sm transition-colors hover:bg-sidebar-accent",
@@ -319,6 +331,7 @@ export function SettingsView({
                     <Icon className="size-4 shrink-0" />
                     {label}
                   </button>
+                  </Fragment>
                 ))}
               </nav>
             </>
@@ -341,11 +354,19 @@ export function SettingsView({
             <div key={section} className={cn("mx-auto p-6 pb-16 duration-150 animate-in fade-in-0", section === "statusline" ? "max-w-[844px]" : "max-w-2xl")}>
               {section === "shortcuts" && <ShortcutGuide />}
               {section === "appearance" && <AppearanceSection />}
+              {section === "notifications" && <NotificationsSection />}
               {section === "statusline" && <StatusLineSection />}
               {section === "browser" && <BrowserSection />}
               {section === "mcp" && <McpSection />}
+              {section === "skills" && <SkillsSection />}
               {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
-              {section === "storage" && <StorageSection />}
+              {section === "models" && <ModelsSection />}
+              {section === "storage" && (
+                <>
+                  <CloneFolder agentSettings={agentSettings} />
+                  <StorageSection />
+                </>
+              )}
               {section === "about" && <AboutSection connection={connection} />}
             </div>
           </div>
@@ -418,7 +439,6 @@ function Keys({ combo }: { combo: string }) {
 }
 
 function AppearanceSection() {
-  const sound = useSoundOn();
   const projectSort = useProjectSort();
   return (
     <>
@@ -445,22 +465,6 @@ function AppearanceSection() {
         </div>
       </div>
 
-      <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Replies you haven't seen</h3>
-      <div className="rounded-lg border text-sm">
-        <div className="flex items-center gap-3 px-3 py-2.5">
-          <div className="min-w-0 flex-1">
-            <div>Play a sound</div>
-            <p className="text-xs text-muted-foreground">
-              When a chat finishes a reply, or stops to ask you something, while you're looking elsewhere. Its tab and task
-              get a blue dot either way, until you open it.
-            </p>
-          </div>
-          <button onClick={() => chime(true)} className="rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground">
-            Play
-          </button>
-          <Toggle on={sound} onChange={setSoundOn} label="Play a sound" />
-        </div>
-      </div>
     </>
   );
 }
@@ -473,6 +477,83 @@ const COMPACT_OPTIONS: [string, string][] = [
   ["200000", "200k"],
   ["120000", "120k"],
 ];
+
+/** Settings → Notifications: the chime for replies you haven't seen, its sound and volume. */
+function NotificationsSection() {
+  const { on, volume, chime: current } = useSoundSettings();
+  // The slider's value while dragging; saved (and played) when let go.
+  const [dragging, setDragging] = useState<number | null>(null);
+  const shown = dragging ?? volume;
+  const commit = () => {
+    if (dragging === null) return;
+    setSoundVolume(dragging);
+    chime(true, { volume: dragging });
+    setDragging(null);
+  };
+  return (
+    <>
+      <SectionTitle title="Notifications" />
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Replies you haven't seen</h3>
+      <div className="divide-y rounded-lg border text-sm">
+        <div className="flex items-center gap-3 px-3 py-2.5">
+          <div className="min-w-0 flex-1">
+            <div>Play a sound</div>
+            <p className="text-xs text-muted-foreground">
+              When a chat finishes a reply, or stops to ask you something, while you're looking elsewhere. Its tab and task
+              get a blue dot either way, until you open it.
+            </p>
+          </div>
+          <Toggle on={on} onChange={setSoundOn} label="Play a sound" />
+        </div>
+        <div className={cn("flex items-center gap-4 px-3 py-2.5 transition-opacity", !on && "opacity-50")}>
+          <span className="w-20 shrink-0 text-muted-foreground">Sound</span>
+          <div className="flex min-w-0 flex-wrap gap-1.5">
+            {CHIMES.map((c) => (
+              <button
+                key={c.id}
+                onClick={() => {
+                  setChimeId(c.id);
+                  chime(true, { id: c.id });
+                }}
+                title={`Use ${c.label} (plays it)`}
+                className={cn(
+                  "flex items-center gap-1.5 rounded-md border px-2.5 py-1 text-xs transition-colors",
+                  c.id === current ? "border-sky-500/70 bg-sky-500/10 text-foreground" : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <Play className="size-3" />
+                {c.label}
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className={cn("flex items-center gap-4 px-3 py-2.5 transition-opacity", !on && "opacity-50")}>
+          <span className="w-20 shrink-0 text-muted-foreground">Volume</span>
+          <input
+            type="range"
+            min={5}
+            max={100}
+            step={5}
+            value={shown}
+            onChange={(e) => setDragging(Number(e.target.value))}
+            onPointerUp={commit}
+            onKeyUp={commit}
+            onBlur={commit}
+            aria-label="Volume"
+            // Drawn here, not WebKit's own slider (which outlines the bar in white): the filled part sky, the rest muted.
+            style={{ background: `linear-gradient(to right, var(--color-sky-500, #0ea5e9) ${((shown - 5) / 95) * 100}%, var(--muted) 0)` }}
+            className="h-1.5 min-w-0 flex-1 cursor-pointer appearance-none rounded-full outline-none focus-visible:ring-2 focus-visible:ring-sky-500/40 [&::-webkit-slider-thumb]:size-3.5 [&::-webkit-slider-thumb]:appearance-none [&::-webkit-slider-thumb]:rounded-full [&::-webkit-slider-thumb]:bg-white [&::-webkit-slider-thumb]:shadow-sm"
+          />
+          {/* Left-aligned, so the gap to the bar stays the same from 5% to 100%. */}
+          <span className="-ml-1 w-8 shrink-0 text-xs text-muted-foreground tabular-nums">{shown}%</span>
+        </div>
+      </div>
+      <p className="mt-2 text-xs text-muted-foreground">
+        It plays through the Mac's current sound output, so the Mac's own volume matters too.
+      </p>
+    </>
+  );
+}
 
 function BrowserSection() {
   const target = useLinkTarget();
@@ -589,6 +670,80 @@ const CAP_OPTIONS: [string, string][] = [
   ["6", "6"],
 ];
 
+/** Where Kuroko clones repositories it doesn't find on this Mac (Settings → Storage & folders). */
+function CloneFolder({ agentSettings }: { agentSettings: AgentSettings }) {
+  const [error, setError] = useState<string | null>(null);
+  const save = (change: Partial<AgentSettings>) => {
+    setError(null);
+    void daemon.setAgentSettings(change).catch((err) => setError(errorText(err)));
+  };
+  return (
+    <>
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Repositories</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <div className="flex items-center gap-4 px-3 py-2.5">
+          <span className="w-32 shrink-0 text-muted-foreground">Clone into</span>
+          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={agentSettings.cloneDir ?? "~/Repositories"}>
+            {agentSettings.cloneDir ?? "~/Repositories"}
+          </span>
+          <button
+            onClick={async () => {
+              // Opens at the current folder (or the home folder, if it isn't made yet).
+              const where = await daemon.cloneDirInfo().catch(() => null);
+              const home = await homeDir().catch(() => "");
+              const dir = await openDialog({
+                directory: true,
+                title: "Where should Kuroko clone repositories?",
+                defaultPath: where?.exists ? where.path : home || undefined,
+              }).catch(() => null);
+              if (typeof dir === "string") save({ cloneDir: dir });
+            }}
+            className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted"
+          >
+            <FolderOpen className="size-3.5" /> Change…
+          </button>
+        </div>
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          When a task needs a repository that isn't on this Mac, Kuroko clones it here. Each one is an ordinary repository
+          of yours, one folder per repository. Tasks never work in it directly: each task gets its own copy.
+          {agentSettings.cloneDir && (
+            <>
+              {" "}
+              <button className="underline underline-offset-2 hover:text-foreground" onClick={() => save({ cloneDir: null })}>
+                Use ~/Repositories
+              </button>
+            </>
+          )}
+        </p>
+      </div>
+      {error && <p className="mb-6 text-sm text-red-400">{error}</p>}
+    </>
+  );
+}
+
+/** Settings → Models: which models the pickers offer, favourites, names and custom IDs. */
+function ModelsSection() {
+  const [error, setError] = useState<string | null>(null);
+  const [models, setModels] = useState<ChatModel[] | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    daemon
+      .claudeModels()
+      .then((list) => !cancelled && setModels(list))
+      .catch((err) => !cancelled && setError(errorText(err)));
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+  return (
+    <>
+      <SectionTitle title="Models" description="The models each chat's picker offers. The default for new chats is under Claude & chats." />
+      <ModelSettings models={models} />
+      {error && <p className="mb-6 text-sm text-red-400">{error}</p>}
+    </>
+  );
+}
+
 function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSettings; account: ClaudeAccount | null }) {
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<ChatModel[] | null>(null);
@@ -625,7 +780,7 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
 
   return (
     <>
-      <SectionTitle title="Claude & providers" description="How agents run in every chat." />
+      <SectionTitle title="Claude & chats" description="How agents run in every chat. Which models the pickers offer is under Models." />
 
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Login</h3>
       <div className="mb-6 rounded-lg border px-3 py-2.5 text-sm">
@@ -696,47 +851,6 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
           sooner and uses less of your plan; each side chat can switch model too.
         </p>
       </div>
-
-      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Repositories</h3>
-      <div className="mb-6 divide-y rounded-lg border text-sm">
-        <div className="flex items-center gap-4 px-3 py-2.5">
-          <span className="w-32 shrink-0 text-muted-foreground">Clone into</span>
-          <span className="min-w-0 flex-1 truncate font-mono text-xs" title={agentSettings.cloneDir ?? "~/Repositories"}>
-            {agentSettings.cloneDir ?? "~/Repositories"}
-          </span>
-          <button
-            onClick={async () => {
-              // Opens at the current folder (or the home folder, if it isn't made yet).
-              const where = await daemon.cloneDirInfo().catch(() => null);
-              const home = await homeDir().catch(() => "");
-              const dir = await openDialog({
-                directory: true,
-                title: "Where should Kuroko clone repositories?",
-                defaultPath: where?.exists ? where.path : home || undefined,
-              }).catch(() => null);
-              if (typeof dir === "string") save({ cloneDir: dir });
-            }}
-            className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted"
-          >
-            <FolderOpen className="size-3.5" /> Change…
-          </button>
-        </div>
-        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
-          When a task needs a repository that isn't on this Mac, Kuroko clones it here. Each one is an ordinary repository
-          of yours, one folder per repository. Tasks never work in it directly: each task gets its own copy.
-          {agentSettings.cloneDir && (
-            <>
-              {" "}
-              <button className="underline underline-offset-2 hover:text-foreground" onClick={() => save({ cloneDir: null })}>
-                Use ~/Repositories
-              </button>
-            </>
-          )}
-        </p>
-      </div>
-
-      <h3 id="settings-models" className="mb-2 scroll-mt-4 text-xs font-medium tracking-wide text-muted-foreground uppercase">Models</h3>
-      <ModelSettings models={models} />
 
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Saving tokens</h3>
       <div className="mb-6 divide-y rounded-lg border text-sm">

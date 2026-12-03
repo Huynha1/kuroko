@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -104,6 +104,12 @@ export const daemon = {
   mcpAdd: (server: { name: string; transport: "http" | "sse" | "stdio"; target: string; headers: string[]; env: string[] }) =>
     request<void>("mcp.add", server),
   mcpRemove: (name: string, scope: string | null) => request<void>("mcp.remove", { name, scope }),
+  /** Every skill outside a project, with where it comes from (Settings → Skills). */
+  skillsList: () => request<SkillInfo[]>("skills.list"),
+  /** Moves one of your own skills, or a repo's (repoId), to the Trash. */
+  skillRemove: (name: string, repoId?: string | null) => request<void>("skills.remove", { name, repoId: repoId ?? null }),
+  /** Uninstalls a plugin, with all its skills (`claude plugin uninstall`). */
+  pluginUninstall: (pluginId: string) => request<void>("skills.uninstallPlugin", { pluginId }),
   /** The chat's MCP servers and their state (/mcp). */
   chatMcp: (chatId: string) => request<McpServer[]>("chats.mcp", { chatId }),
   /** The same, but only if the chat's Claude process is already running (else null): for the status line. */

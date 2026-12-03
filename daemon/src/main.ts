@@ -16,6 +16,7 @@ import { runScript } from "./scripts.ts";
 import { readImage } from "./attachments.ts";
 import { suggestCommand } from "./scriptSuggest.ts";
 import * as mcp from "./mcp.ts";
+import * as skills from "./skills.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
@@ -363,6 +364,17 @@ async function handle(req: Request): Promise<unknown> {
 
     case "mcp.remove":
       await mcp.remove(str(p, "name"), typeof p.scope === "string" ? p.scope : null);
+      return null;
+
+    case "skills.list":
+      return skills.list();
+
+    case "skills.remove":
+      await skills.remove(str(p, "name"), typeof p.repoId === "string" ? p.repoId : null);
+      return null;
+
+    case "skills.uninstallPlugin":
+      await skills.uninstallPlugin(str(p, "pluginId"));
       return null;
 
     case "chats.mcp":

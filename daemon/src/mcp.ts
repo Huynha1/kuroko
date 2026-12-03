@@ -17,7 +17,8 @@ let session: { q: Query; stop: () => void; timer: NodeJS.Timeout; startedAt: num
 /** claude.ai connectors and plugin servers are added a few seconds after start, so the list keeps growing for a while. */
 const SETTLE_MS = 10_000;
 
-function open(): Query {
+/** Claude Code started from the home folder, for Settings (also used by Settings → Skills). */
+export function open(): Query {
   if (session) {
     clearTimeout(session.timer);
     session.timer = setTimeout(close, KEEP_MS);
@@ -33,7 +34,8 @@ function open(): Query {
   return q;
 }
 
-function close() {
+/** Ends it, so the next request reads Claude Code's files afresh. */
+export function close() {
   if (!session) return;
   clearTimeout(session.timer);
   session.stop();
@@ -137,7 +139,7 @@ export async function loginInTerminal() {
 }
 
 /** Runs the `claude` CLI through a login shell (so it's found on PATH); arguments are passed, never parsed by the shell. */
-function claude(args: string[]): Promise<string> {
+export function claude(args: string[]): Promise<string> {
   return new Promise((resolve, reject) => {
     const child = spawn(process.env.SHELL || "/bin/zsh", ["-lc", 'claude "$@"', "claude", ...args], { cwd: homedir() });
     let out = "";

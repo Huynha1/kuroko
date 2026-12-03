@@ -270,8 +270,8 @@ export default function App() {
         window.location.reload();
       } else if (e.code === "KeyN" && !e.shiftKey) {
         e.preventDefault();
-        // On a project's page, the new task starts in that project.
-        openNewTask(undefined, project?.id);
+        // On a project's page, or with one of its tasks open, the new task starts in that project.
+        openNewTask(undefined, project?.id ?? task?.projectId ?? undefined);
       } else if (e.code === "Comma" && !e.shiftKey) {
         e.preventDefault();
         openSettings();

@@ -469,7 +469,7 @@ export function ModelPicker({
   );
 }
 
-/** Settings → Claude, scrolled to the model list. */
+/** Settings → Models. */
 function openModelSettings() {
-  window.dispatchEvent(new CustomEvent("ao:settings", { detail: "claude#models" }));
+  window.dispatchEvent(new CustomEvent("ao:settings", { detail: "models" }));
 }
