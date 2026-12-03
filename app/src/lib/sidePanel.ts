@@ -10,7 +10,7 @@ import { daemon, errorText } from "@/lib/daemon";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc";
 export interface SideTab {
   id: string;
   kind: SideKind;
@@ -21,6 +21,8 @@ export interface SideTab {
   title?: string;
   /** An earlier chat of the task, shown read-only ("past"). */
   chatId?: string;
+  /** A Markdown note ("doc"): the link it was opened from (obsidian://, file:// or a path). */
+  doc?: string;
 }
 export interface PanelState {
   open: boolean;
@@ -93,12 +95,14 @@ export function usePanel(taskId: string): PanelState {
 export function openSideTab(
   taskId: string,
   kind: SideKind,
-  opts: { fresh?: boolean; session?: string; url?: string; background?: boolean } = {},
+  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; background?: boolean } = {},
 ): string {
   const p = panelOf(taskId);
   const existing =
     kind === "terminal" && opts.session
       ? p.tabs.find((t) => t.session === opts.session)
+      : kind === "doc"
+        ? p.tabs.find((t) => t.kind === "doc" && t.doc === opts.doc)
       : !opts.fresh || !MULTI_KINDS.includes(kind)
         ? p.tabs.find((t) => t.kind === kind)
         : undefined;
@@ -109,6 +113,7 @@ export function openSideTab(
   const tab: SideTab = { id: `${kind}-${crypto.randomUUID().slice(0, 8)}`, kind };
   if (kind === "terminal") tab.session = opts.session;
   if (kind === "browser") tab.url = opts.url ?? "";
+  if (kind === "doc") tab.doc = opts.doc ?? "";
   // In the background (⌘-click on a link): added without switching to it.
   if (opts.background) setPanel(taskId, { ...p, tabs: [...p.tabs, tab], active: p.active ?? tab.id });
   else setPanel(taskId, { ...p, open: true, tabs: [...p.tabs, tab], active: tab.id });

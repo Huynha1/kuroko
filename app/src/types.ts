@@ -225,6 +225,16 @@ export interface ChatCommand {
   builtin?: boolean;
 }
 
+/** A Markdown note for the side panel (daemon/src/docs.ts). */
+export interface Doc {
+  path: string;
+  title: string;
+  vault: string | null;
+  content: string;
+  mtimeMs: number;
+  links: Record<string, string | null>;
+}
+
 /** A skill as Settings → Skills shows it, with where it comes from (see the daemon's protocol.ts). */
 export interface SkillInfo {
   name: string;

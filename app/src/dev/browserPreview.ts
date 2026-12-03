@@ -379,6 +379,19 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         { name: "vercel:env", description: "Manage Vercel environment variables.", argumentHint: "<command>" },
         { name: "model", description: "Set the AI model", argumentHint: "", builtin: true },
       ];
+    case "docs.read": {
+      if (typeof p.since === "number") return null;
+      const path = String(p.path).replace(/^obsidian:\/\/open\?path=/, "").replace(/^file:\/\//, "");
+      const title = decodeURIComponent(path).split("/").pop()!.replace(/\.md$/, "");
+      return {
+        path: decodeURIComponent(path),
+        title,
+        vault: "Notes",
+        mtimeMs: 1,
+        content: `---\ntags: [plan]\n---\n## Status\n\nShipping **v0.2** this week. See [[Decisions]] and [[Missing note]].\n\n- [x] Side panel notes\n- [ ] Editing\n\n![[chart.png]]\n\n\`\`\`ts\nconst a = "[[not a link]]";\n\`\`\`\n`,
+        links: { Decisions: "/Users/you/Notes/Decisions.md", "Missing note": null, "chart.png": "/Users/you/Notes/chart.png" },
+      };
+    }
     case "skills.list":
       return previewSkills;
     case "skills.remove":

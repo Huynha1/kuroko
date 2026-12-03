@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Bot, ChevronDown, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowDownToLine, Bot, ChevronDown, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { SideChat } from "@/components/side/SideChat";
@@ -15,6 +15,7 @@ import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
 import type { ApprovalRequest, Chat, Task } from "@/types";
+import { DocView } from "@/components/side/DocView";
 
 export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; keys?: string; hint: string }[] = [
   { kind: "chat", label: "Side chat", icon: MessagesSquare, keys: "⌘⇧;", hint: "Ask about the task without interrupting its chats" },
@@ -29,7 +30,9 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
 
 /** An earlier chat (read-only): not offered in the + menu, opened from Previous chats. */
 const PAST_ITEM = { kind: "past" as SideKind, label: "Previous chat", icon: History, hint: "" };
-const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? PAST_ITEM;
+/** A Markdown note opened from a link (an Obsidian note): not in the + menu either. */
+const DOC_ITEM = { kind: "doc" as SideKind, label: "Note", icon: FileText, hint: "" };
+const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? (kind === "doc" ? DOC_ITEM : PAST_ITEM);
 
 /** Whether the open task has previous chats (set by the panel as it draws; one panel shows at a time). */
 let hasPrevious = false;
@@ -46,6 +49,7 @@ function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = [
     return s === task.tmuxSession || !s.startsWith(task.tmuxSession) ? "Terminal" : `Terminal ${s.slice(task.tmuxSession.length + 2)}`;
   }
   if (tab.kind === "browser") return tab.title || (tab.url ? browserTitle(tab.url) : "New tab");
+  if (tab.kind === "doc") return tab.title || "Note";
   return item.label;
 }
 
@@ -234,6 +238,10 @@ export function SidePanel({
               renderPrevious()
             ) : t.kind === "past" ? (
               t.chatId ? renderPast(t.chatId) : null
+            ) : t.kind === "doc" ? (
+              <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
+                <DocView taskId={task.id} link={t.doc ?? ""} active={t.id === panel.active} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
+              </div>
             ) : t.kind === "browser" ? (
               <BrowserView
                 browserId={`${task.id}:${t.id}`}

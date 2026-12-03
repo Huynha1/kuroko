@@ -17,6 +17,7 @@ import { readImage } from "./attachments.ts";
 import { suggestCommand } from "./scriptSuggest.ts";
 import * as mcp from "./mcp.ts";
 import * as skills from "./skills.ts";
+import { readDoc } from "./docs.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
@@ -365,6 +366,10 @@ async function handle(req: Request): Promise<unknown> {
     case "mcp.remove":
       await mcp.remove(str(p, "name"), typeof p.scope === "string" ? p.scope : null);
       return null;
+
+    case "docs.read":
+      // A Markdown note for the side panel; with `since`, null when unchanged.
+      return readDoc(str(p, "path"), typeof p.since === "number" ? p.since : undefined);
 
     case "skills.list":
       return skills.list();

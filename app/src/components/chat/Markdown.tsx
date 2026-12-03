@@ -8,6 +8,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import remarkGfm from "remark-gfm";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { isWebUrl, openExternally, useOpenLink } from "@/lib/links";
+import { isDocUrl } from "@/lib/docLinks";
 import { cn } from "@/lib/utils";
 import { nodeText, rehypeDrafts, type HastNode } from "@/lib/drafts";
 import { ReplyImage } from "@/components/chat/ReplyImage";
@@ -27,8 +28,9 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
       onClick={(e) => {
         e.preventDefault();
         if (!href) return;
-        if (web) openLink(href, { background: e.metaKey });
-        else if (/^mailto:/i.test(href)) openExternally(href);
+        // A note (obsidian://open, or a .md file) opens in the side panel; other obsidian:// links in Obsidian.
+        if (web || isDocUrl(href)) openLink(href, { background: e.metaKey });
+        else if (/^(mailto|obsidian):/i.test(href)) openExternally(href);
       }}
       className="cursor-pointer text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:decoration-sky-400"
     >
@@ -46,6 +48,23 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
         <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(href!)}>Copy link</ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** A .md path written as code: still code, but clicking it opens the note in the side panel. */
+function DocPath({ path }: { path: string }) {
+  const openLink = useOpenLink();
+  return (
+    <code
+      role="link"
+      tabIndex={0}
+      title="Open in the side panel"
+      onClick={(e) => openLink(path, { background: e.metaKey })}
+      onKeyDown={(e) => e.key === "Enter" && openLink(path)}
+      className="cursor-pointer rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] text-sky-300 underline decoration-sky-400/30 underline-offset-2 hover:decoration-sky-400"
+    >
+      {path}
+    </code>
   );
 }
 
@@ -70,6 +89,9 @@ const COMPONENTS: Components = {
     // Fenced blocks get a language class and sit inside <pre>; inline code doesn't.
     className ? (
       <code className={className}>{children}</code>
+    ) : typeof children === "string" && isDocUrl(children.trim()) ? (
+      // A path to a .md file in backticks: opens in the side panel too.
+      <DocPath path={children.trim()} />
     ) : (
       <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
     ),
@@ -150,6 +172,8 @@ function Draft({ children }: { children?: ReactNode }) {
  */
 function urlTransform(url: string, key: string, node: { tagName?: string }): string {
   if (node.tagName === "img" && key === "src" && /^(data:image\/|file:\/\/)/i.test(url)) return url;
+  // Links to notes: obsidian:// and file:// (both open in the side panel, see Link).
+  if (node.tagName === "a" && key === "href" && /^(obsidian|file):\/\//i.test(url)) return url;
   return defaultUrlTransform(url);
 }
 

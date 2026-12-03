@@ -7,6 +7,9 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Notes in the side panel**: a link to an Obsidian note (`obsidian://open…`) or to a `.md` file, in a chat or as a path in backticks, opens the note in a side panel tab, formatted like Claude's replies. `[[Wikilinks]]` open there too (with Back), `![[images]]` show, and it reloads when the file changes. Read-only: **Open in Obsidian** is for editing. Agents are told to link notes this way.
+
 ## v0.1.15 (2026-12-03)
 
 ### Fixed
