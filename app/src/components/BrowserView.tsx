@@ -459,7 +459,7 @@ export function BrowserView({
           <ArrowRight className="size-3.5" />
         </NavButton>
         <NavButton title="Reload (⌘R)" disabled={!hasPage} onClick={() => history("reload")}>
-          <RotateCw className={cn("size-3.5", loading && "animate-spin")} />
+          <RotateCw className={cn("size-3.5", loading && "animate-spin text-sky-400")} />
         </NavButton>
         <form
           className="relative min-w-0 flex-1"

@@ -95,6 +95,20 @@ export function newCommand(change: Partial<CustomCommand> = {}): CustomCommand {
   return { id: Math.random().toString(36).slice(2, 8), name: "", label: "", labelColor: "default", color: "default", command: "", everySec: 300, onClick: "", ...change };
 }
 
+/** A command never set up: no name, label, command or click action, and the default colours. */
+export function isBlankCommand(c: CustomCommand): boolean {
+  return !c.name.trim() && !c.label.trim() && !c.command.trim() && !c.onClick.trim() && c.labelColor === "default" && c.color === "default";
+}
+
+/**
+ * Blank commands are only kept while they're in the line: "New command" adds one there to
+ * set up, and hiding it untouched throws it away instead of leaving a "New command" in Hidden.
+ */
+function dropBlankHidden<T extends Pick<StatusLineSettings, "commands" | "segments">>(s: T): T {
+  const keep = s.commands.filter((c) => !isBlankCommand(c) || s.segments.includes(cmdSegment(c.id)));
+  return keep.length === s.commands.length ? s : { ...s, commands: keep };
+}
+
 /** What a command is called in Settings. */
 export const commandName = (c: CustomCommand) => c.name.trim() || c.label.trim() || "New command";
 
@@ -153,20 +167,20 @@ export function parseStatusLine(raw: string | null, knownRaw: string | null): St
     const added = DEFAULT_STATUS_LINE.segments.filter((s) => !seen.has(s) && !segments.includes(s));
     const at = segments[0] === "context" ? 1 : 0;
     const merged = [...segments.slice(0, at), ...added, ...segments.slice(at)];
-    return {
+    return dropBlankHidden({
       ...DEFAULT_STATUS_LINE,
       ...saved,
       gauges: { ...DEFAULT_STATUS_LINE.gauges, ...saved.gauges },
       commands,
       segments: merged,
-    };
+    });
   } catch {
     return DEFAULT_STATUS_LINE;
   }
 }
 
 export function setStatusLine(change: Partial<StatusLineSettings>) {
-  current = { ...current, ...change };
+  current = dropBlankHidden({ ...current, ...change });
   try {
     localStorage.setItem(KEY, JSON.stringify(current));
     localStorage.setItem(KNOWN_KEY, JSON.stringify(SEGMENTS.map((s) => s.id)));

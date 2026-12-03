@@ -79,7 +79,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘⇧D", "On a terminal: split down. On the chat: a terminal underneath"],
       ["⌘⇧↩", "Maximize or restore the pane"],
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
-      ["⌘;", "Open or close the side panel (in it, ⌘T opens another of the tab showing, ⌘W closes one, ⌘⇧[ ⌘⇧] move between them, ⌘⇧↩ full screen)"],
+      ["⌘;", "Open or close the side panel (in it, ⌘T opens another of the tab showing, ⌘W closes one (with none left, the panel), ⌘⇧[ ⌘⇧] move between them, ⌘⇧↩ full screen)"],
       ["⌘⇧;", "Side chat in the side panel (again: close it)"],
       ["⌘⇧G", "Changes in the side panel (again: close it)"],
       ["⌘⇧F", "Files in the side panel (again: close it)"],
@@ -113,6 +113,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     items: [
       ["Right-click", "Actions for a task, project heading or repo"],
       ["⌥-click", "In the project filter: show only that project"],
+      ["Double-click", "The empty part of a terminal bar: hide or show the terminals (like ⌘J)"],
     ],
   },
   {

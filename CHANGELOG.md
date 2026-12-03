@@ -7,6 +7,19 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Fixed
+- The update card's **✕** and **Later** didn't close it.
+- Status line: a **New command** hidden without being set up is thrown away, instead of piling up as "New command" in Hidden. Existing ones go on the next start.
+- **⌘W** on the side panel's list (after closing its last tab) closes the side panel.
+- The blue outline when the chat's pane gains focus showed on every side but the top: the chat's fading top bar covered it.
+
+### Added
+- **Double-click the empty part of a terminal bar** to hide the terminals, and again to bring them back (like ⌘J).
+- A thin **blue line along the top** shows when the chat's pane, or the side panel's list, is the one selected: they have no tab to carry the line other panes show.
+
+### Changed
+- A browser tab's reload button turns **Kuroko's blue** while it spins (the page is loading).
+
 ## v0.1.14 (2026-12-03)
 
 ### Added

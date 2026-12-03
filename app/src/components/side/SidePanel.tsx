@@ -160,7 +160,8 @@ export function SidePanel({
         focused && "is-focused",
       )}>
       {/* The tab bar, like a pane's. */}
-      <div ref={bar} className="flex h-8 shrink-0 items-stretch border-b bg-sidebar">
+      {/* With no tabs (the list showing), the bar carries the selected line itself (index.css). */}
+      <div ref={bar} className={cn("relative flex h-8 shrink-0 items-stretch border-b bg-sidebar", panel.tabs.length === 0 && "side-bar-empty")}>
         <div className="flex min-w-0 flex-initial items-stretch overflow-hidden">
           {panel.tabs.map((t) => (
             <Tab

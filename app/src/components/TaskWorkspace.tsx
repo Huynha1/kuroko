@@ -1156,10 +1156,12 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         handled();
         setPanelFull(task.id, !panelOf(task.id).full);
       } else if (code === "KeyW" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
-        // In the side panel: close its tab (a side chat ends), leaving the list if it was the last.
+        // In the side panel: close its tab (a side chat ends), leaving the list if it was the last;
+        // on the list (nothing left open), close the panel.
         handled();
         const p = panelOf(task.id);
-        if (p.active) closeSideTab(task.id, p.active);
+        if (p.active && p.tabs.some((t) => t.id === p.active)) closeSideTab(task.id, p.active);
+        else toggleSidePanel();
       } else if ((code === "BracketLeft" || code === "BracketRight") && shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
         // In the side panel: previous / next of its tabs (wrapping round).
         handled();
@@ -1312,7 +1314,23 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       <ResizablePanelGroup orientation="horizontal" className={cn(showFull && "side-full", coverSide && "ws-full")}>
       <ResizablePanel id="workspace" minSize={320}>
       {/* Focus back in the workspace: the side panel stops showing it. */}
-      <div ref={containerRef} className="relative h-full min-h-0" onFocus={() => setSideFocused(false)} onPointerDown={() => setSideFocused(false)}>
+      <div
+        ref={containerRef}
+        className="relative h-full min-h-0"
+        onFocus={() => setSideFocused(false)}
+        onPointerDown={() => setSideFocused(false)}
+        // Double-click the empty part of a terminal pane's bar (not a tab or a button): hide the
+        // terminals, or show them again (⌘J). A tab's own double-click still focuses its pane.
+        onDoubleClick={(e) => {
+          const el = e.target as Element;
+          const bar = el.closest(".ao-header");
+          if (!bar || el.closest("[data-tab-key], button, input")) return;
+          const tabs = [...bar.querySelectorAll("[data-tab-key]")];
+          if (!tabs.length || !tabs.every((t) => t.getAttribute("data-tab-key")?.startsWith("term:"))) return;
+          e.preventDefault();
+          toggleTerminals();
+        }}
+      >
         {/* A terminal being dragged: with the side panel closed, its right edge takes it there. */}
         {sideDrop !== "none" && !panel.open && (
           <div
@@ -1917,7 +1935,8 @@ const CLASS_NAMES = {
   // inside it: in focus mode the focused pane is drawn over the others at z-index 1.
   tabset:
     "group/tabset relative isolate flex h-full w-full min-h-0 min-w-0 flex-col overflow-hidden bg-background " +
-    "after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0 " +
+    // z-40: over the chat's floating bar (z-30, index.css .is-chat), whose fade hid the top edge.
+    "after:pointer-events-none after:absolute after:inset-0 after:z-40 after:border after:border-sky-500/70 after:opacity-0 " +
     // The outline only flashes when a pane gains focus; the tab's accent bar stays.
     "pane-focus-flash",
   // Collapsed (terminals hidden), the bar usually sits on the window's bottom edge: it grows

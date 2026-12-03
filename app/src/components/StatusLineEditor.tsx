@@ -313,9 +313,10 @@ export function StatusLineEditor() {
             data-nodrag
             onClick={() => hide(id)}
             title={`Hide ${labelOf(id)}`}
-            className="absolute -top-1.5 -right-1.5 hidden size-4 items-center justify-center rounded-full border bg-background text-muted-foreground group-hover/chip:flex hover:text-foreground"
+            // Bigger than it looks: an invisible 4px margin round the circle also catches the click.
+            className="absolute -top-2 -right-2 z-10 hidden size-5 items-center justify-center rounded-full border bg-background text-muted-foreground group-hover/chip:flex before:absolute before:-inset-1 before:content-[''] hover:bg-muted hover:text-foreground"
           >
-            <X className="size-2.5" />
+            <X className="size-3" />
           </button>
         </>
       )}
@@ -571,7 +572,7 @@ function CommandOptions({ cmd, onRemoved }: { cmd: CustomCommand; onRemoved: () 
             onRemoved();
           }}
           title="Delete this command"
-          className="flex h-6 shrink-0 items-center gap-1 rounded-md px-2 text-xs text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-400"
+          className="flex h-6 shrink-0 items-center gap-1 rounded-md bg-red-500/10 px-2 text-xs text-red-400 transition-colors hover:bg-red-500/20 hover:text-red-300"
         >
           <Trash2 className="size-3" /> Delete
         </button>

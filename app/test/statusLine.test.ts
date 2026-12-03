@@ -125,3 +125,15 @@ test("gauges you didn't set keep their defaults", () => {
   const s = parseStatusLine(save({ segments: ["context"], gauges: { context: "ring" } }), ALL_KNOWN);
   assert.deepEqual(s.gauges, { ...DEFAULT_STATUS_LINE.gauges, context: "ring" });
 });
+
+test("blank commands in Hidden are dropped; set-up ones and ones in the line stay", () => {
+  const blank = { id: "b1", name: "", label: "", labelColor: "default", color: "default", command: "", everySec: 300, onClick: "" };
+  const s = parseStatusLine(
+    save({
+      segments: ["context", "cmd:b2"],
+      commands: [blank, { ...blank, id: "b2" }, { ...blank, id: "b3" }, { ...blank, id: "named", name: "Portkey" }],
+    }),
+    ALL_KNOWN,
+  );
+  assert.deepEqual(s.commands.map((c) => c.id), ["b2", "named"]);
+});

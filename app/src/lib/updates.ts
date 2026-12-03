@@ -68,8 +68,11 @@ export async function restartToUpdate(): Promise<void> {
 
 /** Hides the notice for this version until the next launch (Settings → About still offers it). */
 export function dismissUpdate() {
-  if (state.status === "ready") dismissed = state.version;
-  for (const l of listeners) l();
+  if (state.status !== "ready") return;
+  dismissed = state.version;
+  // A new object: useUpdate's snapshot is `state`, so without a change React saw nothing to
+  // redraw and the notice stayed up (✕ and Later did nothing).
+  set({ ...state });
 }
 
 export function useUpdate(): { state: UpdateState; dismissed: boolean } {

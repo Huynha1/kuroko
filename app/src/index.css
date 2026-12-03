@@ -333,6 +333,24 @@
 .is-chat > .ao-header [data-tab-key]::before {
   display: none;
 }
+/* Which pane is selected, where there's no tab to carry the accent line: the chat's pane,
+   and the side panel showing its list. A thin blue line along the top, fading at the ends. */
+.is-chat > .ao-header::before,
+.side-bar-empty::before {
+  content: "";
+  position: absolute;
+  inset-inline: 0;
+  top: 0;
+  height: 2px;
+  pointer-events: none;
+  background: linear-gradient(to right, transparent, var(--color-sky-500, #0ea5e9) 30%, var(--color-sky-500, #0ea5e9) 70%, transparent);
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+}
+.is-chat.is-focused > .ao-header::before,
+.is-focused > .side-bar-empty::before {
+  opacity: 0.8;
+}
 .is-chat > .ao-header .ao-toolbar {
   padding-right: 8px;
 }
