@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.15 (2026-12-03)
+
 ### Fixed
 - The update card's **✕** and **Later** didn't close it.
 - Status line: a **New command** hidden without being set up is thrown away, instead of piling up as "New command" in Hidden. Existing ones go on the next start.
