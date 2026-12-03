@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.14 (2026-12-03)
+
 ### Added
 - **Settings → Skills**: every skill Claude Code has outside a project, grouped by where it comes from (yours, synced from claude.ai, a plugin, or one of your repositories' `.claude` folder), with each one's folder. Your own and a repository's skills can be deleted (they go to the Trash; a repository's is then a change to commit), and a plugin can be uninstalled with all its skills.
 
