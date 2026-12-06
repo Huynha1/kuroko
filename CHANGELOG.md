@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.17 (2026-12-06)
+
 ### Added
 - **Settings → Obsidian**: link your vault. Kuroko offers the vault Obsidian lists on this Mac, or you choose its folder; Change and Unlink once linked.
 - **Obsidian in the side panel**: browse the linked vault's folders, search notes by name, and read a note there, with Back and its folders as clickable crumbs. **⌘T** on an Obsidian tab opens another. Before a vault is linked, the tab (and a vault link clicked in a chat) asks you to link one.
