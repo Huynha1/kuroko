@@ -353,7 +353,7 @@ export function Sidebar({
           title={wait ? WAIT[wait].label : statusLabel(task.status)}
           className={cn(
             // On hover the title makes room for the label button instead of running under it.
-            done ? "pr-10" : "group-hover/task:pr-8",
+            done ? "group-hover/task:pr-10 group-focus-within/task:pr-10" : "group-hover/task:pr-8",
             "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-200 hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
             selection?.kind === "task" && selection.id === task.id && "bg-sidebar-accent text-sidebar-accent-foreground",
             // Waiting on you: hard to miss.
@@ -396,7 +396,8 @@ export function Sidebar({
         <button
           title="Reopen"
           onClick={() => void daemon.setTaskCompleted(task.id, false).catch((err) => onError(errorText(err)))}
-          className="absolute top-1/2 right-1.5 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+          // Shown on hover (or keyboard focus), so the title has the whole row the rest of the time.
+          className="absolute top-1/2 right-1.5 flex size-7 -translate-y-1/2 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-[opacity,background-color,color] group-focus-within/task:opacity-100 group-hover/task:opacity-100 hover:bg-sidebar-accent hover:text-foreground focus-visible:opacity-100"
         >
           <RotateCcw className="size-4" />
         </button>

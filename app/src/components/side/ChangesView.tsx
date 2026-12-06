@@ -2,6 +2,7 @@ import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronRight, ChevronsDownUp, ChevronsUpDown, FileDiff, GitBranch, RefreshCw } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { takePendingDiff } from "@/lib/sidePanel";
+import { useTaskGit } from "@/lib/taskChanges";
 import { EditorButton } from "@/components/EditorButton";
 import { TOOLBAR_BUTTON } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
@@ -109,6 +110,8 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
         </span>
       </div>
 
+      {files.length > 0 && <WhereItIs taskId={taskId} />}
+
       <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
         {error && <p className="px-3 py-3 text-sm text-red-400">{error}</p>}
         {repos?.length === 0 && (
@@ -149,6 +152,41 @@ export function ChangesView({ taskId, active }: { taskId: string; active: boolea
           </section>
         ))}
       </div>
+    </div>
+  );
+}
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
+/**
+ * One line under the header saying where these changes are, so diffs still listed after a
+ * push don't look like a mistake: they stay until the branch is in main.
+ */
+function WhereItIs({ taskId }: { taskId: string }) {
+  const git = useTaskGit(taskId);
+  const c = git.changes;
+  if (!c) return null;
+  const base = c.base;
+  let dot = "bg-amber-400";
+  let text: string;
+  if (c.uncommittedFiles > 0 || c.unpushed > 0) {
+    text = [
+      c.uncommittedFiles > 0 && `${plural(c.uncommittedFiles, "file")} not committed yet`,
+      c.unpushed > 0 && `${plural(c.unpushed, "commit")} not pushed yet`,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  } else {
+    const branch = git.branches.find((b) => b.pushed)?.remote.replace(/^[^/]+\//, "");
+    if (!branch || branch === base) return null;
+    const pr = git.prs.find((p) => p.current && (p.pr.state === "open" || p.pr.state === "draft"));
+    dot = "bg-emerald-400";
+    text = `Pushed to ${branch}, not in ${base} yet${pr ? ` · pull request #${pr.pr.number}` : ""}`;
+  }
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b px-3 py-1.5 text-xs text-muted-foreground" title={text}>
+      <span className={cn("size-1.5 shrink-0 rounded-full", dot)} />
+      <span className="min-w-0 truncate">{text}</span>
     </div>
   );
 }

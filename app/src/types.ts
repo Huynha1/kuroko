@@ -226,10 +226,30 @@ export interface ChatCommand {
 }
 
 /** A Markdown note for the side panel (daemon/src/docs.ts). */
+export interface Vault {
+  name: string;
+  path: string;
+}
+
+/** The linked vault, a linked one whose folder is gone (`missing`), and the ones Obsidian knows. */
+export interface VaultsInfo {
+  linked: Vault | null;
+  missing: string | null;
+  detected: Vault[];
+}
+
+export interface VaultEntry {
+  name: string;
+  path: string;
+  kind: "folder" | "note";
+}
+
 export interface Doc {
   path: string;
   title: string;
   vault: string | null;
+  /** The vault's folder, for the note's folders above it (null outside a vault). */
+  vaultPath: string | null;
   content: string;
   mtimeMs: number;
   links: Record<string, string | null>;
@@ -375,6 +395,8 @@ export interface AgentSettings {
   /** The side panel's chats use this model (null: Claude Code's default). */
   sideModel: string | null;
   cloneDir: string | null;
+  /** The Obsidian vault linked in Settings → Obsidian (null: none). */
+  obsidianVault: string | null;
 }
 
 /** An MCP server as a chat's Claude Code sees it (/mcp; mirrors daemon/src/protocol.ts). */
@@ -422,4 +444,69 @@ export interface StorageUsage {
   other: number;
   clones: { path: string; bytes: number } | null;
   measuredAt: string;
+}
+
+/** Settings → Usage's time range: today (by hour), the last 7, 30 or 90 days (by day), or all of it. */
+export type UsageRange = "day" | "week" | "month" | "quarter" | "all";
+
+/** Your price for a model (USD per million tokens), or the priced model it counts as. */
+export interface ModelPrice {
+  /** The model id as Claude Code recorded it (e.g. a gateway's alias). */
+  model: string;
+  mapTo?: string;
+  price?: { input: number; output: number; cacheRead?: number | null; cacheWrite?: number | null };
+}
+
+/** Tokens and estimated cost (list prices; null when no reply in it had a known price). */
+export interface UsageTotals {
+  cost: number;
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  /** Replies from Claude (API calls). */
+  replies: number;
+}
+
+/** Claude Code's usage on this Mac, from its transcripts (Settings → Usage). */
+export interface UsageStats {
+  range: UsageRange;
+  /** The range's start and end (ISO). */
+  from: string;
+  to: string;
+  /** "hour", "day", "week" or "month": what each bar is. */
+  bucket: "hour" | "day" | "week" | "month";
+  buckets: { start: string; byModel: Record<string, UsageTotals> }[];
+  totals: UsageTotals & { sessions: number; unpricedReplies: number };
+  /** The same length of time just before, for "vs before". */
+  previous: { cost: number; tokens: number } | null;
+  /** Per model (by name, e.g. "Opus 5.5"), most expensive first. */
+  models: (UsageTotals & { model: string })[];
+  /** Per folder Claude Code ran in, most expensive first (top 12). */
+  /** Grouped by git repo (a Kuroko task by its project); `where` is the folder, "~/…". */
+  projects: (UsageTotals & { label: string; path: string; where: string; kuroko: boolean })[];
+  /** The earliest reply on record (ISO), or null with none. */
+  since: string | null;
+  /** The transcripts are still being read the first time: the figures will grow. */
+  scanning: boolean;
+  /** Where Claude Code sends its requests, when not to Anthropic directly. */
+  gateway: { host: string; portkey: boolean } | null;
+  pricesAsOf: string;
+  /** Models with no price (all time), to set one or map them; most replies first. */
+  unpriced: { model: string; replies: number }[];
+  /** Your prices and mappings. */
+  overrides: ModelPrice[];
+  /** The models with a list price, to map to. */
+  pricedModels: { id: string; name: string }[];
+}
+
+/** Portkey's own figures for the range (what's billed), from its analytics API. */
+export interface PortkeySpend {
+  /** Dollars. */
+  cost: number;
+  tokens: number;
+  requests: number;
+  /** For the whole workspace the key belongs to, not just this Mac. */
+  scope: string;
+  error?: undefined;
 }

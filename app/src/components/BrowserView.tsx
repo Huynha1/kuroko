@@ -504,7 +504,7 @@ export function BrowserView({
             spellCheck={false}
             autoComplete="off"
             placeholder="Search Google or enter an address  ⌘L"
-            className="h-7 w-full rounded-md border border-input bg-transparent px-2.5 font-mono text-xs outline-none transition-colors focus:border-sky-500/70 dark:bg-input/30"
+            className="h-7 w-full rounded-md border border-input bg-transparent px-2.5 text-xs outline-none transition-colors focus:border-sky-500/70 dark:bg-input/30"
           />
           {/* Suggestions. data-covers-app: the page (a native view above the app) steps aside while they're open. */}
           {suggesting && suggestions.length > 0 && (
@@ -533,7 +533,7 @@ export function BrowserView({
                       ) : (
                         <>
                           <span className="max-w-[45%] shrink-0 truncate">{sg.title}</span>
-                          <span className="min-w-0 truncate font-mono text-[11px] text-muted-foreground">{bare(sg.value)}</span>
+                          <span className="min-w-0 truncate text-[11px] text-muted-foreground">{bare(sg.value)}</span>
                         </>
                       )}
                     </button>

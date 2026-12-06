@@ -1148,7 +1148,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
           requestFind(`chat:${task.id}:${key}`);
         }
       } else if (code === "KeyT" && !shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
-        // In the side panel: another side chat, terminal or browser like the one showing;
+        // In the side panel: another side chat, terminal, browser or Obsidian tab like the one showing;
         // otherwise its + menu (pick with the arrows or Tab, then Enter).
         handled();
         const p = panelOf(task.id);

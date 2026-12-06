@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import {
   formatCost,
@@ -29,6 +29,10 @@ import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PullRequest, 
 export function openStatusLineSettings() {
   window.dispatchEvent(new CustomEvent("ao:settings", { detail: "statusline" }));
 }
+
+/** The figures about usage: double-clicking one opens Settings → Usage. */
+const USAGE_SEGMENTS = new Set<string>(["cost", "tokens", "cache", "fiveHour", "weekly"]);
+const USAGE_HINT = "\nDouble-click for Settings → Usage.";
 
 /**
  * The line under the message box: context used, the plan's 5-hour and weekly
@@ -127,6 +131,13 @@ export function StatusLine({
     <div
       ref={line}
       onClick={onClickTip}
+      onDoubleClick={(e) => {
+        const id = (e.target as Element).closest("[data-seg]")?.getAttribute("data-seg");
+        if (!id || !USAGE_SEGMENTS.has(id) || preview) return;
+        clearHover();
+        setDetails(null);
+        window.dispatchEvent(new CustomEvent("ao:settings", { detail: "usage" }));
+      }}
       onMouseOver={onOver}
       onMouseOut={onOut}
       onContextMenu={(e) => {
@@ -152,7 +163,10 @@ export function StatusLine({
             {seg.node}
           </span>
         ) : (
-          <Fragment key={seg.id}>{seg.node}</Fragment>
+          // "contents": no box of its own, so the line lays out as before.
+          <span key={seg.id} data-seg={seg.id} className="contents">
+            {seg.node}
+          </span>
         ),
       )}
       {details && <Details {...details} onClose={() => setDetails(null)} />}
@@ -442,7 +456,7 @@ function segment(
       return (
         <span
           className={cn(warn && "text-orange-400")}
-          data-tip={`This session: ${formatCost(u.costUsd)}\nLast turn: ${formatCost(u.turnCostUsd)}\nAn estimate at API list prices. On a Claude plan it's what the work would cost, not what you pay.`}
+          data-tip={`This session: ${formatCost(u.costUsd)}\nLast turn: ${formatCost(u.turnCostUsd)}\nAn estimate at API list prices. On a Claude plan it's what the work would cost, not what you pay.${USAGE_HINT}`}
         >
           {formatCost(u.costUsd)}
           {s.costFormat === "both" && <span className="text-muted-foreground/70"> (+{formatCost(u.turnCostUsd)})</span>}
@@ -458,6 +472,7 @@ function segment(
             `  ↑ In: ${tokensIn.toLocaleString()} (new ${u.inputTokens.toLocaleString()}, cache read ${u.cacheReadTokens.toLocaleString()}, cache write ${u.cacheWriteTokens.toLocaleString()})`,
             `  ↓ Out: ${u.outputTokens.toLocaleString()}`,
             `Last turn: ${u.turnInputTokens.toLocaleString()} in, ${u.turnOutputTokens.toLocaleString()} out`,
+            USAGE_HINT.trim(),
           ].join("\n")}
         >
           <span className="text-sky-400">↑</span>
@@ -468,7 +483,7 @@ function segment(
     }
     case "cache":
       return (
-        <span data-tip="Cache reads (cheap) and writes, this session">
+        <span data-tip={`Cache reads (cheap) and writes, this session${USAGE_HINT}`}>
           cache {formatTokens(u.cacheReadTokens)} / {formatTokens(u.cacheWriteTokens)}
         </span>
       );
@@ -593,7 +608,7 @@ function Limit({ label, name, w, plan, now, gauge }: { label: string; name: stri
   return (
     <span
       className="flex items-center gap-1.5"
-      data-tip={`${name}${plan ? ` · ${plan[0].toUpperCase()}${plan.slice(1)} plan` : ""}: ${pct}% used${resets ? `\nResets ${resets}` : ""}\nAccount-wide: claude.ai and the CLI count too.`}
+      data-tip={`${name}${plan ? ` · ${plan[0].toUpperCase()}${plan.slice(1)} plan` : ""}: ${pct}% used${resets ? `\nResets ${resets}` : ""}\nAccount-wide: claude.ai and the CLI count too.${USAGE_HINT}`}
     >
       <span className="text-muted-foreground/70">{label}</span>
       <Meter percent={w.percent} style={gauge} />

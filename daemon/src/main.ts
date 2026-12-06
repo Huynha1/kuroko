@@ -17,13 +17,14 @@ import { readImage } from "./attachments.ts";
 import { suggestCommand } from "./scriptSuggest.ts";
 import * as mcp from "./mcp.ts";
 import * as skills from "./skills.ts";
-import { readDoc } from "./docs.ts";
+import * as docs from "./docs.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
 import * as storage from "./storage.ts";
+import * as usageStats from "./usageStats.ts";
 import { setUseRepo } from "./repoTools.ts";
-import { type AgentSettings, type AttachmentInput, type Chat, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot } from "./protocol.ts";
+import { type AgentSettings, type AttachmentInput, type Chat, CHAT_MODES, EFFORTS, NEW_CHAT_TITLE, type ChatMode, type Effort, PID_PATH, PROTOCOL_VERSION, SOCKET_PATH, STATE_DIR, type Event, type Request, type Response, type Snapshot, type UsageRange } from "./protocol.ts";
 
 const startedAt = new Date();
 const clients = new Set<Socket>();
@@ -109,6 +110,8 @@ const server = createServer((socket) => {
 server.listen(SOCKET_PATH, () => {
   writeFileSync(PID_PATH, String(process.pid));
   log(`listening on ${SOCKET_PATH} (pid ${process.pid})`);
+  // Settings → Usage: Claude Code's transcripts read in the background, so the page opens with them.
+  setTimeout(() => void usageStats.refresh(), 15_000).unref();
 });
 
 async function handle(req: Request): Promise<unknown> {
@@ -367,9 +370,25 @@ async function handle(req: Request): Promise<unknown> {
       await mcp.remove(str(p, "name"), typeof p.scope === "string" ? p.scope : null);
       return null;
 
+    case "docs.vaults":
+      return docs.vaultsInfo();
+    case "docs.link": {
+      const info = docs.linkVault(str(p, "path"));
+      broadcast({ event: "state", snapshot: snapshot() });
+      return info;
+    }
+    case "docs.unlink": {
+      const info = docs.unlinkVault();
+      broadcast({ event: "state", snapshot: snapshot() });
+      return info;
+    }
+    case "docs.list":
+      return docs.listVault(typeof p.dir === "string" ? p.dir : undefined);
+    case "docs.search":
+      return docs.searchVault(str(p, "query"));
     case "docs.read":
       // A Markdown note for the side panel; with `since`, null when unchanged.
-      return readDoc(str(p, "path"), typeof p.since === "number" ? p.since : undefined);
+      return docs.readDoc(str(p, "path"), typeof p.since === "number" ? p.since : undefined);
 
     case "skills.list":
       return skills.list();
@@ -419,6 +438,17 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     case "storage.usage":
       return storage.usage();
+    case "usage.stats":
+      return usageStats.stats(usageRange(p.range));
+    case "usage.setPrice": {
+      const model = str(p, "model");
+      const mapTo = typeof p.mapTo === "string" ? p.mapTo : null;
+      const price = p.price && typeof p.price === "object" ? (p.price as { input: number; output: number; cacheRead?: number | null; cacheWrite?: number | null }) : null;
+      usageStats.setPrice(model, mapTo ? { mapTo } : price ? { price } : null);
+      return null;
+    }
+    case "usage.portkey":
+      return usageStats.portkeySpend(usageRange(p.range));
     case "settings.cloneDir": {
       const path = agentSettings.cloneDir();
       return { path, exists: existsSync(path) };
@@ -569,6 +599,11 @@ function scheduleState() {
     stateTimer = null;
     broadcast({ event: "state", snapshot: snapshot() });
   }, 16);
+}
+
+/** Settings → Usage's range; the last 7 days unless it's one of the others. */
+function usageRange(v: unknown): UsageRange {
+  return v === "day" || v === "month" || v === "quarter" || v === "all" ? v : "week";
 }
 
 function str(params: Record<string, unknown>, key: string): string {

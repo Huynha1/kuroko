@@ -17,6 +17,7 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   maxRunning: null,
   sideModel: "sonnet",
   cloneDir: null,
+  obsidianVault: null,
 };
 
 let current: AgentSettings = load();
@@ -41,6 +42,7 @@ export function updateSettings(change: Partial<AgentSettings>): AgentSettings {
   if (next.defaultModel !== null && (typeof next.defaultModel !== "string" || !next.defaultModel.trim())) throw new Error("invalid model");
   if (next.sideModel !== null && (typeof next.sideModel !== "string" || !next.sideModel.trim())) throw new Error("invalid model");
   if (next.cloneDir !== null && (typeof next.cloneDir !== "string" || !next.cloneDir.trim())) throw new Error("Pick a folder for cloned repos.");
+  if (next.obsidianVault !== null && (typeof next.obsidianVault !== "string" || !next.obsidianVault.trim())) throw new Error("Pick your vault's folder.");
   if (next.defaultEffort !== null && !(EFFORTS as readonly string[]).includes(next.defaultEffort)) throw new Error("invalid effort");
   if (!(CHAT_MODES as readonly string[]).includes(next.defaultMode)) throw new Error("invalid mode");
   if (next.maxRunning !== null && !(Number.isInteger(next.maxRunning) && next.maxRunning >= 1 && next.maxRunning <= 50)) {

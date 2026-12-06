@@ -10,7 +10,7 @@ import { daemon, errorText } from "@/lib/daemon";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault";
 export interface SideTab {
   id: string;
   kind: SideKind;
@@ -33,7 +33,7 @@ export interface PanelState {
 }
 
 /** Kinds that can be open more than once (⌘T in one opens another); the rest are one each. */
-export const MULTI_KINDS: SideKind[] = ["chat", "terminal", "browser"];
+export const MULTI_KINDS: SideKind[] = ["chat", "terminal", "browser", "vault"];
 
 const KEY = (taskId: string) => `kuroko.side:${taskId}`;
 const WIDTH_KEY = "kuroko.side.width";
@@ -141,7 +141,7 @@ export function openPastChat(taskId: string, chatId: string) {
 }
 
 /** A browser tab's page moved or its title changed (remembered, so it comes back there). */
-export function updateSideTab(taskId: string, id: string, patch: Pick<SideTab, "url" | "title">) {
+export function updateSideTab(taskId: string, id: string, patch: Partial<Pick<SideTab, "url" | "title">>) {
   const p = panelOf(taskId);
   const tab = p.tabs.find((t) => t.id === id);
   if (!tab || Object.entries(patch).every(([k, v]) => tab[k as keyof SideTab] === v)) return;
@@ -413,4 +413,33 @@ function toBlocks(content: unknown[]): SideBlock[] {
     }
   }
   return out;
+}
+
+/** Folders asked of an Obsidian tab (by tab id, from a note's crumbs), until the tab shows it. */
+const vaultFolderAsked = new Map<string, string | null>();
+const VAULT_FOLDER_EVENT = "kuroko:vault-folder";
+
+/** Opens the task's Obsidian tab at a vault folder (null: the vault's root). */
+export function showVaultFolder(taskId: string, dir: string | null) {
+  // The Obsidian tab showing, else the first one, else a new one.
+  const p = panelOf(taskId);
+  const showing = p.tabs.find((t) => t.id === p.active && t.kind === "vault");
+  const tabId = showing ? (setPanel(taskId, { ...p, open: true }), showing.id) : openSideTab(taskId, "vault");
+  vaultFolderAsked.set(tabId, dir);
+  window.dispatchEvent(new CustomEvent(VAULT_FOLDER_EVENT, { detail: tabId }));
+}
+
+/** The folder asked of this Obsidian tab, once (undefined: none). */
+export function takeVaultFolder(tabId: string): string | null | undefined {
+  if (!vaultFolderAsked.has(tabId)) return undefined;
+  const dir = vaultFolderAsked.get(tabId)!;
+  vaultFolderAsked.delete(tabId);
+  return dir;
+}
+
+/** Calls back when a folder is asked of this Obsidian tab. */
+export function onVaultFolder(tabId: string, cb: () => void): () => void {
+  const listener = (e: Event) => (e as CustomEvent<string>).detail === tabId && cb();
+  window.addEventListener(VAULT_FOLDER_EVENT, listener);
+  return () => window.removeEventListener(VAULT_FOLDER_EVENT, listener);
 }

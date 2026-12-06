@@ -24,6 +24,8 @@ export default defineConfig(() => ({
     strictPort: true,
     host: host || false,
     hmr: host ? { protocol: "ws", host, port: 1421 } : undefined,
+    // The repo's CHANGELOG.md, one folder up, is built in (Settings → About → What's new).
+    fs: { allow: [".."] },
     watch: {
       // 3. tell Vite to ignore watching `src-tauri` and the agent daemon
       ignored: ["**/src-tauri/**", "**/daemon/**"],

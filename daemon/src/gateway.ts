@@ -30,7 +30,7 @@ export function claudeEnv(): Record<string, string> {
 }
 
 /** "Name: value" lines (ANTHROPIC_CUSTOM_HEADERS) as headers. */
-function parseHeaders(raw: string | undefined): Record<string, string> {
+export function parseHeaders(raw: string | undefined): Record<string, string> {
   const out: Record<string, string> = {};
   for (const line of (raw ?? "").split(/\r?\n/)) {
     const i = line.indexOf(":");
@@ -69,6 +69,23 @@ function mappedModels(env: Record<string, string>): { id: string; name: string |
     if (id && !out.some((m) => m.id === id)) out.push({ id, name: null, alias });
   }
   return out;
+}
+
+/**
+ * GETs JSON with Claude Code's env (its work certificate applies), in a short-lived Node
+ * process as the model list is; throws the server's answer when it isn't OK.
+ */
+export async function fetchJson(url: string, headers: Record<string, string>, env = claudeEnv()): Promise<unknown> {
+  const body = await new Promise<string>((resolve, reject) =>
+    execFile(process.execPath, ["-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
+      err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout),
+    ),
+  );
+  try {
+    return JSON.parse(body);
+  } catch {
+    throw new Error("The answer wasn't JSON.");
+  }
 }
 
 export async function gatewayModels(): Promise<GatewayModels> {

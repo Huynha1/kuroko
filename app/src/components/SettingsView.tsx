@@ -4,7 +4,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
+import { BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
 import { checkForUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -19,13 +19,19 @@ import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls"
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
 import { SkillsSection } from "@/components/SkillsSettings";
+import { ObsidianIcon } from "@/components/ObsidianIcon";
+import { Markdown } from "@/components/chat/Markdown";
+import { RELEASES, RELEASES_URL } from "@/lib/releaseNotes";
+import { openExternally } from "@/lib/links";
+import { ObsidianSection } from "@/components/VaultLink";
 import { StorageSection } from "@/components/StorageSettings";
+import { UsageSection } from "@/components/UsageSettings";
 import { FavoritesSettings } from "@/components/FavoritesSettings";
 import { clearHistory, historySize } from "@/lib/browserHistory";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
 import { CHIMES, chime, setChimeId, setSoundOn, setSoundVolume, useSoundSettings } from "@/lib/unread";
 
-type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "skills" | "mcp" | "statusline" | "browser" | "storage" | "about";
+type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "mcp" | "statusline" | "browser" | "obsidian" | "storage" | "about";
 
 /** The sidebar, in groups: how the app looks and tells you things; how Claude runs; the workspace around a chat; the app itself. */
 const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: string }[] = [
@@ -34,10 +40,12 @@ const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: stri
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, group: "General" },
   { id: "claude", label: "Claude & chats", icon: Bot, group: "Claude" },
   { id: "models", label: "Models", icon: Boxes, group: "Claude" },
+  { id: "usage", label: "Usage", icon: BarChart3, group: "Claude" },
   { id: "skills", label: "Skills", icon: BookOpen, group: "Claude" },
   { id: "mcp", label: "MCP servers", icon: Plug, group: "Claude" },
   { id: "statusline", label: "Status line", icon: Gauge, group: "Workspace" },
   { id: "browser", label: "Browser", icon: Globe, group: "Workspace" },
+  { id: "obsidian", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Keyboard, group: "Workspace" },
   { id: "storage", label: "Storage & folders", icon: HardDrive, group: "Workspace" },
   { id: "about", label: "About", icon: Info, group: "Kuroko" },
 ];
@@ -152,9 +160,11 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "claude", label: "Agents at once", words: "limit cap parallel running saving tokens" },
   { section: "claude", label: "Compact chats at", words: "context compaction tokens window" },
   { section: "storage", label: "Storage", words: "disk space delete clean up worktrees" },
+  { section: "usage", label: "Usage", words: "cost spend tokens money price chart daily weekly monthly limits portkey budget" },
   { section: "about", label: "Version", words: "about build" },
   { section: "about", label: "Daemon", words: "background process restart" },
   { section: "about", label: "Updates", words: "check update restart release" },
+  { section: "about", label: "What's new", words: "release notes changelog changes version new" },
   ...SHORTCUTS.flatMap((g) => g.items.map(([keys, what]) => ({ section: "shortcuts" as Section, label: what, words: `${keys} ${g.group} shortcut` }))),
 ];
 
@@ -358,10 +368,12 @@ export function SettingsView({
               {section === "notifications" && <NotificationsSection />}
               {section === "statusline" && <StatusLineSection />}
               {section === "browser" && <BrowserSection />}
+              {section === "obsidian" && <ObsidianSection />}
               {section === "mcp" && <McpSection />}
               {section === "skills" && <SkillsSection />}
               {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
               {section === "models" && <ModelsSection />}
+              {section === "usage" && <UsageSection />}
               {section === "storage" && (
                 <>
                   <CloneFolder agentSettings={agentSettings} />
@@ -981,7 +993,57 @@ function AboutSection({ connection }: { connection: Connection }) {
           )}
         </div>
       </div>
+      {version && <ReleaseNotes version={version} />}
     </>
+  );
+}
+
+/** Settings → About: this version's release notes, and the earlier ones folded away. */
+function ReleaseNotes({ version }: { version: string }) {
+  const [earlier, setEarlier] = useState(false);
+  const i = RELEASES.findIndex((r) => r.version === version);
+  // A build newer than the changelog's last release (development): the latest notes.
+  const current = RELEASES[i < 0 ? 0 : i];
+  if (!current) return null;
+  const rest = RELEASES.slice((i < 0 ? 0 : i) + 1);
+  return (
+    <div className="mt-8">
+      <div className="mb-3 flex items-baseline gap-2">
+        <h3 className="text-sm font-medium">What's new in v{current.version}</h3>
+        {current.date && <span className="text-xs text-muted-foreground">{current.date}</span>}
+        <button onClick={() => openExternally(RELEASES_URL)} className="ml-auto text-xs text-muted-foreground transition-colors hover:text-foreground">
+          All releases on GitHub ↗
+        </button>
+      </div>
+      <div className="rounded-lg border px-4 py-3">
+        <Markdown text={current.notes} drafts={false} />
+      </div>
+      {rest.length > 0 && (
+        <>
+          <button
+            onClick={() => setEarlier((e) => !e)}
+            className="mt-3 text-xs text-muted-foreground transition-colors hover:text-foreground"
+          >
+            {earlier ? "Hide earlier versions" : `Earlier versions (${rest.length})`}
+          </button>
+          {earlier && (
+            <div className="mt-3 space-y-6">
+              {rest.map((r) => (
+                <div key={r.version}>
+                  <div className="mb-2 flex items-baseline gap-2">
+                    <h4 className="text-sm font-medium">v{r.version}</h4>
+                    {r.date && <span className="text-xs text-muted-foreground">{r.date}</span>}
+                  </div>
+                  <div className="rounded-lg border px-4 py-3">
+                    <Markdown text={r.notes} drafts={false} />
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </>
+      )}
+    </div>
   );
 }
 

@@ -7,6 +7,23 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Added
+- **Settings → Obsidian**: link your vault. Kuroko offers the vault Obsidian lists on this Mac, or you choose its folder; Change and Unlink once linked.
+- **Obsidian in the side panel**: browse the linked vault's folders, search notes by name, and read a note there, with Back and its folders as clickable crumbs. **⌘T** on an Obsidian tab opens another. Before a vault is linked, the tab (and a vault link clicked in a chat) asks you to link one.
+- **Settings → Usage**: what Claude Code has used on this Mac, in Kuroko or a terminal: cost (estimated at list prices) and tokens for today, 7, 30 or 90 days or all time, a chart split by model, per model and per project, the share read from cache, and the plan's 5-hour and weekly limits with whether you're ahead of pace. A model without a list price (a gateway's own name for one) can be given your own price or counted as a known model. Read from Claude Code's transcripts and kept even after Claude Code deletes old ones. With Portkey, it also shows what Portkey says was billed.
+- **Settings → About → What's new**: this version's release notes, with the earlier ones folded away.
+- The git strip offers **Open pull request** once everything is pushed to the task's own branch and it has no pull request, and **Pull** in place of "Rebase on main" when the task is on main itself.
+- The Changes panel says where the listed changes are: not committed, not pushed, or pushed to a branch but not in main yet.
+
+### Changed
+- The repository page's **GitHub** link moved from the header into its details.
+- **Open in Obsidian** is a button with Obsidian's logo.
+- The browser's address bar uses the regular font instead of a monospace one.
+
+### Fixed
+- The project icon picker was cut off at the bottom of a short window.
+- The **Reopen** button on a completed task covered its title; it shows on hover now.
+
 ## v0.1.16 (2026-12-03)
 
 ### Added

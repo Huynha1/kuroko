@@ -46,20 +46,6 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
         <h1 className="truncate text-sm font-medium">{repo.name}</h1>
         <span className="truncate font-mono text-xs text-muted-foreground">{repo.repoPath}</span>
         <div className="flex-1" />
-        {info?.webUrl && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-7 shrink-0 gap-1.5 text-xs"
-            title={info.webUrl}
-            onClick={() => void openUrl(info.webUrl!).catch((err) => onError(errorText(err)))}
-          >
-            <svg viewBox="0 0 24 24" className="size-3.5 fill-current" aria-hidden>
-              <path d={siGithub.path} />
-            </svg>
-            Open on GitHub
-          </Button>
-        )}
         <EditorButton open={() => daemon.openRepoInEditor(repo.id)} label="Open in VS Code" title="Open the repo in VS Code" />
         <Button size="sm" className="h-7 shrink-0 gap-1.5 text-xs" onClick={onNewTask}>
           <Plus className="size-3.5" /> New task
@@ -104,6 +90,23 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
                 </dd>
                 <dt className="text-muted-foreground">Last commit</dt>
                 <dd className="truncate font-mono text-xs leading-5" title={info.lastCommit}>{info.lastCommit}</dd>
+                {info.webUrl && (
+                  <>
+                    <dt className="text-muted-foreground">GitHub</dt>
+                    <dd className="min-w-0 text-xs leading-5">
+                      <button
+                        title={`Open ${info.webUrl}`}
+                        onClick={() => void openUrl(info.webUrl!).catch((err) => onError(errorText(err)))}
+                        className="inline-flex max-w-full items-center gap-1.5 text-sky-400 hover:underline"
+                      >
+                        <svg viewBox="0 0 24 24" className="size-3 shrink-0 fill-current" aria-hidden>
+                          <path d={siGithub.path} />
+                        </svg>
+                        <span className="truncate">{info.webUrl.replace(/^https:\/\/github\.com\//, "")}</span>
+                      </button>
+                    </dd>
+                  </>
+                )}
               </dl>
             )}
             <p className="mt-3 text-xs text-muted-foreground">

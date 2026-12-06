@@ -193,7 +193,7 @@ const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" 
   { name: "claude.ai Google Drive", status: "needs-auth", error: null, scope: "claudeai", target: "https://drivemcp.googleapis.com/mcp/v1", tools: 0 },
 ];
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
-const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null };
+const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null, obsidianVault: null };
 // localhost:1420/?empty: a first launch, with no repos, projects or tasks yet.
 if (new URLSearchParams(location.search).has("empty")) {
   repos.length = 0;
@@ -214,11 +214,20 @@ const snapshot = (): Snapshot => ({
 });
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
 
+// The linked Obsidian vault (Settings → Obsidian): none at first, so the link prompt shows.
+let previewVault: string | null = null;
+const previewVaults = () => ({
+  linked: previewVault ? { name: previewVault.split("/").pop()!, path: previewVault } : null,
+  missing: null,
+  detected: [{ name: "Notes", path: "/Users/you/Notes" }],
+});
+
 // ── Side panel samples ──
 const sideStops = new Set<string>();
 // For trying unread marks: __preview.finish("PAY-398") ends that task's working chat's turn.
 // The first repo's git state in the samples: __preview.git("pushed") then refocus the window.
-let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" = "uncommitted";
+// noPr: pushed to its branch, no pull request yet. onMain: working on main itself, which has moved on.
+let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" | "noPr" | "onMain" = "uncommitted";
 (window as unknown as { __preview: unknown }).__preview = {
   git(state: typeof gitState) {
     gitState = state;
@@ -379,14 +388,47 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         { name: "vercel:env", description: "Manage Vercel environment variables.", argumentHint: "<command>" },
         { name: "model", description: "Set the AI model", argumentHint: "", builtin: true },
       ];
+    case "docs.vaults":
+      return previewVaults();
+    case "docs.link":
+      previewVault = String(p.path);
+      return previewVaults();
+    case "docs.unlink":
+      previewVault = null;
+      return previewVaults();
+    case "docs.list": {
+      if (!previewVault) throw new Error("Link your Obsidian vault to open its notes here.");
+      const dir = typeof p.dir === "string" ? p.dir : previewVault;
+      const inProjects = dir.endsWith("/Projects");
+      return {
+        vault: { name: "Notes", path: previewVault },
+        dir,
+        entries: inProjects
+          ? [{ name: "Kuroko", path: `${dir}/Kuroko.md`, kind: "note" }, { name: "Decisions", path: `${dir}/Decisions.md`, kind: "note" }]
+          : [
+              { name: "Projects", path: `${previewVault}/Projects`, kind: "folder" },
+              { name: "Daily", path: `${previewVault}/Daily`, kind: "folder" },
+              { name: "Home", path: `${previewVault}/Home.md`, kind: "note" },
+              { name: "Plan", path: `${previewVault}/Plan.md`, kind: "note" },
+            ],
+      };
+    }
+    case "docs.search":
+      return [
+        { name: "Plan", path: `${previewVault}/Plan.md`, folder: "" },
+        { name: "Planning notes", path: `${previewVault}/Projects/Planning notes.md`, folder: "Projects" },
+      ].filter((n) => n.name.toLowerCase().includes(String(p.query).toLowerCase()));
     case "docs.read": {
       if (typeof p.since === "number") return null;
+      // Before a vault is linked, a vault note asks to link one (as the daemon does).
+      if (!previewVault && String(p.path).startsWith("obsidian:")) throw new Error("Link your Obsidian vault to open its notes here.");
       const path = String(p.path).replace(/^obsidian:\/\/open\?path=/, "").replace(/^file:\/\//, "");
       const title = decodeURIComponent(path).split("/").pop()!.replace(/\.md$/, "");
       return {
         path: decodeURIComponent(path),
         title,
         vault: "Notes",
+        vaultPath: previewVault ?? "/Users/you/Notes",
         mtimeMs: 1,
         content: `---\ntags: [plan]\n---\n## Status\n\nShipping **v0.2** this week. See [[Decisions]] and [[Missing note]].\n\n- [x] Side panel notes\n- [ ] Editing\n\n![[chart.png]]\n\n\`\`\`ts\nconst a = "[[not a link]]";\n\`\`\`\n`,
         links: { Decisions: "/Users/you/Notes/Decisions.md", "Missing note": null, "chart.png": "/Users/you/Notes/chart.png" },
@@ -467,17 +509,17 @@ function handle(method: string, p: Record<string, unknown>): unknown {
           const name = repos.find((x) => x.id === r.repoId)?.name ?? r.repoId;
           // The first repo: a pull request open from the current branch, and an earlier one merged.
           const url = (n: number) => `https://github.com/you/${name}/pull/${n}`;
-          const current = i === 0 && t.branch ? { number: 131, url: url(131), state: "open" as const, title: "Round the checkout total once", branch: t.branch } : null;
-          const earlier = i === 0 && t.branch ? { number: 128, url: url(128), state: "merged" as const, title: "Show cents in the cart", branch: "agent/show-cents" } : null;
+          const current = i === 0 && t.branch && gitState !== "noPr" && gitState !== "onMain" ? { number: 131, url: url(131), state: "open" as const, title: "Round the checkout total once", branch: t.branch } : null;
+          const earlier = i === 0 && t.branch && gitState !== "noPr" && gitState !== "onMain" ? { number: 128, url: url(128), state: "merged" as const, title: "Show cents in the cart", branch: "agent/show-cents" } : null;
           return {
-            repoId: r.repoId, name, folder: name, branch: t.branch || null, base: r.baseBranch,
-            upstream: i === 0 && t.branch && gitState !== "uncommitted" && gitState !== "inMain" ? `origin/${t.branch}` : null,
+            repoId: r.repoId, name, folder: name, branch: gitState === "onMain" ? r.baseBranch : t.branch || null, base: r.baseBranch,
+            upstream: gitState === "onMain" ? `origin/${r.baseBranch}` : i === 0 && t.branch && gitState !== "uncommitted" && gitState !== "inMain" ? `origin/${t.branch}` : null,
             uncommitted: i === 0 && gitState === "uncommitted" ? 3 : 0, commits: i === 0 ? 2 : 0,
             unpushed: i === 0 && (gitState === "uncommitted" || gitState === "unpushed") ? 2 : 0,
             uncommittedAdditions: i === 0 && gitState === "uncommitted" ? 7 : 0,
             uncommittedDeletions: i === 0 && gitState === "uncommitted" ? 2 : 0,
-            behind: i === 0 && gitState === "behind" ? 3 : 0,
-            files: i === 0 && gitState !== "inMain" ? 4 : 0, additions: i === 0 && gitState !== "inMain" ? 11 : 0, deletions: i === 0 && gitState !== "inMain" ? 5 : 0,
+            behind: i === 0 && (gitState === "behind" || gitState === "onMain") ? 3 : 0,
+            files: i === 0 && gitState !== "inMain" && gitState !== "onMain" ? 4 : 0, additions: i === 0 && gitState !== "inMain" && gitState !== "onMain" ? 11 : 0, deletions: i === 0 && gitState !== "inMain" && gitState !== "onMain" ? 5 : 0,
             remote: "git@github.com:you/" + name + ".git",
             pr: current,
             prs: [current, earlier].filter((x) => x !== null),
@@ -737,6 +779,17 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       projects.splice(projects.findIndex((x) => x.id === p.projectId), 1);
       return null;
     }
+    case "usage.stats":
+      return previewUsage(String(p.range ?? "week"));
+    case "usage.setPrice": {
+      const model = String(p.model);
+      previewPrices = previewPrices.filter((o) => o.model !== model);
+      if (p.mapTo) previewPrices.push({ model, mapTo: String(p.mapTo) });
+      else if (p.price) previewPrices.push({ model, price: p.price as { input: number; output: number } });
+      return null;
+    }
+    case "usage.portkey":
+      throw new Error("The gateway answered 403: {\"message\":\"You do not have enough permissions\"}");
     case "storage.usage": {
       const MB = 1048576;
       return new Promise((r) => setTimeout(r, 600)).then(() => ({
@@ -821,4 +874,65 @@ export function installBrowserPreview() {
   // Browser tabs fall back to a frame here: native webviews need the real app.
   (window as unknown as { __AO_PREVIEW__?: boolean }).__AO_PREVIEW__ = true;
   console.info("[preview] Browser preview: sample data, no daemon.");
+}
+
+let previewPrices: { model: string; mapTo?: string; price?: { input: number; output: number; cacheRead?: number | null; cacheWrite?: number | null } }[] = [];
+
+/** Settings → Usage's figures, made up but steady (the same range gives the same bars). */
+function previewUsage(range: string) {
+  const now = Date.now();
+  const day = new Date(now);
+  day.setHours(0, 0, 0, 0);
+  const DAY = 86_400_000;
+  const bucket = range === "day" ? "hour" : range === "all" ? "week" : "day";
+  const count = range === "day" ? new Date(now).getHours() + 1 : range === "week" ? 7 : range === "month" ? 30 : range === "quarter" ? 90 : 15;
+  const step = bucket === "hour" ? 3_600_000 : bucket === "week" ? 7 * DAY : DAY;
+  const from = range === "day" ? day.getTime() : day.getTime() - (count - 1) * step;
+  const t = (cost: number) => ({ cost, input: Math.round(cost * 20), output: Math.round(cost * 9000), cacheRead: Math.round(cost * 1.8e6), cacheWrite: Math.round(cost * 40000), replies: Math.round(cost * 6) });
+  const wave = (i: number, k: number) => Math.max(0, Math.sin(i * 1.7 + k) * 0.5 + 0.6);
+  const scale = bucket === "hour" ? 2 : bucket === "week" ? 120 : 30;
+  const buckets = Array.from({ length: count }, (_, i) => {
+    const quiet = bucket === "hour" && (i < 9 || i > 22);
+    const byModel: Record<string, ReturnType<typeof t>> = {};
+    if (!quiet) {
+      byModel["Opus 5.5"] = t(+(scale * wave(i, 0)).toFixed(2));
+      if (i % 3 === 0) byModel["Opus 5"] = t(+(scale * 0.4 * wave(i, 1)).toFixed(2));
+      if (i % 4 === 1) byModel["Sonnet 5.5"] = t(+(scale * 0.1).toFixed(2));
+      if (i % 5 === 2) byModel["Haiku 5.5"] = t(0.02);
+    }
+    return { start: new Date(from + i * step).toISOString(), byModel };
+  });
+  const sum = (f: (x: ReturnType<typeof t>) => number, model?: string) =>
+    buckets.reduce((a, b) => a + Object.entries(b.byModel).filter(([m]) => !model || m === model).reduce((n, [, x]) => n + f(x), 0), 0);
+  const totalsFor = (model?: string) => ({ cost: sum((x) => x.cost, model), input: sum((x) => x.input, model), output: sum((x) => x.output, model), cacheRead: sum((x) => x.cacheRead, model), cacheWrite: sum((x) => x.cacheWrite, model), replies: sum((x) => x.replies, model) });
+  const totals = totalsFor();
+  const models = ["Opus 5.5", "Opus 5", "Sonnet 5.5", "Haiku 5.5"].map((m) => ({ model: m, ...totalsFor(m) })).filter((m) => m.replies > 0);
+  const share = (k: number) => ({ cost: totals.cost * k, input: Math.round(totals.input * k), output: Math.round(totals.output * k), cacheRead: Math.round(totals.cacheRead * k), cacheWrite: Math.round(totals.cacheWrite * k), replies: Math.round(totals.replies * k) });
+  return {
+    range,
+    from: new Date(from).toISOString(),
+    to: new Date(now).toISOString(),
+    bucket,
+    buckets,
+    totals: { ...totals, sessions: Math.max(1, Math.round(count / 2)), unpricedReplies: 0 },
+    previous: range === "all" ? null : { cost: totals.cost * 1.2, tokens: (totals.input + totals.output + totals.cacheRead + totals.cacheWrite) * 1.1 },
+    models,
+    projects: [
+      { label: "kuroko-app", path: "/Users/you/.agent-orchestrator/projects/kuroko-app", where: "~/.agent-orchestrator/projects/kuroko-app", kuroko: true, ...share(0.45) },
+      { label: "car-tracker", path: "/Users/you/projects/car-tracker", where: "~/projects/car-tracker", kuroko: false, ...share(0.3) },
+      { label: "~ (home folder)", path: "/Users/you", where: "~", kuroko: false, ...share(0.25) },
+    ],
+    since: new Date(now - 100 * DAY).toISOString(),
+    scanning: false,
+    gateway: null,
+    pricesAsOf: "2026-12-05",
+    unpriced: [{ model: "work-opus-latest", replies: 214 }],
+    overrides: previewPrices,
+    pricedModels: [
+      { id: "claude-opus-5-5", name: "Opus 5.5" },
+      { id: "claude-opus-5", name: "Opus 5" },
+      { id: "claude-sonnet-5-5", name: "Sonnet 5.5" },
+      { id: "claude-haiku-5-5", name: "Haiku 5.5" },
+    ],
+  };
 }

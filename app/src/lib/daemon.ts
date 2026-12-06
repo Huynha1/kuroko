@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Doc, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, PortkeySpend, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -43,6 +43,10 @@ export const daemon = {
   stopTask: (chatId: string, taskId: string) => request<void>("chats.stopTask", { chatId, taskId }),
   /** What Kuroko keeps on disk (Settings → Storage); measured now, so takes a moment. */
   storageUsage: () => request<StorageUsage>("storage.usage"),
+  usageStats: (range: UsageRange) => request<UsageStats>("usage.stats", { range }),
+  /** Your price for a model, or the model it counts as; neither clears it. */
+  setModelPrice: (model: string, change: { mapTo?: string; price?: ModelPrice["price"] }) => request<null>("usage.setPrice", { model, ...change }),
+  portkeySpend: (range: UsageRange) => request<PortkeySpend>("usage.portkey", { range }),
   getTaskNotes: (taskId: string) => request<string>("tasks.notes.get", { taskId }),
   setTaskNotes: (taskId: string, content: string) => request<void>("tasks.notes.set", { taskId, content }),
   getProjectNotes: (projectId: string) => request<string>("projects.getNotes", { projectId }),
@@ -106,6 +110,13 @@ export const daemon = {
   mcpRemove: (name: string, scope: string | null) => request<void>("mcp.remove", { name, scope }),
   /** A Markdown note (obsidian:// link, file:// URL or path); with `since`, null if unchanged. */
   docRead: (path: string, since?: number) => request<Doc | null>("docs.read", { path, since }),
+  /** Settings → Obsidian: the linked vault and the ones Obsidian knows. */
+  vaults: () => request<VaultsInfo>("docs.vaults"),
+  linkVault: (path: string) => request<VaultsInfo>("docs.link", { path }),
+  unlinkVault: () => request<VaultsInfo>("docs.unlink"),
+  /** One folder of the linked vault (its root without `dir`). */
+  vaultList: (dir?: string) => request<{ vault: Vault; dir: string; entries: VaultEntry[] }>("docs.list", dir ? { dir } : {}),
+  vaultSearch: (query: string) => request<{ name: string; path: string; folder: string }[]>("docs.search", { query }),
   /** Every skill outside a project, with where it comes from (Settings → Skills). */
   skillsList: () => request<SkillInfo[]>("skills.list"),
   /** Moves one of your own skills, or a repo's (repoId), to the Trash. */

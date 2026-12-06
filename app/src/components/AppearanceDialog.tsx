@@ -74,7 +74,8 @@ export function AppearanceButton({
           <ItemIcon icon={icon} color={color} fallback={fallback} className="size-4" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-80">
+      {/* Kept inside the window: it flips above when there's more room there, and the icon grid shrinks to what's left. */}
+      <PopoverContent align="start" collisionPadding={12} className="max-h-(--radix-popover-content-available-height) w-80">
         <AppearancePicker icon={icon} color={color} onChange={onChange} />
       </PopoverContent>
     </Popover>
@@ -96,8 +97,8 @@ export function AppearancePicker({
   const q = query.trim().toLowerCase();
   const icons = Object.entries(ICONS).filter(([name]) => !q || `${name} ${ICON_WORDS[name] ?? ""}`.replace(/-/g, " ").includes(q));
   return (
-    <div className="space-y-4">
-      <div className="space-y-2">
+    <div className="flex min-h-0 flex-col gap-4">
+      <div className="shrink-0 space-y-2">
         <div className="text-xs font-medium text-muted-foreground">Colour</div>
         {/* A column per hue, lightest at the top, then the neutrals and "no colour": see COLOR_ROWS. */}
         <div className="grid grid-cols-8 justify-items-center gap-y-1.5">
@@ -120,8 +121,8 @@ export function AppearancePicker({
           )}
         </div>
       </div>
-      <div className="space-y-2">
-        <div className="flex items-center gap-2">
+      <div className="flex min-h-0 flex-col gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <span className="text-xs font-medium text-muted-foreground">Icon</span>
           <label className="ml-auto flex h-7 w-44 items-center gap-1.5 rounded-md border px-2 focus-within:border-sky-500/70">
             <Search className="size-3.5 shrink-0 text-muted-foreground" />
@@ -134,7 +135,7 @@ export function AppearancePicker({
           </label>
         </div>
         {/* Padded inside (and pulled out by as much), so a selected or focused icon's outline at the edge isn't clipped by the scrolling. */}
-        <div className="-mx-1.5 grid h-64 grid-cols-9 content-start gap-1 overflow-y-auto p-1.5 [scrollbar-width:thin]">
+        <div className="-mx-1.5 grid h-64 min-h-20 grid-cols-9 content-start gap-1 overflow-y-auto p-1.5 [scrollbar-width:thin]">
           {!q && (
             <IconCell title="No icon" selected={!icon} onClick={() => onChange(null, color)}>
               <Ban className="size-4 text-muted-foreground" />

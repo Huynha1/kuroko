@@ -129,7 +129,20 @@ export function GitStrip({
     : unpushed
       ? { label: "Push", text: "Push." }
       : null;
-  const rebase = behind > 0 ? { label: `Rebase on ${base}`, text: `Rebase this branch on the latest ${base}.` } : null;
+  // Working on the base branch itself (main): catching up is a pull, not a rebase.
+  const onBase = git.branches.length > 0 && git.branches.every((b) => b.local === base);
+  const rebase =
+    behind > 0
+      ? onBase
+        ? { label: "Pull", text: `Pull the latest ${base}.` }
+        : { label: `Rebase on ${base}`, text: `Rebase this branch on the latest ${base}.` }
+      : null;
+  // All pushed to the task's own branch on GitHub, not in the base yet, and no pull request: the
+  // one state with no next step otherwise. Once one exists its #number shows instead.
+  const openPr =
+    pushed && !inBase && !rebase && !prs.some((p) => p.current) && git.branches.some((b) => b.pushed && !!b.url && b.local !== base)
+      ? { label: "Open pull request", text: "Open a pull request for this branch." }
+      : null;
   // The dot on the hidden button: amber while there's something to do, green once pushed.
   const dot = uncommitted || unpushed || behind > 0 ? "bg-amber-400" : pushed ? "bg-emerald-400" : "bg-muted-foreground";
 
@@ -196,8 +209,8 @@ export function GitStrip({
                   </button>
                 ))}
               <span className="flex-1" />
-              {!open && (primary ?? rebase) && (
-                <ActionButton action={(primary ?? rebase)!} tone={primary ? "primary" : "warn"} onSend={send} disabled={waiting} working={working} sent={sent} />
+              {!open && (primary ?? rebase ?? openPr) && (
+                <ActionButton action={(primary ?? rebase ?? openPr)!} tone={rebase && !primary ? "warn" : "primary"} onSend={send} disabled={waiting} working={working} sent={sent} />
               )}
             </div>
             <button
@@ -243,12 +256,13 @@ export function GitStrip({
               )}
               {behind > 0 && (
                 <p className="mx-3 mb-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed">
-                  <span className="font-medium text-amber-400">↓ {plural(behind, "commit")} behind {base}.</span> Rebasing replays this branch on top of them,
-                  so the pull request merges cleanly.
+                  <span className="font-medium text-amber-400">↓ {plural(behind, "commit")} behind {base}.</span>{" "}
+                  {onBase ? "Pulling brings them in, so the work starts from the latest." : "Rebasing replays this branch on top of them, so the pull request merges cleanly."}
                 </p>
               )}
-              {(primary || rebase) && (
+              {(primary || rebase || openPr) && (
                 <div className="flex items-center justify-end gap-2 border-t px-2 py-2">
+                  {openPr && <ActionButton action={openPr} tone="primary" onSend={send} disabled={waiting} working={working} sent={sent} />}
                   {rebase && <ActionButton action={rebase} tone="warn" onSend={send} disabled={waiting} working={working} sent={sent} />}
                   {primary && <ActionButton action={primary} tone="primary" onSend={send} disabled={waiting} working={working} sent={sent} />}
                 </div>

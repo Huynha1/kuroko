@@ -16,6 +16,8 @@ import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
 import type { ApprovalRequest, Chat, Task } from "@/types";
 import { DocView } from "@/components/side/DocView";
+import { ObsidianIcon } from "@/components/ObsidianIcon";
+import { VaultView } from "@/components/side/VaultView";
 
 export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; keys?: string; hint: string }[] = [
   { kind: "chat", label: "Side chat", icon: MessagesSquare, keys: "⌘⇧;", hint: "Ask about the task without interrupting its chats" },
@@ -24,6 +26,7 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
   { kind: "changes", label: "Changes", icon: FileDiff, keys: "⌘⇧G", hint: "What the agents changed in each repo" },
   { kind: "files", label: "Files", icon: FolderTree, keys: "⌘⇧F", hint: "The task's folder, read-only" },
   { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
+  { kind: "vault", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Plus, hint: "Your Obsidian vault's notes, read-only" },
   { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
   { kind: "previous", label: "Previous chats", icon: History, hint: "This task's earlier chats: read one, or switch back to it" },
 ];
@@ -50,6 +53,7 @@ function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = [
   }
   if (tab.kind === "browser") return tab.title || (tab.url ? browserTitle(tab.url) : "New tab");
   if (tab.kind === "doc") return tab.title || "Note";
+  if (tab.kind === "vault") return tab.title || "Obsidian";
   return item.label;
 }
 
@@ -259,6 +263,8 @@ export function SidePanel({
                   <ChangesView taskId={task.id} active={t.id === panel.active} />
                 ) : t.kind === "notes" ? (
                   <NotesView taskId={task.id} active={t.id === panel.active} />
+                ) : t.kind === "vault" ? (
+                  <VaultView taskId={task.id} tabId={t.id} active={t.id === panel.active} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
                 ) : t.kind === "agents" ? (
                   <AgentsView task={task} chats={chats} approvals={approvals} active={t.id === panel.active} />
                 ) : (
@@ -363,7 +369,7 @@ function AddMenu({ onAdd }: { onAdd: (kind: SideKind) => void }) {
     keys.setActive(o);
     setOpenState(o);
   };
-  // ⌘T while the panel has focus: another of the tab showing (side chat, terminal,
+  // ⌘T while the panel has focus: another of the tab showing (side chat, terminal, Obsidian,
   // browser), otherwise this menu. Keys work from that moment, before it has drawn.
   useEffect(() => {
     const show = (e: Event) => {

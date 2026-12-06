@@ -1,8 +1,10 @@
 // Markdown files shown in the side panel (a "doc" tab): an Obsidian note from an
 // obsidian:// link, or a .md file by its path. Read-only: editing stays in Obsidian.
 //
-// Only .md files in one of Obsidian's vaults (its own list, in Application Support),
-// Kuroko's data folder (task folders) or a repository Kuroko knows are read. Wikilinks
+// Only .md files in the vault linked in Settings → Obsidian, Kuroko's data folder (task
+// folders) or a repository Kuroko knows are read. Obsidian's own list of vaults (in
+// Application Support) is how Settings finds the vault to offer, and how obsidian://
+// links that name a vault are understood. Wikilinks
 // ([[Note]], [[Folder/Note|alias]], ![[image.png]]) are resolved the way Obsidian does:
 // by path from the vault's root, else by file name anywhere in the vault.
 
@@ -11,6 +13,7 @@ import { homedir } from "node:os";
 import { basename, dirname, extname, isAbsolute, join, relative, resolve } from "node:path";
 import { STATE_DIR } from "./protocol.ts";
 import { listRepos } from "./db.ts";
+import { getSettings, updateSettings } from "./settings.ts";
 
 const MAX_BYTES = 2 * 1024 * 1024;
 
@@ -31,6 +34,39 @@ export function vaults(): Vault[] {
   } catch {
     return [];
   }
+}
+
+/** What readDoc says for a vault note while no vault is linked: the app shows the link prompt for it. */
+export const NOT_LINKED = "Link your Obsidian vault to open its notes here.";
+
+const expand = (p: string) => (p === "~" || p.startsWith("~/") ? join(homedir(), p.slice(1)) : p);
+
+/** The vault linked in Settings → Obsidian (null: none, or its folder is gone). */
+export function linkedVault(): Vault | null {
+  const p = getSettings().obsidianVault;
+  if (!p) return null;
+  const path = expand(p);
+  return existsSync(path) ? { name: basename(path), path } : null;
+}
+
+/** For Settings and the side panel: the linked vault, and the ones Obsidian knows (to offer). */
+export function vaultsInfo(): { linked: Vault | null; missing: string | null; detected: Vault[] } {
+  const linked = linkedVault();
+  const set = getSettings().obsidianVault;
+  return { linked, missing: !linked && set ? set : null, detected: vaults() };
+}
+
+export function linkVault(input: string) {
+  const path = resolve(expand(input.trim()));
+  if (!existsSync(path) || !statSync(path).isDirectory()) throw new Error("That folder doesn't exist.");
+  updateSettings({ obsidianVault: path });
+  indexes.delete(path);
+  return vaultsInfo();
+}
+
+export function unlinkVault() {
+  updateSettings({ obsidianVault: null });
+  return vaultsInfo();
 }
 
 const inside = (dir: string, path: string) => {
@@ -58,7 +94,9 @@ export function resolveDoc(input: string): string {
     else {
       const vaultName = url.searchParams.get("vault");
       const file = url.searchParams.get("file");
-      const vault = vaults().find((v) => v.name === vaultName) ?? (vaultName ? null : vaults()[0]);
+      const linked = linkedVault();
+      const known = [...(linked ? [linked] : []), ...vaults()];
+      const vault = known.find((v) => v.name === vaultName) ?? (vaultName ? null : (linked ?? known[0]));
       if (!vault) throw new Error(`Obsidian has no vault called "${vaultName}" on this Mac.`);
       if (!file) throw new Error("That Obsidian link doesn't name a note.");
       s = join(vault.path, file);
@@ -79,15 +117,17 @@ export function resolveDoc(input: string): string {
   return resolve(s);
 }
 
-/** The vault a file is in, if any. */
+/** The vault a file is in, if any (the linked one, else one Obsidian knows). */
 function vaultOf(path: string): Vault | null {
   const p = real(path);
-  return vaults().find((v) => inside(real(v.path), p)) ?? null;
+  const linked = linkedVault();
+  return [...(linked ? [linked] : []), ...vaults()].find((v) => inside(real(v.path), p)) ?? null;
 }
 
 function allowed(path: string): boolean {
   const p = real(path);
-  const roots = [...vaults().map((v) => v.path), STATE_DIR, ...listRepos().map((r) => r.repoPath)];
+  const linked = linkedVault();
+  const roots = [...(linked ? [linked.path] : []), STATE_DIR, ...listRepos().map((r) => r.repoPath)];
   return roots.some((r) => inside(real(r), p));
 }
 
@@ -137,6 +177,8 @@ export interface Doc {
   title: string;
   /** The vault it's in: for "Open in Obsidian". */
   vault: string | null;
+  /** The vault's folder, for the note's folders above it (null outside a vault). */
+  vaultPath: string | null;
   content: string;
   mtimeMs: number;
   /** Each [[wikilink]] and ![[embed]] in it: the file it points to, or null. */
@@ -148,7 +190,14 @@ export function readDoc(input: string, since?: number): Doc | null {
   const path = resolveDoc(input);
   if (!path.toLowerCase().endsWith(".md")) throw new Error("Only Markdown (.md) files open here.");
   if (!existsSync(path)) throw new Error(`No note at ${path.replace(homedir(), "~")}.`);
-  if (!allowed(path)) throw new Error("Only notes in an Obsidian vault, a task's folder or one of your repositories open here.");
+  if (!allowed(path)) {
+    const linked = linkedVault();
+    const vault = vaultOf(path);
+    // A vault note (or an obsidian:// link) before any vault is linked: the app offers to link one.
+    if (!linked && (vault || /^obsidian:/i.test(input.trim()))) throw new Error(NOT_LINKED);
+    if (linked && vault) throw new Error(`This note is in the ${vault.name} vault; the one linked in Settings → Obsidian is ${linked.name}.`);
+    throw new Error("Only notes in your linked Obsidian vault, a task's folder or one of your repositories open here.");
+  }
   const st = statSync(path);
   if (since !== undefined && st.mtimeMs <= since) return null;
   if (st.size > MAX_BYTES) throw new Error("This note is too big to show here.");
@@ -160,5 +209,48 @@ export function readDoc(input: string, since?: number): Doc | null {
     const target = m[1];
     if (!(target in links)) links[target] = resolveWikilink(target, path, root);
   }
-  return { path, title: basename(path, extname(path)), vault: vault?.name ?? null, content, mtimeMs: st.mtimeMs, links };
+  return { path, title: basename(path, extname(path)), vault: vault?.name ?? null, vaultPath: vault?.path ?? null, content, mtimeMs: st.mtimeMs, links };
+}
+
+export interface VaultEntry {
+  name: string;
+  path: string;
+  kind: "folder" | "note";
+}
+
+function requireVault(): Vault {
+  const v = linkedVault();
+  if (!v) throw new Error(NOT_LINKED);
+  return v;
+}
+
+/** One folder of the linked vault (its root by default): subfolders first, then notes. */
+export function listVault(dir?: string): { vault: Vault; dir: string; entries: VaultEntry[] } {
+  const vault = requireVault();
+  const d = dir ? resolve(expand(dir)) : vault.path;
+  if (!inside(real(vault.path), real(d))) throw new Error("That folder isn't in your vault.");
+  const entries: VaultEntry[] = [];
+  for (const e of readdirSync(d, { withFileTypes: true })) {
+    if (e.name.startsWith(".")) continue;
+    const path = join(d, e.name);
+    if (e.isDirectory()) entries.push({ name: e.name, path, kind: "folder" });
+    else if (e.isFile() && e.name.toLowerCase().endsWith(".md")) entries.push({ name: e.name.slice(0, -3), path, kind: "note" });
+  }
+  const order = (e: VaultEntry) => (e.kind === "folder" ? 0 : 1);
+  entries.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: "base" }));
+  return { vault, dir: d, entries };
+}
+
+/** Notes in the linked vault whose name has every word searched for: names starting with it first. */
+export function searchVault(query: string): { name: string; path: string; folder: string }[] {
+  const vault = requireVault();
+  const words = query.toLowerCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return [];
+  const first = words.join(" ");
+  return filesIn(vault.path)
+    .filter((f) => f.toLowerCase().endsWith(".md"))
+    .map((f) => ({ name: basename(f, extname(f)), path: f, folder: relative(vault.path, dirname(f)) }))
+    .filter((n) => words.every((w) => n.name.toLowerCase().includes(w)))
+    .sort((a, b) => Number(!a.name.toLowerCase().startsWith(first)) - Number(!b.name.toLowerCase().startsWith(first)) || a.name.length - b.name.length)
+    .slice(0, 50);
 }
