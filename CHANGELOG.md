@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.21 (2026-12-07)
+
 ### Added
 - A chat remembers where you'd scrolled to when you switch to another task and back (until Kuroko restarts). Left at the bottom, it still follows new messages.
 - **Usage** has its own button beside Settings at the bottom of the sidebar (and in the collapsed sidebar), opening it in a window over the app. It stays in Settings too.
