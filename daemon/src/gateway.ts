@@ -6,7 +6,9 @@
 //
 // The request runs in a short-lived Node process with that same env, so a work
 // certificate (NODE_EXTRA_CA_CERTS, read only as Node starts) applies as it does
-// for Claude Code.
+// for Claude Code. It also trusts the certificates macOS trusts (--use-system-ca):
+// a work network that inspects HTTPS signs it with a certificate the company adds
+// to the Mac's keychain, which Node otherwise doesn't read.
 
 import { execFile } from "node:child_process";
 import { readFileSync } from "node:fs";
@@ -51,6 +53,22 @@ fetch(url, { headers, signal: AbortSignal.timeout(15000) })
   .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
 `;
 
+/** Node 22.15+ (and 23.8+) can trust the system's certificates; older ones don't know the flag. */
+const SYSTEM_CA = (() => {
+  const [major, minor] = process.versions.node.split(".").map(Number);
+  return major > 23 || (major === 23 && minor >= 8) || (major === 22 && minor >= 15) ? ["--use-system-ca"] : [];
+})();
+
+/** A certificate error, with what would fix it on this Mac. */
+function certHint(message: string, env: Record<string, string>): string {
+  if (!/certificate|UNABLE_TO_VERIFY|SELF_SIGNED/i.test(message)) return message;
+  if (!SYSTEM_CA.length)
+    return `${message}. This network checks HTTPS with its own certificate, and Node ${process.versions.node} can't read the Mac's certificates: Node 22.15 or later can, or set NODE_EXTRA_CA_CERTS in Claude Code's settings to the certificate's file.`;
+  if (!env.NODE_EXTRA_CA_CERTS)
+    return `${message}. This network checks HTTPS with a certificate the Mac doesn't trust either: set NODE_EXTRA_CA_CERTS in Claude Code's settings to the certificate's file.`;
+  return message;
+}
+
 /**
  * The models Claude Code's settings map its own entries to (ANTHROPIC_DEFAULT_OPUS_MODEL
  * → "opus"…). Those entries already are these models, so the list doesn't offer them again.
@@ -77,8 +95,8 @@ function mappedModels(env: Record<string, string>): { id: string; name: string |
  */
 export async function fetchJson(url: string, headers: Record<string, string>, env = claudeEnv()): Promise<unknown> {
   const body = await new Promise<string>((resolve, reject) =>
-    execFile(process.execPath, ["-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
-      err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout),
+    execFile(process.execPath, [...SYSTEM_CA, "-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
+      err ? reject(new Error(certHint(stderr.trim() || err.message, env))) : resolve(stdout),
     ),
   );
   try {
@@ -124,7 +142,7 @@ export async function gatewayModels(): Promise<GatewayModels> {
   let body: string;
   try {
     body = await new Promise<string>((resolve, reject) =>
-    execFile(process.execPath, ["-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
+    execFile(process.execPath, [...SYSTEM_CA, "-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
       err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout),
     ),
     );

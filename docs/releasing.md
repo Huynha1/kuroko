@@ -5,6 +5,9 @@ changes that break how you use it, **minor** (0.2.0) for new features, **patch**
 (0.1.1) for fixes.
 
 1. As you make changes, note them under **Unreleased** in [CHANGELOG.md](../CHANGELOG.md).
+   Update the Claude Agent SDK too (`cd daemon && npm install @anthropic-ai/claude-agent-sdk@latest`,
+   then typecheck and test): it carries the Claude Code that Kuroko's chats use on a Mac
+   without its own, and `release.mjs` won't release with an older one.
 2. Make the version: `node scripts/version.mjs 0.2.0`. That section becomes the
    version's notes (dated), and the version number is set everywhere. Commit.
 3. Start the release: `node scripts/release.mjs`. It pushes `main` and the tag

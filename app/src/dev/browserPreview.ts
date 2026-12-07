@@ -430,7 +430,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         vault: "Notes",
         vaultPath: previewVault ?? "/Users/you/Notes",
         mtimeMs: 1,
-        content: `---\ntags: [plan]\n---\n## Status\n\nShipping **v0.2** this week. See [[Decisions]] and [[Missing note]].\n\n- [x] Side panel notes\n- [ ] Editing\n\n![[chart.png]]\n\n\`\`\`ts\nconst a = "[[not a link]]";\n\`\`\`\n`,
+        content: `---\ntags: [plan]\n---\n## Status\n\n#meeting #kuroko/notes and issue #42 (not a tag)\n\n**Presenter:** Sam\n**Attendees:** Alex, Jo\n**Status:** done\n\nShipping **v0.2** this week. See [[Decisions]] and [[Missing note]].\n\n> [!warning] Transcript gap\n> The transcript jumps from 1:14 to 46:11.\n\n> [!tip]- Folded tip\n> Hidden until opened.\n\n> A plain quote stays a quote.\n\n- [x] Side panel notes\n- [ ] Editing\n\n![[chart.png]]\n\n\`\`\`ts\nconst a = "[[not a link]]";\n\`\`\`\n`,
         links: { Decisions: "/Users/you/Notes/Decisions.md", "Missing note": null, "chart.png": "/Users/you/Notes/chart.png" },
       };
     }

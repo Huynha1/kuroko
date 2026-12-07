@@ -6,6 +6,7 @@
 // session starts with. Nothing is saved as a session.
 
 import { query } from "@anthropic-ai/claude-agent-sdk";
+import { claudeExecutable } from "./claudeCode.ts";
 import { claudeEnv } from "./gateway.ts";
 
 const SYSTEM = [
@@ -48,6 +49,7 @@ export function attemptOrder(chatModel: string | null | undefined, last: Attempt
 /** Options for a one-turn, tool-less request, lean or with a chat's settings. */
 export function requestOptions(a: Attempt, cwd: string, systemPrompt: string) {
   return {
+    ...claudeExecutable(),
     cwd,
     ...(a.model ? { model: a.model } : {}),
     systemPrompt,

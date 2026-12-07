@@ -13,6 +13,7 @@
 import { randomUUID } from "node:crypto";
 import { existsSync } from "node:fs";
 import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeExecutable } from "./claudeCode.ts";
 import * as db from "./db.ts";
 import { errorMessage, git, tmuxHasSession, tmuxIsIdle } from "./exec.ts";
 import { dirname, join, relative } from "node:path";
@@ -689,6 +690,7 @@ function start(chat: Chat, task: Task): Live {
   const q = query({
     prompt: inbox,
     options: {
+      ...claudeExecutable(),
       cwd: task.folderPath,
       // The project folder (its shared CLAUDE.md and docs/) counts as part of the
       // workspace: reading it never asks; changes follow the chat's mode, like the task's files.

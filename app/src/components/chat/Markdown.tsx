@@ -2,6 +2,8 @@ import { memo, useRef, type ReactNode } from "react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { Code2 } from "lucide-react";
+import { Callout } from "@/components/chat/Callout";
+import { remarkObsidian } from "@/lib/remarkObsidian";
 import { languageName, resolveLang, useHighlighted } from "@/lib/highlight";
 import { iconColor, languageIcon } from "@/lib/languageIcons";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
@@ -78,7 +80,23 @@ const COMPONENTS: Components = {
   ul: ({ children }) => <ul className="my-2 list-disc space-y-1 pl-5">{children}</ul>,
   ol: ({ children }) => <ol className="my-2 list-decimal space-y-1 pl-5">{children}</ol>,
   li: ({ children }) => <li className="leading-relaxed">{children}</li>,
-  blockquote: ({ children }) => <Quote>{children}</Quote>,
+  blockquote: ({ node, children }) => {
+    const p = node?.properties;
+    return typeof p?.dataCallout === "string" ? (
+      <Callout type={p.dataCallout} title={String(p.dataCalloutTitle ?? "")} fold={p.dataCalloutFold as string | undefined}>
+        {children}
+      </Callout>
+    ) : (
+      <Quote>{children}</Quote>
+    );
+  },
+  // An Obsidian #tag (notes only).
+  span: ({ node, children, ...props }) =>
+    node?.properties && "dataTag" in node.properties ? (
+      <span className="rounded-full bg-violet-500/15 px-1.5 py-px text-[0.9em] text-violet-300">{children}</span>
+    ) : (
+      <span {...props}>{children}</span>
+    ),
   hr: () => <hr className="my-4 border-border" />,
   section: ({ node, children, ...props }) =>
     node?.properties && "dataDraft" in node.properties ? <Draft>{children}</Draft> : <section {...props}>{children}</section>,
@@ -285,19 +303,22 @@ export const Markdown = memo(function Markdown({
   className,
   chunks,
   drafts = true,
+  obsidian = false,
 }: {
   text: string;
   className?: string;
   chunks?: number[];
   /** Copy buttons on drafts in it (Claude's replies; not your own messages). */
   drafts?: boolean;
+  /** An Obsidian note: callouts, #tags, and a line break is a new line. */
+  obsidian?: boolean;
 }) {
   const plugins = [...(chunks ? [rehypeChunks(chunks)] : []), ...(drafts ? [rehypeDrafts] : [])];
   return (
     // Body text a touch softer than white (as T3 Code does): long replies are easier on
     // the eyes, and headings and bold, at full white, stand out from it.
     <div className={cn("md-body text-sm text-foreground/90 transition-colors duration-200 [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={plugins} components={COMPONENTS} urlTransform={urlTransform}>
+      <ReactMarkdown remarkPlugins={obsidian ? [remarkGfm, remarkObsidian] : [remarkGfm]} rehypePlugins={plugins} components={COMPONENTS} urlTransform={urlTransform}>
         {text}
       </ReactMarkdown>
     </div>

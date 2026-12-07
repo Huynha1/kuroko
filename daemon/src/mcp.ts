@@ -8,6 +8,7 @@
 import { spawn } from "node:child_process";
 import { homedir } from "node:os";
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeExecutable } from "./claudeCode.ts";
 import type { McpServer } from "./protocol.ts";
 
 const KEEP_MS = 60_000;
@@ -29,7 +30,7 @@ export function open(): Query {
   async function* nothing(): AsyncGenerator<SDKUserMessage> {
     await never;
   }
-  const q = query({ prompt: nothing(), options: { cwd: homedir() } });
+  const q = query({ prompt: nothing(), options: { ...claudeExecutable(), cwd: homedir() } });
   session = { q, stop, timer: setTimeout(close, KEEP_MS), startedAt: Date.now() };
   return q;
 }

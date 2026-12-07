@@ -10,6 +10,7 @@
 
 import { existsSync } from "node:fs";
 import { query, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeExecutable } from "./claudeCode.ts";
 import * as db from "./db.ts";
 import type { ChatEntry, Event, Task } from "./protocol.ts";
 import { DRAFT_RULE } from "./prompts.ts";
@@ -95,6 +96,7 @@ function start(sideId: string, task: Task, model: string | null): Side {
   const q = query({
     prompt: inbox,
     options: {
+      ...claudeExecutable(),
       cwd: task.folderPath,
       additionalDirectories: project && existsSync(project.folderPath) ? [project.folderPath] : undefined,
       model: model ?? undefined,

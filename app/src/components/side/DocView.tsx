@@ -148,7 +148,7 @@ export function DocView({
             <h1 className="mb-3 text-lg font-semibold text-foreground">{doc.title}</h1>
             <ImageTaskContext.Provider value={taskId}>
               <LinkOpenerContext.Provider value={open}>
-                <Markdown text={noteMarkdown(doc.content, doc.links)} drafts={false} />
+                <Markdown text={noteMarkdown(doc.content, doc.links)} drafts={false} obsidian />
               </LinkOpenerContext.Provider>
             </ImageTaskContext.Provider>
           </div>

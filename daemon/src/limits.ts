@@ -12,6 +12,7 @@
 
 import { homedir } from "node:os";
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import { claudeExecutable } from "./claudeCode.ts";
 import type { ChatModel, ClaudeAccount, LimitWindow, PlanLimits } from "./protocol.ts";
 
 const POLL_MS = 5 * 60_000;
@@ -74,7 +75,7 @@ async function withOwnProcess<T>(fn: (q: Query) => Promise<T>): Promise<T> {
   async function* nothing(): AsyncGenerator<SDKUserMessage> {
     await never;
   }
-  const q = query({ prompt: nothing(), options: { cwd: homedir() } });
+  const q = query({ prompt: nothing(), options: { ...claudeExecutable(), cwd: homedir() } });
   try {
     return await fn(q);
   } finally {

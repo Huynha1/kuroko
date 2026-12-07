@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Changed
+- Kuroko's chats run **your installed Claude Code** (`claude`), which keeps itself up to date, instead of the copy built into Kuroko, so they get Claude Code's fixes and features as soon as your terminal does. Without one installed, or with one older than Kuroko's, they use Kuroko's own as before.
+- Kuroko's own Claude Code is now 2.1.337 (Claude Agent SDK 0.3.337), and every release from now on comes with the newest.
+
+### Fixed
+- **Obsidian notes** look as they do in Obsidian: `> [!warning]` callouts are coloured boxes with an icon and title (`[!tip]-` starts folded), `#tags` are pills, and a single line break starts a new line instead of running the lines together.
+- **Settings → Usage**: Portkey's billed spend failed with "self-signed certificate in certificate chain" on a work network that inspects HTTPS. Kuroko now trusts the certificates the Mac trusts (with Node 22.15 or later), and otherwise says how to fix it.
+
 ## v0.1.17 (2026-12-06)
 
 ### Added
