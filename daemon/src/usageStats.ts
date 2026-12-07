@@ -466,25 +466,43 @@ export async function portkeySpend(range: UsageRange): Promise<PortkeySpend> {
   const keyHeader = Object.keys(headers).find((h) => h.toLowerCase() === "x-portkey-api-key");
   const key = keyHeader ? headers[keyHeader] : env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
   if (!key) throw new Error("No Portkey key found in Claude Code's settings.");
-  // Portkey's cloud: its API at api.portkey.ai; a self-hosted gateway: the same host's /v1.
+  // Analytics live on Portkey's control plane (api.portkey.ai), even for a company that
+  // runs its own gateway: that gateway only forwards requests to a model provider (it
+  // answers "Passthrough target requires a provider"). A gateway with its own control
+  // plane is the fallback.
   const base = env.ANTHROPIC_BASE_URL ?? "";
-  const api = /(^|\.)portkey\.ai$/i.test(hostOf(base)) || !base ? "https://api.portkey.ai/v1" : `${new URL(base).origin}/v1`;
+  const cloud = "https://api.portkey.ai/v1";
+  const apis = /(^|\.)portkey\.ai$/i.test(hostOf(base)) || !base ? [cloud] : [cloud, `${new URL(base).origin}/v1`];
   const q = new URLSearchParams({
     time_of_generation_min: localIso(rangeStart(range)),
     time_of_generation_max: localIso(Date.now()),
   });
+  let api = cloud;
   const get = (path: string, extra?: URLSearchParams) =>
     fetchJson(`${api}/analytics/graphs/${path}?${q}${extra ? `&${extra}` : ""}`, { "x-portkey-api-key": key }, env) as Promise<{ summary?: { total?: number } }>;
   let scope = "your Portkey workspace";
   let read = (path: string) => get(path);
-  try {
-    await read("cost");
-  } catch (err) {
-    // An organisation (admin) key must say which workspaces: all of them.
-    if (!/workspace/i.test(String(err))) throw err;
-    scope = "every workspace in your Portkey organisation";
-    read = (path: string) => get(path, new URLSearchParams({ include_all_workspaces: "true" }));
+  let firstError: unknown = null;
+  for (const a of apis) {
+    api = a;
+    try {
+      try {
+        await read("cost");
+      } catch (err) {
+        // An organisation (admin) key must say which workspaces: all of them.
+        if (!/workspace/i.test(String(err))) throw err;
+        scope = "every workspace in your Portkey organisation";
+        read = (path: string) => get(path, new URLSearchParams({ include_all_workspaces: "true" }));
+        await read("cost");
+      }
+      firstError = null;
+      break;
+    } catch (err) {
+      // Portkey's own answer says more than a gateway's: keep the first.
+      firstError ??= err;
+    }
   }
+  if (firstError) throw firstError;
   const [cost, tokens, requests] = await Promise.all([read("cost"), read("tokens"), read("requests")]);
   const total = (r: { summary?: { total?: number } }) => (typeof r.summary?.total === "number" ? r.summary.total : Number(r.summary?.total) || 0);
   return { cost: total(cost) / 100, tokens: total(tokens), requests: total(requests), scope };
