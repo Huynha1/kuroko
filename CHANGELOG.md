@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.19 (2026-12-07)
+
 ### Fixed
 - **Settings → Usage**: with a company's own Portkey gateway, Portkey's billed spend failed with "Passthrough target requires a provider". Kuroko now asks Portkey's own API (api.portkey.ai) for it, and the gateway only if that fails.
 
