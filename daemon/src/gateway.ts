@@ -89,87 +89,6 @@ function mappedModels(env: Record<string, string>): { id: string; name: string |
   return out;
 }
 
-/**
- * GETs JSON with Claude Code's env (its work certificate applies), in a short-lived Node
- * process as the model list is; throws the server's answer when it isn't OK.
- */
-export async function fetchJson(url: string, headers: Record<string, string>, env = claudeEnv()): Promise<unknown> {
-  // A proxy set in the shell's startup files (.zshrc) isn't in Kuroko's own environment:
-  // it starts from the Dock, not a terminal. Claude Code started from a terminal has it.
-  if (!proxyOf(env)) env = { ...(await shellProxy()), ...env };
-  const body = proxyOf(env) ? await viaCurl(url, headers, env) : await viaNode(url, headers, env);
-  try {
-    return JSON.parse(body);
-  } catch {
-    throw new Error("The answer wasn't JSON.");
-  }
-}
-
-function viaNode(url: string, headers: Record<string, string>, env: Record<string, string>): Promise<string> {
-  return new Promise<string>((resolve, reject) =>
-    execFile(process.execPath, [...SYSTEM_CA, "-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
-      err ? reject(new Error(certHint(stderr.trim() || err.message, env))) : resolve(stdout),
-    ),
-  );
-}
-
-const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
-let shellProxyRead: Promise<Record<string, string>> | null = null;
-
-/**
- * The proxy settings the user's login shell sets up, read once (an interactive login
- * shell, as the app reads its PATH). {} when there are none or the shell is too slow.
- */
-function shellProxy(): Promise<Record<string, string>> {
-  shellProxyRead ??= new Promise((resolve) => {
-    const mark = "__KUROKO_PROXY__";
-    const lines = PROXY_VARS.map((v) => `printf '%s=%s\\n' ${v} "$${v}"`).join("; ");
-    execFile(process.env.SHELL || "/bin/zsh", ["-ilc", `printf '${mark}'; ${lines}; printf '${mark}'`], { timeout: 20_000 }, (_err, stdout) => {
-      const body = String(stdout ?? "").split(mark)[1] ?? "";
-      const out: Record<string, string> = {};
-      for (const line of body.split("\n")) {
-        const i = line.indexOf("=");
-        if (i > 0 && line.slice(i + 1).trim()) out[line.slice(0, i)] = line.slice(i + 1).trim();
-      }
-      resolve(out);
-    });
-  });
-  return shellProxyRead;
-}
-
-/** The proxy Claude Code would use (a work network's, e.g. http://localhost:3128), if any. */
-function proxyOf(env: Record<string, string>): string | undefined {
-  return env.HTTPS_PROXY || env.https_proxy || env.ALL_PROXY || env.all_proxy || undefined;
-}
-
-/**
- * Node's fetch ignores HTTPS_PROXY, and a work network may only let traffic out through
- * its proxy. curl uses it (and NO_PROXY), as Claude Code does. The headers (the key)
- * go in on stdin, not the command line, where other processes could read them.
- */
-function viaCurl(url: string, headers: Record<string, string>, env: Record<string, string>): Promise<string> {
-  const quote = (v: string) => `"${v.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
-  const config = Object.entries(headers)
-    .map(([k, v]) => `header = ${quote(`${k}: ${v}`)}`)
-    .join("\n");
-  return new Promise<string>((resolve, reject) => {
-    const child = execFile(
-      "/usr/bin/curl",
-      ["-sS", "--max-time", "15", "--config", "-", "-w", "\n%{http_code}", url],
-      { env, timeout: 20_000, maxBuffer: 8 << 20 },
-      (err, stdout, stderr) => {
-        if (err) return reject(new Error(certHint(stderr.trim() || err.message, env)));
-        const nl = stdout.lastIndexOf("\n");
-        const status = Number(stdout.slice(nl + 1));
-        const body = stdout.slice(0, nl);
-        if (status >= 200 && status < 300) resolve(body);
-        else reject(new Error(`The gateway answered ${status}: ${body.slice(0, 200)}`));
-      },
-    );
-    child.stdin?.end(config + "\n");
-  });
-}
-
 export async function gatewayModels(): Promise<GatewayModels> {
   const env = claudeEnv();
   const base = env.ANTHROPIC_BASE_URL?.trim();
@@ -207,7 +126,7 @@ export async function gatewayModels(): Promise<GatewayModels> {
   try {
     body = await new Promise<string>((resolve, reject) =>
     execFile(process.execPath, [...SYSTEM_CA, "-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
-      err ? reject(new Error(stderr.trim() || err.message)) : resolve(stdout),
+      err ? reject(new Error(certHint(stderr.trim() || err.message, env))) : resolve(stdout),
     ),
     );
   } catch (err) {

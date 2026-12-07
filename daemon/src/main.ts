@@ -447,8 +447,6 @@ async function handle(req: Request): Promise<unknown> {
       usageStats.setPrice(model, mapTo ? { mapTo } : price ? { price } : null);
       return null;
     }
-    case "usage.portkey":
-      return usageStats.portkeySpend(usageRange(p.range));
     case "settings.cloneDir": {
       const path = agentSettings.cloneDir();
       return { path, exists: existsSync(path) };

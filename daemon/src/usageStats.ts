@@ -13,9 +13,9 @@ import { createReadStream, existsSync, type Dirent } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, sep } from "node:path";
-import { claudeEnv, fetchJson, parseHeaders } from "./gateway.ts";
+import { claudeEnv } from "./gateway.ts";
 import { PRICED_MODELS, PRICES_AS_OF, PRICES_VERSION, costAt, costOf, modelName, type CustomPrice, type Tokens } from "./pricing.ts";
-import { STATE_DIR, type ModelPrice, type PortkeySpend, type UsageRange, type UsageStats, type UsageTotals } from "./protocol.ts";
+import { STATE_DIR, type ModelPrice, type UsageRange, type UsageStats, type UsageTotals } from "./protocol.ts";
 
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 const PROJECTS_DIR = join(CLAUDE_DIR, "projects");
@@ -363,7 +363,7 @@ export async function stats(range: UsageRange): Promise<UsageStats> {
       .slice(0, 12),
     since,
     scanning: !firstScanDone,
-    gateway: host && host !== "api.anthropic.com" ? { host, portkey: isPortkey(env) } : null,
+    gateway: host && host !== "api.anthropic.com" ? { host } : null,
     pricesAsOf: PRICES_AS_OF,
     unpriced: (db.prepare("SELECT model, COUNT(*) AS replies FROM replies WHERE cost IS NULL GROUP BY model ORDER BY replies DESC").all() as {
       model: string;
@@ -380,10 +380,6 @@ function hostOf(url: string): string {
   } catch {
     return url;
   }
-}
-
-export function isPortkey(env: Record<string, string>): boolean {
-  return /portkey/i.test(env.ANTHROPIC_BASE_URL ?? "") || /^x-portkey-/im.test(env.ANTHROPIC_CUSTOM_HEADERS ?? "");
 }
 
 const KUROKO_TASK = new RegExp(`^${escape(join(STATE_DIR, "projects"))}${escape(sep)}([^${escape(sep)}]+)${escape(sep)}tasks${escape(sep)}`);
@@ -439,80 +435,4 @@ function labelOf(path: string): { label: string; kuroko: boolean } {
   if (path.startsWith(join(STATE_DIR) + sep) || path.startsWith("/private/tmp/") || path.startsWith("/tmp/") || path.startsWith("/private/var/folders/"))
     return { label: `${basename(path)} (temporary)`, kuroko: false };
   return { label: basename(path), kuroko: false };
-}
-
-// ── Portkey's own figures ───────────────────────────────────────────────────
-
-/** The range's start, as stats() works it out (for Portkey's query). */
-function rangeStart(range: UsageRange): number {
-  const now = Date.now();
-  if (range === "day") return startOfDay(now);
-  if (range === "week") return startOfDay(now) - 6 * DAY;
-  if (range === "month") return startOfDay(now) - 29 * DAY;
-  if (range === "quarter") return startOfDay(now) - 89 * DAY;
-  const since = (db.prepare("SELECT MIN(at) AS at FROM replies").get() as { at: string | null }).at;
-  return startOfDay(since ? Date.parse(since) : now);
-}
-
-/**
- * What Portkey says was spent in the range (its analytics API, cost in cents), with
- * the key Claude Code uses. A workspace key sees its workspace: everyone's use of it,
- * not only this Mac's. Throws Portkey's answer when the key may not read analytics.
- */
-export async function portkeySpend(range: UsageRange): Promise<PortkeySpend> {
-  const env = claudeEnv();
-  if (!isPortkey(env)) throw new Error("Claude Code isn't using Portkey.");
-  const headers = parseHeaders(env.ANTHROPIC_CUSTOM_HEADERS);
-  const keyHeader = Object.keys(headers).find((h) => h.toLowerCase() === "x-portkey-api-key");
-  const key = keyHeader ? headers[keyHeader] : env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
-  if (!key) throw new Error("No Portkey key found in Claude Code's settings.");
-  // Analytics live on Portkey's control plane (api.portkey.ai), even for a company that
-  // runs its own gateway: that gateway only forwards requests to a model provider (it
-  // answers "Passthrough target requires a provider"). A gateway with its own control
-  // plane is the fallback.
-  const base = env.ANTHROPIC_BASE_URL ?? "";
-  const cloud = "https://api.portkey.ai/v1";
-  const apis = /(^|\.)portkey\.ai$/i.test(hostOf(base)) || !base ? [cloud] : [cloud, `${new URL(base).origin}/v1`];
-  const q = new URLSearchParams({
-    time_of_generation_min: localIso(rangeStart(range)),
-    time_of_generation_max: localIso(Date.now()),
-  });
-  let api = cloud;
-  const get = (path: string, extra?: URLSearchParams) =>
-    fetchJson(`${api}/analytics/graphs/${path}?${q}${extra ? `&${extra}` : ""}`, { "x-portkey-api-key": key }, env) as Promise<{ summary?: { total?: number } }>;
-  let scope = "your Portkey workspace";
-  let read = (path: string) => get(path);
-  let firstError: unknown = null;
-  for (const a of apis) {
-    api = a;
-    try {
-      try {
-        await read("cost");
-      } catch (err) {
-        // An organisation (admin) key must say which workspaces: all of them.
-        if (!/workspace/i.test(String(err))) throw err;
-        scope = "every workspace in your Portkey organisation";
-        read = (path: string) => get(path, new URLSearchParams({ include_all_workspaces: "true" }));
-        await read("cost");
-      }
-      firstError = null;
-      break;
-    } catch (err) {
-      // Portkey's own answer says more than a gateway's: keep the first.
-      firstError ??= err;
-    }
-  }
-  if (firstError) throw firstError;
-  const [cost, tokens, requests] = await Promise.all([read("cost"), read("tokens"), read("requests")]);
-  const total = (r: { summary?: { total?: number } }) => (typeof r.summary?.total === "number" ? r.summary.total : Number(r.summary?.total) || 0);
-  return { cost: total(cost) / 100, tokens: total(tokens), requests: total(requests), scope };
-}
-
-/** An ISO time with this Mac's offset (Portkey wants one), e.g. 2026-12-05T14:20:31+11:00. */
-function localIso(t: number): string {
-  const d = new Date(t);
-  const off = -d.getTimezoneOffset();
-  const pad = (n: number) => String(Math.floor(Math.abs(n))).padStart(2, "0");
-  const local = new Date(t + off * 60_000).toISOString().slice(0, 19);
-  return `${local}${off >= 0 ? "+" : "-"}${pad(off / 60)}:${pad(off % 60)}`;
 }

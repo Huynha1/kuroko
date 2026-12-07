@@ -3,7 +3,7 @@ import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { usePlanLimits } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
-import type { ModelPrice, PortkeySpend, UsageRange, UsageStats, UsageTotals } from "@/types";
+import type { ModelPrice, UsageRange, UsageStats, UsageTotals } from "@/types";
 
 const RANGES: { id: UsageRange; label: string }[] = [
   { id: "day", label: "Today" },
@@ -55,7 +55,7 @@ const formatValue = (v: number, m: Metric) => (m === "cost" ? formatCost(v) : fo
 /**
  * Settings → Usage: Claude Code's use on this Mac (Kuroko's chats and the terminal),
  * read from its transcripts: cost (estimated at list prices) and tokens over time, per
- * model and per project; the plan's limits, or Portkey's own figures on a gateway.
+ * model and per project; and the plan's limits.
  */
 export function UsageSection() {
   const [range, setRange] = useState<UsageRange>(() => {
@@ -128,7 +128,7 @@ export function UsageSection() {
           )}
           <Tiles stats={stats} />
           <Chart stats={stats} metric={metric} />
-          <Limits stats={stats} range={range} />
+          <Limits stats={stats} />
           <Breakdown
             title="By model"
             rows={stats.models.map((m) => ({ key: m.model, label: m.model, dot: FAMILY_COLOR[familyOf(m.model)], t: m }))}
@@ -410,10 +410,9 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   );
 }
 
-/** The plan's 5-hour and weekly limits; on a gateway, what it says was spent instead. */
-function Limits({ stats, range }: { stats: UsageStats; range: UsageRange }) {
+/** The plan's 5-hour and weekly limits; on a gateway, a note that they don't apply. */
+function Limits({ stats }: { stats: UsageStats }) {
   const limits = usePlanLimits();
-  if (stats.gateway?.portkey) return <PortkeyCard range={range} />;
   if (stats.gateway) {
     return (
       <div className="rounded-lg border px-3 py-2.5 text-sm text-muted-foreground">
@@ -480,57 +479,6 @@ function LimitBar({ label, percent, resetsAt, windowMs }: { label: string; perce
         {/* How much of the window has gone by: using less than this is under pace. */}
         {pace && <div className="absolute -top-0.5 h-2.5 w-px bg-foreground/60" style={{ left: `${pace.elapsed * 100}%` }} />}
       </div>
-    </div>
-  );
-}
-
-function PortkeyCard({ range }: { range: UsageRange }) {
-  const [spend, setSpend] = useState<PortkeySpend | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => {
-    let cancelled = false;
-    setSpend(null);
-    setError(null);
-    daemon.portkeySpend(range).then(
-      (s) => !cancelled && setSpend(s),
-      (err) => !cancelled && setError(errorText(err)),
-    );
-    return () => {
-      cancelled = true;
-    };
-  }, [range]);
-  return (
-    <div className="rounded-lg border px-3 py-2.5">
-      <div className="mb-2 flex items-baseline text-xs">
-        <span className="font-medium">Portkey</span>
-        <span className="ml-auto text-muted-foreground">What Portkey billed{spend ? `, for ${spend.scope}` : ""}</span>
-      </div>
-      {error ? (
-        <p className="text-xs leading-relaxed text-muted-foreground">
-          Couldn't read Portkey's analytics with the key Claude Code uses: <span className="text-red-400">{error}</span>
-          <br />
-          The figures above are still right; their costs are list-price estimates.
-        </p>
-      ) : !spend ? (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground">
-          <Loader2 className="size-3.5 animate-spin" /> Asking Portkey…
-        </div>
-      ) : (
-        <div className="grid grid-cols-3 gap-3 text-sm">
-          <div>
-            <div className="text-xs text-muted-foreground">Cost</div>
-            <div className="font-medium tabular-nums">{formatCost(spend.cost)}</div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Tokens</div>
-            <div className="font-medium tabular-nums">{formatTokens(spend.tokens)}</div>
-          </div>
-          <div>
-            <div className="text-xs text-muted-foreground">Requests</div>
-            <div className="font-medium tabular-nums">{spend.requests.toLocaleString()}</div>
-          </div>
-        </div>
-      )}
     </div>
   );
 }

@@ -788,8 +788,6 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       else if (p.price) previewPrices.push({ model, price: p.price as { input: number; output: number } });
       return null;
     }
-    case "usage.portkey":
-      throw new Error("The gateway answered 403: {\"message\":\"You do not have enough permissions\"}");
     case "storage.usage": {
       const MB = 1048576;
       return new Promise((r) => setTimeout(r, 600)).then(() => ({

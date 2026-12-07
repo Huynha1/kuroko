@@ -1,5 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, PortkeySpend, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -46,7 +46,6 @@ export const daemon = {
   usageStats: (range: UsageRange) => request<UsageStats>("usage.stats", { range }),
   /** Your price for a model, or the model it counts as; neither clears it. */
   setModelPrice: (model: string, change: { mapTo?: string; price?: ModelPrice["price"] }) => request<null>("usage.setPrice", { model, ...change }),
-  portkeySpend: (range: UsageRange) => request<PortkeySpend>("usage.portkey", { range }),
   getTaskNotes: (taskId: string) => request<string>("tasks.notes.get", { taskId }),
   setTaskNotes: (taskId: string, content: string) => request<void>("tasks.notes.set", { taskId, content }),
   getProjectNotes: (projectId: string) => request<string>("projects.getNotes", { projectId }),

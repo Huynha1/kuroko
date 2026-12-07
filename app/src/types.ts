@@ -490,7 +490,7 @@ export interface UsageStats {
   /** The transcripts are still being read the first time: the figures will grow. */
   scanning: boolean;
   /** Where Claude Code sends its requests, when not to Anthropic directly. */
-  gateway: { host: string; portkey: boolean } | null;
+  gateway: { host: string } | null;
   pricesAsOf: string;
   /** Models with no price (all time), to set one or map them; most replies first. */
   unpriced: { model: string; replies: number }[];
@@ -498,15 +498,4 @@ export interface UsageStats {
   overrides: ModelPrice[];
   /** The models with a list price, to map to. */
   pricedModels: { id: string; name: string }[];
-}
-
-/** Portkey's own figures for the range (what's billed), from its analytics API. */
-export interface PortkeySpend {
-  /** Dollars. */
-  cost: number;
-  tokens: number;
-  requests: number;
-  /** For the whole workspace the key belongs to, not just this Mac. */
-  scope: string;
-  error?: undefined;
 }

@@ -160,7 +160,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "claude", label: "Agents at once", words: "limit cap parallel running saving tokens" },
   { section: "claude", label: "Compact chats at", words: "context compaction tokens window" },
   { section: "storage", label: "Storage", words: "disk space delete clean up worktrees" },
-  { section: "usage", label: "Usage", words: "cost spend tokens money price chart daily weekly monthly limits portkey budget" },
+  { section: "usage", label: "Usage", words: "cost spend tokens money price chart daily weekly monthly limits budget" },
   { section: "about", label: "Version", words: "about build" },
   { section: "about", label: "Daemon", words: "background process restart" },
   { section: "about", label: "Updates", words: "check update restart release" },
