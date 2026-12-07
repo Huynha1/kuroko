@@ -143,7 +143,10 @@ export function ChatView({
   const busy = status === "running" || status === "needs_approval" || status === "queued";
 
   const scroller = useRef<HTMLDivElement>(null);
-  const atBottom = useRef(true);
+  // Where you'd scrolled to, when you come back from another task (until Kuroko restarts).
+  const scrollKey = `${task.id}:${tabKey}`;
+  const atBottom = useRef(SCROLLS.get(scrollKey)?.bottom ?? true);
+  const restored = useRef(false);
   const [showJump, setShowJump] = useState(false);
   // The message box floats over the bottom of the timeline (which scrolls under it,
   // showing faintly through, as in T3 Code): the timeline keeps room for it.
@@ -171,8 +174,19 @@ export function ChatView({
   // Follow new output while scrolled to the bottom; leave the view alone otherwise.
   useLayoutEffect(() => {
     const el = scroller.current;
-    if (el && atBottom.current) el.scrollTop = el.scrollHeight;
-  }, [items, live, waiting.length, status]);
+    if (!el) return;
+    // Back to a chat you'd scrolled up in: where you were, once its messages are in.
+    if (!restored.current && loaded && items.length) {
+      restored.current = true;
+      const saved = SCROLLS.get(scrollKey);
+      if (saved && !saved.bottom) {
+        el.scrollTop = saved.top;
+        setShowJump(true);
+        return;
+      }
+    }
+    if (atBottom.current) el.scrollTop = el.scrollHeight;
+  }, [items, live, waiting.length, status, loaded]);
 
   // Stay at the bottom when the pane resizes (e.g. a link opens a browser pane beside the
   // chat): narrower text wraps taller, and the scroll position alone would leave the
@@ -217,6 +231,7 @@ export function ChatView({
     if (bottom || byUser) atBottom.current = bottom;
     else if (atBottom.current) el.scrollTop = el.scrollHeight; // moved by a resize: back down
     setShowJump(!atBottom.current);
+    if (restored.current) SCROLLS.set(scrollKey, { top: el.scrollTop, bottom: atBottom.current });
   };
   const jumpDown = () => {
     const el = scroller.current;
@@ -892,6 +907,9 @@ function ToolCard({
 }
 
 /** What a subagent's card needs from its chat: approvals waiting, and whether background work runs. */
+/** Each chat's scroll position (by task and chat tab), kept while Kuroko is open. */
+const SCROLLS = new Map<string, { top: number; bottom: boolean }>();
+
 export const SubagentContext = createContext<{ waiting: ApprovalRequest[]; backgroundActive: boolean; watch?: (toolUseId: string) => void; chatId?: string }>({ waiting: [], backgroundActive: false });
 
 const formatRunTime = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);

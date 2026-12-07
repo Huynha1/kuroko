@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -18,6 +18,7 @@ import { leaveAnimation, useLeaving } from "@/lib/leaving";
 import { chatWorkingSince, formatShort, useElapsed } from "@/lib/duration";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
+import { openUsage } from "@/components/UsageDialog";
 import { cn } from "@/lib/utils";
 import type { Connection } from "@/hooks/useDaemonState";
 import type { ApprovalRequest, Chat, Project, ProjectFilter, Repo, Selection, Task } from "@/types";
@@ -757,6 +758,14 @@ export function Sidebar({
         >
           <Settings className="size-4" />
         </button>
+        <button
+          onClick={openUsage}
+          title="Usage"
+          aria-label="Usage"
+          className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
+        >
+          <BarChart3 className="size-4" />
+        </button>
         <span className="flex-1" />
         <span className="flex min-w-0 items-center gap-1.5" title={connectionError ?? undefined}>
           <span
@@ -845,6 +854,9 @@ export function SidebarRail({
         <FolderPlus className="size-4" />
       </RailButton>
       <div className="flex-1" />
+      <RailButton title="Usage" onClick={openUsage}>
+        <BarChart3 className="size-4" />
+      </RailButton>
       <RailButton title="Settings (⌘,)" onClick={onSettings}>
         <Settings className="size-4" />
       </RailButton>

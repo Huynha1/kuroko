@@ -19,6 +19,7 @@ import { UpdateNotice } from "@/components/UpdateNotice";
 import { useOrderedProjects } from "@/lib/projectOrder";
 import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
+import { UsageDialog } from "@/components/UsageDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
 import type { ProjectFilter, Selection } from "@/types";
 import { daemon, errorText } from "@/lib/daemon";
@@ -442,6 +443,7 @@ export default function App() {
         )}
       </div>
 
+      <UsageDialog />
       <NewTaskDialog
         open={newTask !== null}
         onOpenChange={(o) => !o && setNewTask(null)}

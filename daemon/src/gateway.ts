@@ -94,6 +94,9 @@ function mappedModels(env: Record<string, string>): { id: string; name: string |
  * process as the model list is; throws the server's answer when it isn't OK.
  */
 export async function fetchJson(url: string, headers: Record<string, string>, env = claudeEnv()): Promise<unknown> {
+  // A proxy set in the shell's startup files (.zshrc) isn't in Kuroko's own environment:
+  // it starts from the Dock, not a terminal. Claude Code started from a terminal has it.
+  if (!proxyOf(env)) env = { ...(await shellProxy()), ...env };
   const body = proxyOf(env) ? await viaCurl(url, headers, env) : await viaNode(url, headers, env);
   try {
     return JSON.parse(body);
@@ -108,6 +111,30 @@ function viaNode(url: string, headers: Record<string, string>, env: Record<strin
       err ? reject(new Error(certHint(stderr.trim() || err.message, env))) : resolve(stdout),
     ),
   );
+}
+
+const PROXY_VARS = ["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"];
+let shellProxyRead: Promise<Record<string, string>> | null = null;
+
+/**
+ * The proxy settings the user's login shell sets up, read once (an interactive login
+ * shell, as the app reads its PATH). {} when there are none or the shell is too slow.
+ */
+function shellProxy(): Promise<Record<string, string>> {
+  shellProxyRead ??= new Promise((resolve) => {
+    const mark = "__KUROKO_PROXY__";
+    const lines = PROXY_VARS.map((v) => `printf '%s=%s\\n' ${v} "$${v}"`).join("; ");
+    execFile(process.env.SHELL || "/bin/zsh", ["-ilc", `printf '${mark}'; ${lines}; printf '${mark}'`], { timeout: 20_000 }, (_err, stdout) => {
+      const body = String(stdout ?? "").split(mark)[1] ?? "";
+      const out: Record<string, string> = {};
+      for (const line of body.split("\n")) {
+        const i = line.indexOf("=");
+        if (i > 0 && line.slice(i + 1).trim()) out[line.slice(0, i)] = line.slice(i + 1).trim();
+      }
+      resolve(out);
+    });
+  });
+  return shellProxyRead;
 }
 
 /** The proxy Claude Code would use (a work network's, e.g. http://localhost:3128), if any. */
