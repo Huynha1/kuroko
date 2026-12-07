@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.20 (2026-12-07)
+
 ### Fixed
 - **Settings → Usage**: on a network that only lets traffic out through a proxy (`HTTPS_PROXY`), Portkey's billed spend timed out. Kuroko now goes through the proxy, as Claude Code does.
 - The **New task** window (and other dialogs) grew past its own background when a repo's path was long.
