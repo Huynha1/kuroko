@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.22 (2026-12-07)
+
 ### Removed
 - **Settings → Usage**: the Portkey card (Portkey's billed spend). A gateway's key usually can't read Portkey's analytics, so it showed an error. Through a gateway, Usage shows its own figures and a note that plan limits don't apply.
 
