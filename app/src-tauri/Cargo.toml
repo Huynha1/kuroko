@@ -1,6 +1,6 @@
 [package]
 name = "kuroko"
-version = "0.1.17"
+version = "0.1.18"
 description = "Kuroko: run several Claude Code agents side by side"
 authors = ["Huynha1"]
 edition = "2024"

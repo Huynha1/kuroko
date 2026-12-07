@@ -7,6 +7,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.18 (2026-12-07)
+
 ### Changed
 - Kuroko's chats run **your installed Claude Code** (`claude`), which keeps itself up to date, instead of the copy built into Kuroko, so they get Claude Code's fixes and features as soon as your terminal does. Without one installed, or with one older than Kuroko's, they use Kuroko's own as before.
 - Kuroko's own Claude Code is now 2.1.337 (Claude Agent SDK 0.3.337), and every release from now on comes with the newest.
