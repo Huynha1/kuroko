@@ -7,6 +7,15 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.27 (2026-12-08)
+
+### Added
+- When a task that replied, needs you or stopped with an error is scrolled out of sight in the sidebar, the list's top or bottom edge glows in its colour (amber for needs you, red for an error, blue for a reply; the most pressing wins) and pulses. Click the glow to scroll to it.
+- With the sidebar hidden, a chat that replies (or needs you, or stops with an error) while you're elsewhere shows a card at the bottom left, by the slim rail: the task, and what happened. Clicking it brings the sidebar back and opens that task. Cards leave after a few seconds (not while you point at one), when the chat is read, or when the sidebar comes back; at most three at once.
+
+### Fixed
+- **Settings → Models** and **New chats start with** show the models chats really run on a Mac with an organisation's Claude Code profile (an MDM profile IT pushes, in `/Library/Managed Preferences`). Kuroko now reads it, after your own settings and `managed-settings.json`, as Claude Code does. A short name like `ANTHROPIC_MODEL=sonnet` is followed to the model it means, so Default shows Sonnet 5.5 and its ID ("via sonnet"). Settings the organisation sets are labelled **set by your organisation**, since your own settings can't change them; a managed auto-compact window is shown under **Compact chats at**. The default-model choices show the ID each runs, custom models too.
+
 ## v0.1.26 (2026-12-08)
 
 ### Added

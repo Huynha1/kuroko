@@ -9,6 +9,7 @@ import { SettingsView } from "@/components/SettingsView";
 import { listen } from "@tauri-apps/api/event";
 import { TaskWorkspace } from "@/components/TaskWorkspace";
 import { useUnreadWatcher } from "@/lib/unread";
+import { ReplyToasts } from "@/components/ReplyToasts";
 import { RepoView } from "@/components/RepoView";
 import { ProjectView } from "@/components/ProjectView";
 import { NewTaskDialog } from "@/components/NewTaskDialog";
@@ -490,6 +491,18 @@ export default function App() {
       />
       <CompleteTaskDialog tasks={tasks} repos={repos} onError={setError} />
       <UpdateNotice chats={chats} />
+      {/* The sidebar hidden: replies show as cards instead of its unread markers. */}
+      <ReplyToasts
+        active={sidebarCollapsed}
+        tasks={tasks}
+        chats={chats}
+        onOpen={(taskId) => {
+          if (sidebarRef.current?.isCollapsed()) toggleSidebar();
+          closeSettings();
+          reveal(tasks.find((t) => t.id === taskId)?.projectId ?? null);
+          openNew({ kind: "task", id: taskId });
+        }}
+      />
     </TooltipProvider>
   );
 }

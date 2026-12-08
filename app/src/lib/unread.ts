@@ -78,6 +78,13 @@ document.addEventListener("visibilitychange", clearSeen);
 
 // ── Noticing replies ─────────────────────────────────────────────────────────
 
+/** Told each time chats reply while you aren't looking (a reply, an error, a question), with those chats. */
+const freshListeners = new Set<(chats: Chat[]) => void>();
+export function onNewUnread(listener: (chats: Chat[]) => void): () => void {
+  freshListeners.add(listener);
+  return () => freshListeners.delete(listener);
+}
+
 /**
  * Watches every chat's status: one that stops working (a reply finished, an
  * error, or it needs approval) while you're not looking becomes unread, with a
@@ -91,19 +98,25 @@ export function useUnreadWatcher(chats: Chat[]) {
     last.current = now;
     if (!before) return; // first snapshot: nothing has changed yet
     let fresh = false;
+    const freshChats: Chat[] = [];
     for (const c of chats) {
       const was = before.get(c.id);
       const working = was === "running" || was === "queued";
       const stopped = c.status === "idle" || c.status === "error" || c.status === "needs_approval";
-      if (working && stopped && !c.terminal && !looking(c.id) && !unread.has(c.id)) {
-        unread = new Set(unread).add(c.id);
-        fresh = true;
+      if (working && stopped && !c.terminal && !looking(c.id)) {
+        // Every new reply is told about (a card with the sidebar hidden), even one already unread.
+        freshChats.push(c);
+        if (!unread.has(c.id)) {
+          unread = new Set(unread).add(c.id);
+          fresh = true;
+        }
       }
     }
     const gone = [...unread].filter((id) => !now.has(id));
     if (gone.length) unread = new Set([...unread].filter((id) => now.has(id)));
     if (fresh || gone.length) save();
     if (fresh) chime();
+    if (freshChats.length) for (const l of freshListeners) l(freshChats);
   }, [chats]);
 }
 

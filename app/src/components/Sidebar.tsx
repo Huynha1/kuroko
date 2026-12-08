@@ -9,6 +9,7 @@ import { moveProject, useProjectSort } from "@/lib/projectOrder";
 import { Button } from "@/components/ui/button";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { ScrollArea } from "@/components/ui/scroll-area";
+import { OffscreenGlow } from "@/components/OffscreenGlow";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
@@ -289,6 +290,9 @@ export function Sidebar({
   // away under the pointer, and settles back once you move to another task.
   const unread = useUnread();
   const unreadTasks = new Set(chats.filter((c) => unread.has(c.id)).map((c) => c.taskId));
+  // The list (for its edge glow), and what changes which rows want a look.
+  const listRoot = useRef<HTMLDivElement>(null);
+  const attnKey = tasks.map((t) => `${t.id}:${t.status}:${unreadTasks.has(t.id) ? 1 : 0}`).join(",");
   const openTaskId = selection?.kind === "task" ? selection.id : null;
   // Decided on the render the task opens, before anything marks it read.
   const held = useRef<{ open: string | null; top: boolean }>({ open: null, top: false });
@@ -334,9 +338,12 @@ export function Sidebar({
     const replied = isUnread && !wait && task.status !== "running" && task.status !== "queued";
     // Commands Claude left running (a dev server, a build): shown so you know something's going on.
     const commands = chats.filter((c) => c.taskId === task.id).flatMap((c) => (c.background ?? []).filter((b) => kindOf(b) !== "subagent"));
+    // What it wants from you, for the list's edge glow when it's scrolled out of sight.
+    const attn = wait ? "needs" : isUnread && task.status === "error" ? "error" : replied ? "replied" : undefined;
     return (
     <li
       key={task.id}
+      data-attn={attn}
       ref={leaving.has(task.id) ? leaveAnimation : undefined}
       // Only while the sidebar shows projects: drop it on one to move the task there.
       onPointerDown={(e) => startDrag(e, task)}
@@ -529,6 +536,9 @@ export function Sidebar({
         </div>
       )}
 
+      {/* The list, with a glow on its edge while a task that needs a look is scrolled out of sight. */}
+      <div ref={listRoot} className="relative flex min-h-0 flex-1 flex-col">
+      <OffscreenGlow root={listRoot} watch={attnKey} />
       <ScrollArea className="min-h-0 flex-1">
         <div className="flex flex-col gap-5 p-2">
           <section>
@@ -772,6 +782,7 @@ export function Sidebar({
           </section>
         </div>
       </ScrollArea>
+      </div>
 
       {/* Footer: settings, and the daemon's status, centred in the bar. */}
       <div className="flex h-[46px] shrink-0 items-center gap-2 border-t pr-3 pl-1.5 text-xs text-muted-foreground">

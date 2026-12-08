@@ -83,7 +83,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
                     key={m.value}
                     models={models}
                     model={m}
-                    runs={gw.result?.gateway ? gatewayIdOf(gw.result.mapping, m.value).id : null}
+                    runs={gw.result?.gateway ? gatewayIdOf(gw.result, m.value).id : null}
                     onDone={() => setEditing(null)}
                   />
                 )
@@ -97,7 +97,7 @@ export function ModelSettings({ models }: { models: ChatModel[] | null }) {
                   last={i === list.length - 1}
                   reorder={section !== "hidden" && !q}
                   onEdit={() => setEditing(m.value)}
-                  onGateway={gw.result?.gateway ? gatewayIdOf(gw.result.mapping, m.value) : null}
+                  onGateway={gw.result?.gateway ? gatewayIdOf(gw.result, m.value) : null}
                   pop={starred === m.value}
                   onStar={() => {
                     setStarred(state.favorites.has(m.value) ? null : m.value);
@@ -172,7 +172,7 @@ function ModelRow({
       {onGateway?.id ? (
         <span
           className="min-w-0 truncate font-mono text-[11px] text-muted-foreground select-text"
-          title={`Runs ${onGateway.id} on the gateway\n(${onGateway.setting}${onGateway.inherited ? ", same as Opus" : ""})`}
+          title={`Runs ${onGateway.id} on the gateway\n(${onGateway.setting}${onGateway.via ? ` = ${onGateway.via}` : ""}${onGateway.inherited ? ", same as Opus" : ""}${onGateway.managed ? ", set by your organisation" : ""})`}
         >
           {onGateway.id}
         </span>
@@ -185,6 +185,15 @@ function ModelRow({
         )
       )}
       {onGateway?.inherited && <span className="shrink-0 text-[10px] text-muted-foreground">same as Opus</span>}
+      {onGateway?.via && <span className="shrink-0 text-[10px] text-muted-foreground">via {onGateway.via}</span>}
+      {onGateway?.managed && (
+        <span
+          className="shrink-0 rounded bg-violet-500/10 px-1.5 text-[10px] text-violet-300"
+          title={`${onGateway.setting} is set by your organisation (a managed Claude Code profile on this Mac), so ~/.claude/settings.json can't change it.`}
+        >
+          set by your organisation
+        </span>
+      )}
       {onGateway && !onGateway.id && on && !m.custom && (
         <span
           className="shrink-0 rounded bg-amber-500/10 px-1.5 text-[10px] text-amber-400/90"
@@ -347,13 +356,24 @@ interface GatewayId {
   setting: string;
   /** Default with no setting of its own runs what Opus does. */
   inherited: boolean;
+  /** The setting names a short name ("sonnet"), followed to the model it means. */
+  via: string | null;
+  /** Set by the organisation (managed settings or an MDM profile): the user's own doesn't apply. */
+  managed: boolean;
 }
 
-function gatewayIdOf(mapping: Record<string, string>, value: string): GatewayId {
+export function gatewayIdOf(result: GatewayModels, value: string): GatewayId {
+  const { mapping } = result;
   const setting = settingFor(value);
   const own = mapping[setting];
   const id = own ?? (value === "default" ? mapping[settingFor("opus")] : undefined) ?? null;
-  return { id, setting, inherited: value === "default" && !own && !!id };
+  return {
+    id,
+    setting,
+    inherited: value === "default" && !own && !!id,
+    via: result.aliases?.[setting] ?? null,
+    managed: !!result.managed?.includes(setting),
+  };
 }
 
 /** "api.portkey.ai" → "Portkey"; any other host as it is. */

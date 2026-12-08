@@ -12,9 +12,9 @@ import { setStatusLine, useStatusLine } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
 import { LINK_TARGETS, setLinkTarget, useLinkTarget, type LinkTarget } from "@/lib/links";
 import { usePickerModels } from "@/lib/modelList";
-import { ModelSettings } from "@/components/ModelSettings";
+import { ModelSettings, gatewayIdOf } from "@/components/ModelSettings";
 import { daemon, errorText } from "@/lib/daemon";
-import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort } from "@/types";
+import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort, GatewayModels } from "@/types";
 import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls";
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
@@ -785,6 +785,19 @@ function ModelsSection() {
 function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSettings; account: ClaudeAccount | null }) {
   const [error, setError] = useState<string | null>(null);
   const [models, setModels] = useState<ChatModel[] | null>(null);
+  // Through a gateway: the ID each choice runs (what a short name like "opus" resolves to on
+  // this Mac, an organisation's profile included), and what the organisation sets.
+  const [gateway, setGateway] = useState<GatewayModels | null>(null);
+  useEffect(() => {
+    let cancelled = false;
+    daemon
+      .gatewayModels()
+      .then((g) => !cancelled && setGateway(g))
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   useEffect(() => {
     let cancelled = false;
     daemon
@@ -804,9 +817,17 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
   const model = agentSettings.defaultModel ?? "default";
   const current = models?.find((m) => m.value === model) ?? models?.[0];
   const pickerModels = usePickerModels(models, model);
+  /** A choice's name, with the model it runs on the gateway ("Default · Sonnet 5.5 (claude-sonnet-5-5)"). */
+  const labelOf = (value: string, name: string) => {
+    // A custom model's value is the gateway's ID itself.
+    const id = gateway?.gateway ? (gatewayIdOf(gateway, value).id ?? (/[/@]/.test(value) ? value : null)) : null;
+    if (!id) return name;
+    const short = id.replace(/^@[^/]+\//, "").replace(/^(us|eu|apac|global)\.anthropic\./, "");
+    return value === "default" ? `${name} · ${modelName(id)} (${short})` : `${name} (${short})`;
+  };
   const modelOptions: [string, string][] = pickerModels?.length
-    ? pickerModels.map((m) => [m.value, m.value === "default" ? "Default" : m.displayName])
-    : [["default", "Default"]];
+    ? pickerModels.map((m) => [m.value, labelOf(m.value, m.value === "default" ? "Default" : m.displayName)])
+    : [["default", labelOf("default", "Default")]];
   if (!modelOptions.some(([v]) => v === model)) modelOptions.push([model, modelName(model)]);
   const sideModel = agentSettings.sideModel ?? "default";
   const sideOptions = [...modelOptions];
@@ -909,6 +930,12 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
           options={COMPACT_OPTIONS}
           onChange={(v) => save({ compactAt: v === "default" ? null : Number(v) })}
         />
+        {gateway?.managedCompactWindow != null && (
+          <p className="px-3 py-2.5 text-xs leading-relaxed text-violet-300">
+            Your organisation sets this for Claude Code on this Mac: chats compact at{" "}
+            {gateway.managedCompactWindow.toLocaleString()} tokens, whatever is picked here.
+          </p>
+        )}
         <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
           Every reply re-reads the whole conversation, so a long chat uses more of your plan with each message. Opus has a
           1M-token window and by default compacts only near 970k. Compacting sooner (Claude summarises the conversation and

@@ -10,32 +10,94 @@
 // a work network that inspects HTTPS signs it with a certificate the company adds
 // to the Mac's keychain, which Node otherwise doesn't read.
 
-import { execFile } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { homedir } from "node:os";
+import { execFile, execFileSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { GatewayModels } from "./protocol.ts";
 
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 
-/** Claude Code's env: the settings file's "env" over this process's environment. */
-/** An organisation's settings for Claude Code on this Mac (IT puts them there). They win over the user's own. */
+/**
+ * Settings an organisation puts on this Mac for Claude Code, which win over the user's own:
+ * managed-settings.json, then an MDM profile IT pushes (a plist; the per-user copy if there is
+ * one, else the machine's). Claude Code applies them in that order over ~/.claude/settings.json.
+ */
 const MANAGED_SETTINGS = "/Library/Application Support/ClaudeCode/managed-settings.json";
+const MDM_PLIST = "com.anthropic.claudecode.plist";
 
+type SettingsFile = { env?: Record<string, unknown>; autoCompactWindow?: unknown };
+
+function readJson(file: string): SettingsFile | null {
+  try {
+    return JSON.parse(readFileSync(file, "utf8")) as SettingsFile;
+  } catch {
+    return null; // no such file, or not JSON
+  }
+}
+
+/** The MDM profile's settings, read as JSON through plutil (null: none, or unreadable). */
+function readMdm(): SettingsFile | null {
+  const dir = "/Library/Managed Preferences";
+  let user = "";
+  try {
+    user = userInfo().username;
+  } catch {
+    // no user name: the machine's profile only
+  }
+  for (const file of [user && join(dir, user, MDM_PLIST), join(dir, MDM_PLIST)]) {
+    // There, but unreadable: treated as no profile.
+    if (file && existsSync(file)) return readPlist(file);
+  }
+  return null;
+}
+
+/** A plist's contents as JSON (null: unreadable). */
+export function readPlist(file: string): SettingsFile | null {
+  try {
+    return JSON.parse(execFileSync("/usr/bin/plutil", ["-convert", "json", "-o", "-", file], { encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] })) as SettingsFile;
+  } catch {
+    return null;
+  }
+}
+
+/** Read at most every 30s (every chat and title reads the env). */
+let managedCache: { at: number; files: SettingsFile[] } | null = null;
+function managedFiles(): SettingsFile[] {
+  if (managedCache && Date.now() - managedCache.at < 30_000) return managedCache.files;
+  const files = [readJson(MANAGED_SETTINGS), readMdm()].filter((f): f is SettingsFile => !!f);
+  managedCache = { at: Date.now(), files };
+  return files;
+}
+
+const strings = (env: Record<string, unknown> | undefined) =>
+  Object.entries(env ?? {}).filter((e): e is [string, string] => typeof e[1] === "string");
+
+/** Claude Code's env: this process's, then ~/.claude/settings.json's "env", then the organisation's over both. */
 export function claudeEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (typeof v === "string") env[k] = v;
-  // Yours, then the managed ones over them, as Claude Code applies them: a work Mac's
-  // managed settings can name the models (ANTHROPIC_MODEL…), and they're what runs.
-  for (const file of [join(CLAUDE_DIR, "settings.json"), MANAGED_SETTINGS]) {
-    try {
-      const s = JSON.parse(readFileSync(file, "utf8")) as { env?: Record<string, unknown> };
-      for (const [k, v] of Object.entries(s.env ?? {})) if (typeof v === "string") env[k] = v;
-    } catch {
-      // no such file
-    }
-  }
+  for (const [k, v] of strings(readJson(join(CLAUDE_DIR, "settings.json"))?.env)) env[k] = v;
+  for (const f of managedFiles()) for (const [k, v] of strings(f.env)) env[k] = v;
   return env;
+}
+
+/** What the organisation sets: which env settings, and its auto-compact window, if any. */
+export function managedSettings(): { keys: string[]; autoCompactWindow: number | null } {
+  const keys = new Set<string>();
+  let autoCompactWindow: number | null = null;
+  for (const f of managedFiles()) {
+    for (const [k] of strings(f.env)) keys.add(k);
+    if (typeof f.autoCompactWindow === "number") autoCompactWindow = f.autoCompactWindow;
+  }
+  return { keys: [...keys], autoCompactWindow };
+}
+
+/** An alias ("sonnet", "opus[1m]") in ANTHROPIC_MODEL as the model its ANTHROPIC_DEFAULT_<NAME>_MODEL names. */
+export function resolveModelAlias(value: string, env: Record<string, string>): { id: string; alias: string | null } {
+  const m = /^(opus|sonnet|haiku|fable|mythos)(\[1m\])?$/i.exec(value.trim());
+  const target = m && env[`ANTHROPIC_DEFAULT_${m[1].toUpperCase()}_MODEL`]?.trim();
+  return target ? { id: target, alias: value.trim() } : { id: value, alias: null };
 }
 
 /** "Name: value" lines (ANTHROPIC_CUSTOM_HEADERS) as headers. */
@@ -98,13 +160,24 @@ function mappedModels(env: Record<string, string>): { id: string; name: string |
 
 export async function gatewayModels(): Promise<GatewayModels> {
   const env = claudeEnv();
+  const managed = managedSettings();
   const base = env.ANTHROPIC_BASE_URL?.trim();
-  if (!base) return { gateway: null, models: [], mapping: {} };
-  const mapped = mappedModels(env);
+  if (!base) return { gateway: null, models: [], mapping: {}, managed: managed.keys, managedCompactWindow: managed.autoCompactWindow };
   // Every model setting there is: ANTHROPIC_MODEL, ANTHROPIC_SMALL_FAST_MODEL, ANTHROPIC_DEFAULT_<NAME>_MODEL.
-  const mapping = Object.fromEntries(
+  const mapping: Record<string, string> = Object.fromEntries(
     Object.entries(env).filter(([k, v]) => /^ANTHROPIC_(MODEL|SMALL_FAST_MODEL|DEFAULT_[A-Z0-9]+_MODEL)$/.test(k) && v.trim()).map(([k, v]) => [k, v.trim()]),
   );
+  // ANTHROPIC_MODEL=sonnet is the short name: Default runs what Sonnet's setting names.
+  const aliases: Record<string, string> = {};
+  if (mapping.ANTHROPIC_MODEL) {
+    const r = resolveModelAlias(mapping.ANTHROPIC_MODEL, env);
+    if (r.alias) {
+      aliases.ANTHROPIC_MODEL = r.alias;
+      mapping.ANTHROPIC_MODEL = r.id;
+    }
+  }
+  const mapped = mappedModels({ ...env, ...mapping });
+  const extra = { aliases, managed: managed.keys, managedCompactWindow: managed.autoCompactWindow };
   const key = env.ANTHROPIC_AUTH_TOKEN || env.ANTHROPIC_API_KEY;
   // Portkey's routing headers (which provider, config or virtual key) would send the
   // request on to that provider, and Bedrock has no model list (it answers 500).
@@ -138,7 +211,7 @@ export async function gatewayModels(): Promise<GatewayModels> {
     );
   } catch (err) {
     // The gateway won't list its models: still offer the ones the settings name.
-    if (mapped.length) return { gateway: host, models: mapped, mapping, error: err instanceof Error ? err.message : String(err) };
+    if (mapped.length) return { gateway: host, models: mapped, mapping, ...extra, error: err instanceof Error ? err.message : String(err) };
     throw err;
   }
   let json: unknown;
@@ -159,5 +232,5 @@ export async function gatewayModels(): Promise<GatewayModels> {
     })
     .filter((m): m is { id: string; name: string | null } => !!m);
   // Plus any the settings name that the gateway didn't list.
-  return { gateway: host, models: [...models, ...mapped.filter((m) => !models.some((x) => x.id === m.id))], mapping };
+  return { gateway: host, models: [...models, ...mapped.filter((m) => !models.some((x) => x.id === m.id))], mapping, ...extra };
 }

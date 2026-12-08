@@ -346,6 +346,22 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return [`${p.q}`, `${p.q} tutorial`, `${p.q} vs`, `${p.q} github`].map(String);
     case "claude.gatewayModels":
       // As Portkey lists Bedrock models on the work Mac (localhost:1420/?empty has none).
+      // ?mdm: as on a Mac with the organisation's Claude Code profile (Default given as "sonnet").
+      if (new URLSearchParams(location.search).has("mdm"))
+        return {
+          gateway: "portkey.aipe.cba",
+          models: [{ id: "@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]", name: null }],
+          mapping: {
+            ANTHROPIC_MODEL: "@bedrock-eus1/us.anthropic.claude-sonnet-5-5",
+            ANTHROPIC_DEFAULT_OPUS_MODEL: "@bedrock-eus1/us.anthropic.claude-opus-5-5",
+            ANTHROPIC_DEFAULT_SONNET_MODEL: "@bedrock-eus1/us.anthropic.claude-sonnet-5-5",
+            ANTHROPIC_DEFAULT_HAIKU_MODEL: "@bedrock-eus1/us.anthropic.claude-haiku-5-5",
+            ANTHROPIC_SMALL_FAST_MODEL: "@bedrock-eus1/us.anthropic.claude-haiku-5-5",
+          },
+          aliases: { ANTHROPIC_MODEL: "sonnet" },
+          managed: ["ANTHROPIC_MODEL", "ANTHROPIC_DEFAULT_OPUS_MODEL", "ANTHROPIC_DEFAULT_SONNET_MODEL", "ANTHROPIC_DEFAULT_HAIKU_MODEL"],
+          managedCompactWindow: 400000,
+        };
       return new URLSearchParams(location.search).has("empty")
         ? { gateway: null, models: [], mapping: {} }
         : {

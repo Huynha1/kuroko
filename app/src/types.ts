@@ -209,6 +209,12 @@ export interface GatewayModels {
   error?: string;
   /** Claude Code's model settings (ANTHROPIC_DEFAULT_OPUS_MODEL…) → the gateway model each one names. */
   mapping: Record<string, string>;
+  /** A setting given as a short name (ANTHROPIC_MODEL=sonnet), resolved in `mapping`: the name it was given as. */
+  aliases?: Record<string, string>;
+  /** Env settings the organisation sets (managed settings or an MDM profile): the user's own don't apply. */
+  managed?: string[];
+  /** The organisation's auto-compact window (tokens), which Kuroko's own setting can't change. */
+  managedCompactWindow?: number | null;
 }
 
 export interface ChatModel {
