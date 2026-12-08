@@ -118,6 +118,10 @@ export const daemon = {
   vaultSearch: (query: string) => request<{ name: string; path: string; folder: string }[]>("docs.search", { query }),
   /** Every skill outside a project, with where it comes from (Settings → Skills). */
   skillsList: () => request<SkillInfo[]>("skills.list"),
+  /** The files in a skill (its folder's, SKILL.md first). */
+  skillFiles: (path: string) => request<{ rel: string; size: number }[]>("skills.files", { path }),
+  /** One of a skill's files as text; null when it's binary or too big to show. */
+  skillReadFile: (path: string, rel: string) => request<string | null>("skills.readFile", { path, rel }),
   /** Moves one of your own skills, or a repo's (repoId), to the Trash. */
   skillRemove: (name: string, repoId?: string | null) => request<void>("skills.remove", { name, repoId: repoId ?? null }),
   /** Uninstalls a plugin, with all its skills (`claude plugin uninstall`). */

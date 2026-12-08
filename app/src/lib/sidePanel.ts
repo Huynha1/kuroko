@@ -87,15 +87,20 @@ export function usePanel(taskId: string): PanelState {
   );
 }
 
+/** The last tab opened from each tab's links, so the next goes after it. */
+const lastOpened = new Map<string, string>();
+
 /**
  * Opens a tab of this kind. Changes, Files, Notes and Agents are one each (shown
  * again if open); side chats, terminals and browsers can be several: `fresh` opens
  * another (a terminal needs its `session`; a browser starts at `url`, blank by default).
+ * `after`: the tab it was opened from (a link in a browser tab), placed after it and the
+ * tabs already opened from it, as a browser does.
  */
 export function openSideTab(
   taskId: string,
   kind: SideKind,
-  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; background?: boolean } = {},
+  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; background?: boolean; after?: string } = {},
 ): string {
   const p = panelOf(taskId);
   const existing =
@@ -114,9 +119,18 @@ export function openSideTab(
   if (kind === "terminal") tab.session = opts.session;
   if (kind === "browser") tab.url = opts.url ?? "";
   if (kind === "doc") tab.doc = opts.doc ?? "";
+  const tabs = [...p.tabs];
+  let at = tabs.length;
+  if (opts.after) {
+    const from = tabs.findIndex((t) => t.id === opts.after);
+    const last = tabs.findIndex((t) => t.id === lastOpened.get(opts.after!));
+    if (from >= 0) at = (last > from ? last : from) + 1;
+    lastOpened.set(opts.after, tab.id);
+  }
+  tabs.splice(at, 0, tab);
   // In the background (⌘-click on a link): added without switching to it.
-  if (opts.background) setPanel(taskId, { ...p, tabs: [...p.tabs, tab], active: p.active ?? tab.id });
-  else setPanel(taskId, { ...p, open: true, tabs: [...p.tabs, tab], active: tab.id });
+  if (opts.background) setPanel(taskId, { ...p, tabs, active: p.active ?? tab.id });
+  else setPanel(taskId, { ...p, open: true, tabs, active: tab.id });
   return tab.id;
 }
 

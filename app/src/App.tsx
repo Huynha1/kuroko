@@ -240,6 +240,17 @@ export default function App() {
     );
   };
 
+  // Other parts of the app can open a task (e.g. Settings → Skills, after asking Claude to change one).
+  useEffect(() => {
+    const onOpen = (e: Event) => {
+      closeSettings();
+      reveal(null);
+      openNew({ kind: "task", id: (e as CustomEvent<string>).detail });
+    };
+    window.addEventListener("ao:open-task", onOpen);
+    return () => window.removeEventListener("ao:open-task", onOpen);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Other parts of the app can open a settings section (e.g. the chat's status line).
   useEffect(() => {
     const onOpen = (e: Event) => showSettings((e as CustomEvent<string>).detail);

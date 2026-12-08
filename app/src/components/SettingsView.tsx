@@ -50,7 +50,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: stri
   { id: "about", label: "About", icon: Info, group: "Kuroko" },
 ];
 
-/** Every shortcut in the app, grouped. Keep in sync with the handlers (App.tsx, TaskWorkspace.tsx, browser.rs). */
+/** Every shortcut in the app, grouped. Keep in sync with the handlers (App.tsx, TaskWorkspace.tsx, browser.rs, TerminalView.tsx, markdownText.ts). */
 const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
   {
     group: "General",
@@ -109,17 +109,41 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     ],
   },
   {
+    group: "Formatting",
+    items: [
+      ["⌘B  ⌘I", "Bold / italic (in the message box, with formatting turned on)"],
+      ["⌘E", "Inline code"],
+      ["⌘⇧X", "Strikethrough"],
+      ["⌘⇧K", "Link"],
+    ],
+  },
+  {
+    group: "Terminal",
+    items: [
+      ["⌘←  ⌘→", "Start / end of the line"],
+      ["⌥←  ⌥→", "Back / forward a word"],
+      ["⌘⌫", "Delete to the start of the line"],
+      ["⌥⌫", "Delete the word before the cursor"],
+      ["Drag", "Select text and copy it (double-click: a word, triple-click: a line)"],
+      ["⌘-click", "Open a link"],
+    ],
+  },
+  {
     group: "Browser tabs",
     items: [
       ["⌘⇧B", "New browser tab, in the side panel"],
       ["⌘L", "Go to the address bar"],
       ["⌘R", "Reload the page"],
+      ["⌘[  ⌘]", "Back / forward"],
+      ["⌘-click", "On a link: open it in a new tab in the background (middle-click too)"],
+      ["⌘⇧-click", "On a link: open it in a new tab and go to it"],
     ],
   },
   {
     group: "Mouse",
     items: [
       ["Right-click", "Actions for a task, project heading or repo"],
+      ["Middle-click", "On a tab: close it"],
       ["⌥-click", "In the project filter: show only that project"],
       ["Double-click", "The empty part of a terminal bar: hide or show the terminals (like ⌘J)"],
     ],

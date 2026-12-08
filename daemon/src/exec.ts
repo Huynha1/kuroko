@@ -44,6 +44,11 @@ export async function tmux(...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+/** Re-reads tmux.conf into a tmux server that's already running (one from before an update keeps its old settings). */
+export async function tmuxReloadConfig() {
+  await tmux("source-file", TMUX_CONF).catch(() => {}); // no server yet: it reads the file when it starts
+}
+
 /** A terminal session for a task, its shell in the task's folder. */
 export async function tmuxNewSession(session: string, folder: string, port: number) {
   // A shell started in a folder that isn't there starts lost ("getcwd: cannot access parent directories").

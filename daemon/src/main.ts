@@ -110,6 +110,7 @@ const server = createServer((socket) => {
 server.listen(SOCKET_PATH, () => {
   writeFileSync(PID_PATH, String(process.pid));
   log(`listening on ${SOCKET_PATH} (pid ${process.pid})`);
+  void exec.tmuxReloadConfig();
   // Settings → Usage: Claude Code's transcripts read in the background, so the page opens with them.
   setTimeout(() => void usageStats.refresh(), 15_000).unref();
 });
@@ -392,6 +393,12 @@ async function handle(req: Request): Promise<unknown> {
 
     case "skills.list":
       return skills.list();
+
+    case "skills.files":
+      return skills.files(str(p, "path"));
+
+    case "skills.readFile":
+      return skills.readFile(str(p, "path"), str(p, "rel"));
 
     case "skills.remove":
       await skills.remove(str(p, "name"), typeof p.repoId === "string" ? p.repoId : null);

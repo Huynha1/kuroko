@@ -7,6 +7,24 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.23 (2026-12-08)
+
+### Added
+- **Settings → Skills**: open a skill to read it: its SKILL.md (rendered) and every other file in its folder. For your own skills and a repository's, ask Claude to change it from there: that starts a new chat with your request and takes you to it.
+- **Usage**: the chart can be a line graph (one line per model, easier to read a trend over 30 or 90 days). Switch between Bars and Line above it; it remembers your choice.
+- Middle-click a task's terminal or browser tab to close it, as the side panel's tabs already did. The chat tab stays put, as it has no close button.
+- Browser tabs go back and forward with ⌘[ and ⌘], from the page or its toolbar.
+- Terminal text keys work as on a Mac: ⌘←/⌘→ jump to the start or end of the line, ⌥←/⌥→ move by word, ⌘⌫ and ⌥⌫ delete to the line start or a word.
+- Links in the browser open as in a normal browser: ⌘-click or middle-click opens a new tab in the background (next to the page it came from), ⌘⇧-click opens it and switches to it, and links meant for a new window (`target="_blank"`) open a tab instead of doing nothing.
+- Browser tabs show the site's own icon (in the task's tabs, the side panel and their tab lists), with the globe until it has one.
+
+### Fixed
+- **Usage**: switching between Cost and Tokens no longer makes the chart jump. Bars or lines glide to their new heights while the axis fades into its new units.
+- **Settings → Keyboard shortcuts** lists every shortcut: the terminal's text keys, copying and ⌘-click on links, the message box's formatting keys, and ⌘-click and ⌘⇧-click on links in browser tabs.
+- Selecting text in a terminal (drag, or double-click a word, triple-click a line) now copies it to the clipboard, ready to paste anywhere. It stays highlighted after you let go.
+- Outside full screen, a browser page could draw a title bar's height too high after loading, covering its toolbar (back, forward, address bar) until you went full screen. WebKit was making room for the window's title bar, which a browser tab never sits under; it no longer does.
+- The **Usage** window opens smoothly: it rises at its full size and draws the figures once it's in place, rather than pausing on the way up and then growing. Reopened, it shows the last figures straight away while it reads them again.
+
 ## v0.1.22 (2026-12-07)
 
 ### Removed

@@ -114,8 +114,20 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       }
     })();
 
-    const input = term.onData((data) => {
+    const write = (data: string) => {
       if (ptyId !== null) void invoke("pty_write", { id: ptyId, data });
+    };
+    const input = term.onData(write);
+    // Mac text keys, as in Terminal and iTerm: xterm sends nothing for ⌘ keys, and ⌥ arrows
+    // as codes shells don't read as word moves.
+    term.attachCustomKeyEventHandler((e) => {
+      const seq = macTextKey(e);
+      if (seq === undefined) return true;
+      if (e.type === "keydown") {
+        e.preventDefault();
+        write(seq);
+      }
+      return false;
     });
 
     // Refit when the tab is resized, shown or split. Wait a frame so the layout
@@ -163,6 +175,26 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       <div ref={containerRef} className="h-full w-full overflow-hidden" />
     </div>
   );
+}
+
+/**
+ * What a Mac text-editing key sends to the shell (readline and zsh's emacs keys, which
+ * Claude Code reads too), or undefined to leave the key to xterm.
+ * ⌘←/⌘→ line start/end, ⌘⌫ delete to line start, ⌥←/⌥→ word back/forward, ⌥⌫ delete word.
+ */
+function macTextKey(e: KeyboardEvent): string | undefined {
+  if (e.ctrlKey || e.shiftKey) return undefined;
+  if (e.metaKey && !e.altKey) {
+    if (e.key === "ArrowLeft") return "\x01";
+    if (e.key === "ArrowRight") return "\x05";
+    if (e.key === "Backspace") return "\x15";
+  }
+  if (e.altKey && !e.metaKey) {
+    if (e.key === "ArrowLeft") return "\x1bb";
+    if (e.key === "ArrowRight") return "\x1bf";
+    if (e.key === "Backspace") return "\x17";
+  }
+  return undefined;
 }
 
 /**

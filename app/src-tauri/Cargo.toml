@@ -1,6 +1,6 @@
 [package]
 name = "kuroko"
-version = "0.1.22"
+version = "0.1.23"
 description = "Kuroko: run several Claude Code agents side by side"
 authors = ["Huynha1"]
 edition = "2024"
@@ -28,6 +28,13 @@ tauri-plugin-dialog = "2"
 portable-pty = "0.9.0"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+
+# Placing browser pages exactly (browser.rs): converting a position between macOS views.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", features = ["NSView", "NSResponder", "NSWindow", "objc2-core-foundation"] }
+objc2-core-foundation = { version = "0.3", features = ["CFCGTypes"] }
+objc2-foundation = { version = "0.3", features = ["NSGeometry"] }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

@@ -71,6 +71,7 @@ type BrowserEvent =
   | { kind: "title"; id: string; title: string }
   | { kind: "key"; id: string; code: string; shift: boolean; alt: boolean }
   | { kind: "focus"; id: string }
+  | { kind: "open"; id: string; url: string; background: boolean }
   | { kind: "find"; id: string; count: number; index: number };
 
 // Anything the app draws that could overlap a native page: dialogs, menus,
@@ -104,6 +105,7 @@ export function BrowserView({
   onNavigate,
   onTitle,
   onPageFocus,
+  onOpenTab,
 }: {
   /** Page zoom (1 = 100%), ⌘+ / ⌘−. */
   zoom?: number;
@@ -116,6 +118,8 @@ export function BrowserView({
   onTitle: (title: string) => void;
   /** The page itself got focus (a click inside it), so its pane is the focused one. */
   onPageFocus: () => void;
+  /** A link to open in a new tab: ⌘-click or middle-click (in the background), ⌘⇧-click, target="_blank". */
+  onOpenTab?: (url: string, background: boolean) => void;
 }) {
   // ⌘F: find on the page (browser.rs runs window.find in it and reports the matches).
   const [findOpen, closeFind, findNonce] = useFindRequest(`browser:${browserId}`);
@@ -235,8 +239,8 @@ export function BrowserView({
   const instance = useRef("");
 
   // Latest values for the long-lived effects below.
-  const live = useRef({ reach, target, onNavigate, onTitle, onPageFocus });
-  live.current = { reach, target, onNavigate, onTitle, onPageFocus };
+  const live = useRef({ reach, target, onNavigate, onTitle, onPageFocus, onOpenTab });
+  live.current = { reach, target, onNavigate, onTitle, onPageFocus, onOpenTab };
 
   useEffect(() => {
     if (document.activeElement !== addressRef.current) setAddress(pageUrl);
@@ -314,6 +318,9 @@ export function BrowserView({
     if (!isNative()) return;
     let raf = 0;
     let lastBounds = "";
+    // When the bounds last changed, and whether they've been sent again since they settled.
+    let changedAt = 0;
+    let settled = true;
     let lastVisible: boolean | null = null;
     let lastId = "";
     const tick = () => {
@@ -338,9 +345,18 @@ export function BrowserView({
         !coveredByOverlay(r);
       if (visible) {
         const bounds = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+        const place = () => void invoke("browser_set_bounds", { id: instance.current, x: r.left, y: r.top, width: r.width, height: r.height });
         if (bounds !== lastBounds) {
           lastBounds = bounds;
-          void invoke("browser_set_bounds", { id: instance.current, x: r.left, y: r.top, width: r.width, height: r.height });
+          changedAt = performance.now();
+          settled = false;
+          place();
+        } else if (!settled && performance.now() - changedAt > 150) {
+          // Sent again once it stops moving: while a window or panel resizes, several are in
+          // flight at once and can land out of order, leaving the page where an older one put
+          // it (over the toolbar, say), with nothing left to correct it.
+          settled = true;
+          place();
         }
       }
       if (visible !== lastVisible) {
@@ -378,6 +394,8 @@ export function BrowserView({
         }
       } else if (e.kind === "find") {
         setFound({ count: e.count, index: e.index >= 0 ? e.index : null });
+      } else if (e.kind === "open") {
+        live.current.onOpenTab?.(e.url, e.background);
       } else if (e.kind === "focus") {
         live.current.onPageFocus();
       } else if (e.kind === "key") {
@@ -386,6 +404,8 @@ export function BrowserView({
           addressRef.current?.focus();
         } else if (e.code === "KeyR") {
           void invoke("browser_history", { id: instance.current, action: "reload" });
+        } else if ((e.code === "BracketLeft" || e.code === "BracketRight") && !e.shift) {
+          void invoke("browser_history", { id: instance.current, action: e.code === "BracketLeft" ? "back" : "forward" });
         } else {
           // Hand it to the app's shortcut handler as if pressed outside the page.
           window.dispatchEvent(
@@ -451,11 +471,20 @@ export function BrowserView({
 
   return (
     <div className="flex h-full flex-col bg-background">
-      <div className="flex h-9 shrink-0 items-center gap-1 border-b px-2">
-        <NavButton title="Back" disabled={!isNative() || !hasPage} onClick={() => history("back")}>
+      <div
+        className="flex h-9 shrink-0 items-center gap-1 border-b px-2"
+        // ⌘[ / ⌘] from the toolbar too (the page itself sends them as "key" events).
+        onKeyDown={(e) => {
+          if (!e.metaKey || e.shiftKey || e.altKey || e.ctrlKey || !hasPage || !isNative()) return;
+          if (e.code !== "BracketLeft" && e.code !== "BracketRight") return;
+          e.preventDefault();
+          history(e.code === "BracketLeft" ? "back" : "forward");
+        }}
+      >
+        <NavButton title="Back (⌘[)" disabled={!isNative() || !hasPage} onClick={() => history("back")}>
           <ArrowLeft className="size-3.5" />
         </NavButton>
-        <NavButton title="Forward" disabled={!isNative() || !hasPage} onClick={() => history("forward")}>
+        <NavButton title="Forward (⌘])" disabled={!isNative() || !hasPage} onClick={() => history("forward")}>
           <ArrowRight className="size-3.5" />
         </NavButton>
         <NavButton title="Reload (⌘R)" disabled={!hasPage} onClick={() => history("reload")}>

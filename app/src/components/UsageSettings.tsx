@@ -14,6 +14,7 @@ const RANGES: { id: UsageRange; label: string }[] = [
 ];
 
 type Metric = "cost" | "tokens";
+type ChartKind = "bars" | "line";
 
 // The bars are split by model family, each always the same colour; versions are in
 // the tooltip and the table. Opus is Claude's own orange; the others are lighter and
@@ -53,6 +54,12 @@ export function formatTokens(n: number): string {
 const formatValue = (v: number, m: Metric) => (m === "cost" ? formatCost(v) : formatTokens(v));
 
 /**
+ * The last figures read for each range, so Usage opens already filled in (and doesn't
+ * jump from a loading line to its full height) while it reads them again.
+ */
+const LAST = new Map<UsageRange, UsageStats>();
+
+/**
  * Settings → Usage: Claude Code's use on this Mac (Kuroko's chats and the terminal),
  * read from its transcripts: cost (estimated at list prices) and tokens over time, per
  * model and per project; and the plan's limits.
@@ -67,7 +74,7 @@ export function UsageSection() {
     }
   });
   const [metric, setMetric] = useState<Metric>("cost");
-  const [stats, setStats] = useState<UsageStats | null>(null);
+  const [stats, setStats] = useState<UsageStats | null>(() => LAST.get(range) ?? null);
   const [error, setError] = useState<string | null>(null);
   // Bumped after a price changes, to read the figures again.
   const [reload, setReload] = useState(0);
@@ -80,10 +87,13 @@ export function UsageSection() {
     }
     let cancelled = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
+    const cached = LAST.get(range);
+    if (cached) setStats(cached);
     const load = () =>
       daemon.usageStats(range).then(
         (s) => {
           if (cancelled) return;
+          LAST.set(range, s);
           setStats(s);
           setError(null);
           // The first read of the transcripts: show it filling in.
@@ -234,6 +244,22 @@ function niceMax(max: number): { top: number; step: number } {
 
 function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   const [hover, setHover] = useState<number | null>(null);
+  // Bars (each day's models stacked) or lines (one per model, better for a trend); remembered.
+  const [kind, setKindState] = useState<ChartKind>(() => {
+    try {
+      return localStorage.getItem("usage.chart") === "line" ? "line" : "bars";
+    } catch {
+      return "bars";
+    }
+  });
+  const setKind = (k: ChartKind) => {
+    setKindState(k);
+    try {
+      localStorage.setItem("usage.chart", k);
+    } catch {
+      // private storage: not remembered
+    }
+  };
   // Models hidden from the chart (clicked off in its legend); remembered.
   const [hidden, setHidden] = useState<Set<Family>>(() => {
     try {
@@ -275,11 +301,14 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   // Every model in the range is in the legend (hidden ones dimmed); only shown ones are drawn.
   const inRange = FAMILIES.filter((f) => stats.buckets.some((b) => Object.entries(b.byModel).some(([m, t]) => familyOf(m) === f && valueOf(t, metric) > 0)));
   const present = inRange.filter((f) => !hidden.has(f));
-  const { top, step } = niceMax(Math.max(0, ...bars.map((b) => b.total)));
-  // What's drawn: each bar's parts and the axis glide to new figures.
+  // Stacked bars reach each day's total; lines only the highest single model.
+  const peak = kind === "bars" ? Math.max(0, ...bars.map((b) => b.total)) : Math.max(0, ...bars.flatMap((b) => [...b.fam.values()]));
+  const { top, step } = niceMax(peak);
+  // What's drawn: each bar's parts (or each line's points) and the axis glide to new figures.
   const anim = useTween(
     bars.map((b) => FAMILIES.map((f) => b.fam.get(f) ?? 0)),
     top,
+    metric,
   );
   const W = 640;
   const H = 180;
@@ -289,6 +318,7 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   const slot = plotW / Math.max(1, bars.length);
   const barW = Math.max(2, Math.min(28, slot * 0.7));
   const y = (v: number) => pad.t + plotH - (v / anim.top) * plotH;
+  const cx = (i: number) => pad.l + i * slot + slot / 2;
   // About six labels along the bottom.
   const every = Math.max(1, Math.ceil(bars.length / 6));
   const h = hover !== null ? bars[hover] : null;
@@ -297,6 +327,15 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
     <div className="rounded-lg border p-3">
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span className="font-medium">{metric === "cost" ? "Cost" : "Tokens"} per {stats.bucket}</span>
+        <Segmented
+          className="p-px text-[11px] [&_button]:px-2 [&_button]:py-0.5"
+          options={[
+            { id: "bars", label: "Bars" },
+            { id: "line", label: "Line" },
+          ]}
+          value={kind}
+          onChange={setKind}
+        />
         <span className="ml-auto flex flex-wrap items-center gap-x-1 gap-y-1 text-muted-foreground">
           {inRange.length > 1 &&
             inRange.map((f) => {
@@ -329,6 +368,8 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
       </div>
       <div className="relative">
         <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={`${metric === "cost" ? "Cost" : "Tokens"} per ${stats.bucket}`} onMouseLeave={() => setHover(null)}>
+          {/* Switching cost ↔ tokens: the axis fades into its new units while the marks glide. */}
+          <g key={metric} className="animate-in fade-in-0 duration-300">
           {Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step)
             .filter((v) => v <= anim.top * 1.001)
             .map((v) => (
@@ -339,14 +380,44 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
               </text>
             </g>
           ))}
+          </g>
+          {kind === "line" && (
+            <g key="line" className="animate-in fade-in-0 duration-300">
+              {hover !== null && (
+                <line x1={cx(hover)} x2={cx(hover)} y1={pad.t} y2={pad.t + plotH} stroke="currentColor" className="text-muted-foreground/40" strokeWidth={1} />
+              )}
+              {present.map((f) => {
+                const j = FAMILIES.indexOf(f);
+                const pts = bars.map((_, i) => `${cx(i)},${y(anim.vals[i]?.[j] ?? 0)}`);
+                return (
+                  <g key={f}>
+                    <path d={`M${pts.join(" L")}`} fill="none" stroke={FAMILY_COLOR[f]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                    {/* One bucket has no line to draw: a dot instead. */}
+                    {(bars.length === 1 || hover !== null) && (
+                      <circle
+                        cx={cx(hover ?? 0)}
+                        cy={y(anim.vals[hover ?? 0]?.[j] ?? 0)}
+                        r={4}
+                        fill={FAMILY_COLOR[f]}
+                        stroke="currentColor"
+                        className="text-background"
+                        strokeWidth={2}
+                      />
+                    )}
+                  </g>
+                );
+              })}
+            </g>
+          )}
+          <g key={kind} className="animate-in fade-in-0 duration-300">
           {bars.map((b, i) => {
             const x = pad.l + i * slot + (slot - barW) / 2;
             let acc = 0;
             const drawn = anim.vals[i] ?? [];
             const segs = present.filter((f) => (drawn[FAMILIES.indexOf(f)] ?? 0) > 0);
             return (
-              <g key={b.start} opacity={hover === null || hover === i ? 1 : 0.45}>
-                {segs.map((f, j) => {
+              <g key={b.start} opacity={kind === "line" || hover === null || hover === i ? 1 : 0.45}>
+                {kind === "bars" && segs.map((f, j) => {
                   const v = drawn[FAMILIES.indexOf(f)];
                   const y0 = y(acc);
                   acc += v;
@@ -374,6 +445,7 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
               </g>
             );
           })}
+          </g>
         </svg>
         {h && hover !== null && (
           <div
@@ -700,12 +772,16 @@ function PriceEditor({ stats, model, current, onDone }: { stats: UsageStats; mod
 
 /**
  * Numbers that glide to new values (ease-out, 350 ms): the chart's bars and its axis.
+ * When the unit changes (cost ↔ tokens) the old figures mean nothing in the new one, so
+ * the marks glide from the heights they had to their new heights, and the axis takes its
+ * new scale at once (it fades in), rather than both sliding across a million-fold range.
  * When the number of bars changes (another range), they grow up from nothing instead
  * of sliding sideways, as they do when the page opens. Reduced motion: straight to the new values.
  */
-function useTween(target: number[][], top: number, ms = 350): { vals: number[][]; top: number } {
+function useTween(target: number[][], top: number, unit: string, ms = 350): { vals: number[][]; top: number } {
   // First drawn: the bars grow up from the axis.
   const [shown, setShown] = useState(() => ({ vals: target.map((row) => row.map(() => 0)), top }));
+  const unitRef = useRef(unit);
   const current = useRef(shown);
   const key = JSON.stringify([target, top]);
   useEffect(() => {
@@ -716,7 +792,13 @@ function useTween(target: number[][], top: number, ms = 350): { vals: number[][]
     } catch {
       // no media queries: animate
     }
-    const from = current.current;
+    let from = current.current;
+    if (unitRef.current !== unit) {
+      unitRef.current = unit;
+      // Same heights on screen, in the new unit.
+      const k = top / (from.top || 1);
+      from = { vals: from.vals.map((row) => row.map((v) => v * k)), top };
+    }
     if (reduce || JSON.stringify([from.vals, from.top]) === key) {
       current.current = goal;
       setShown(goal);

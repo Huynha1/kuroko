@@ -10,13 +10,14 @@
 //!
 //! The page talks back through navigations to `aobrowser://…`, which we cancel
 //! in `on_navigation`: app shortcuts pressed inside the page (`key/…`) and the
-//! page gaining focus (`focus`). This avoids opening Tauri's IPC to websites.
+//! page gaining focus (`focus`), and links to open in a new tab (`open/…`). This
+//! avoids opening Tauri's IPC to websites.
 
 use serde::Serialize;
 use std::collections::HashMap;
 use std::sync::Mutex;
 use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Rect, Url, Webview, WebviewBuilder, WebviewUrl, Window};
+use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Url, Webview, WebviewBuilder, WebviewUrl, Window};
 
 #[derive(Default)]
 pub struct Browsers(Mutex<HashMap<String, Webview>>);
@@ -30,6 +31,8 @@ enum BrowserEvent {
     Title { id: String, title: String },
     Key { id: String, code: String, shift: bool, alt: bool },
     Focus { id: String },
+    /** A link to open in a new tab (⌘-click, middle-click, target="_blank"). */
+    Open { id: String, url: String, background: bool },
     /** ⌘F's result: matches on the page, and which one is selected (-1: none). */
     Find { id: String, count: i64, index: i64 },
 }
@@ -109,7 +112,7 @@ const PAGE_SCRIPT: &str = r#"
     if (c === "KeyD") return !a;
     if (c === "KeyB") return !a; // ⌘B sidebar, ⌘⇧B new browser tab
     if (c === "Enter") return s && !a;
-    if (c === "BracketLeft" || c === "BracketRight") return s && !a;
+    if (c === "BracketLeft" || c === "BracketRight") return !a; // ⌘[ ⌘] back / forward, ⌘⇧[ ⌘⇧] tabs
     if (c.startsWith("Arrow")) return a && !s;
     return false;
   };
@@ -120,6 +123,30 @@ const PAGE_SCRIPT: &str = r#"
     send("key/" + e.code + "/" + (e.shiftKey ? 1 : 0) + (e.altKey ? 1 : 0));
   }, true);
   window.addEventListener("focus", () => send("focus"));
+  // Links as a browser opens them: ⌘-click or middle-click opens a new tab in the
+  // background, ⌘⇧-click opens it and switches to it, and a plain click on a link
+  // meant for a new window (target="_blank") opens a tab too (WebKit alone does nothing).
+  const linkOf = (e) => {
+    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    return a && /^https?:/i.test(a.href) && !a.hasAttribute("download") ? a : null;
+  };
+  const open = (e, url, background) => {
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    send("open/" + (background ? 1 : 0) + "?u=" + encodeURIComponent(url));
+  };
+  window.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.ctrlKey || e.altKey) return;
+    const a = linkOf(e);
+    if (!a) return;
+    if (e.metaKey) open(e, a.href, !e.shiftKey);
+    else if (!e.shiftKey && (a.target === "_blank" || a.target === "_new")) open(e, a.href, false);
+  }, true);
+  window.addEventListener("auxclick", (e) => {
+    if (e.button !== 1) return;
+    const a = linkOf(e);
+    if (a) open(e, a.href, !e.shiftKey);
+  }, true);
   // Sites that change page without loading one (YouTube, GitHub, most apps) use
   // history.pushState; WebKit reports no load for that, so tell the app the new address.
   let shown = location.href, queued = false;
@@ -147,8 +174,9 @@ fn label_for(id: &str) -> String {
     format!("browser-{clean}")
 }
 
-fn rect(x: f64, y: f64, width: f64, height: f64) -> Rect {
-    Rect {
+#[cfg(not(target_os = "macos"))]
+fn rect(x: f64, y: f64, width: f64, height: f64) -> tauri::Rect {
+    tauri::Rect {
         position: LogicalPosition::new(x, y).into(),
         size: LogicalSize::new(width.max(1.0), height.max(1.0)).into(),
     }
@@ -213,6 +241,10 @@ pub async fn browser_open(
                     count: count.parse().unwrap_or(0),
                     index: index.parse().unwrap_or(-1),
                 }),
+                (Some("open"), Some(background), _) => url
+                    .query_pairs()
+                    .find(|(k, _)| k == "u")
+                    .map(|(_, v)| BrowserEvent::Open { id: nav_id.clone(), url: v.into_owned(), background: background == "1" }),
                 (Some("url"), _, _) => url
                     .query_pairs()
                     .find(|(k, _)| k == "u")
@@ -247,6 +279,7 @@ pub async fn browser_open(
 /// Moves and resizes a browser to match its placeholder (logical pixels in the window).
 #[tauri::command]
 pub async fn browser_set_bounds(
+    app: AppHandle,
     browsers: tauri::State<'_, Browsers>,
     id: String,
     x: f64,
@@ -254,7 +287,76 @@ pub async fn browser_set_bounds(
     width: f64,
     height: f64,
 ) -> Result<(), String> {
-    browsers.get(&id)?.set_bounds(rect(x, y, width, height)).map_err(|e| e.to_string())
+    let webview = browsers.get(&id)?;
+    #[cfg(target_os = "macos")]
+    {
+        place(&app, &webview, x, y, width, height)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        webview.set_bounds(rect(x, y, width, height)).map_err(|e| e.to_string())
+    }
+}
+
+/// The app's own page view (its WKWebView), found once.
+#[cfg(target_os = "macos")]
+static MAIN_VIEW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Puts the page exactly over its placeholder: the placeholder's rect, in the app page's
+/// own coordinates, converted by macOS into the coordinates of the view the page sits in.
+/// wry's own set_bounds flips y against that view's height, which outside full screen
+/// isn't the app page's (the title bar's height apart), leaving the page over the toolbar.
+#[cfg(target_os = "macos")]
+fn place(app: &AppHandle, webview: &Webview, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+    use objc2_app_kit::NSView;
+    use objc2_core_foundation::{CGPoint, CGRect, CGSize};
+    use std::sync::atomic::Ordering;
+    use tauri::Manager;
+
+    let mut main_view = MAIN_VIEW.load(Ordering::Relaxed);
+    if main_view == 0 {
+        let main = app.get_webview("main").ok_or("main webview not found")?;
+        let (tx, rx) = std::sync::mpsc::channel();
+        main.with_webview(move |w| {
+            let _ = tx.send(w.inner() as usize);
+        })
+        .map_err(|e| e.to_string())?;
+        main_view = rx.recv_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
+        MAIN_VIEW.store(main_view, Ordering::Relaxed);
+    }
+    let (width, height) = (width.max(1.0), height.max(1.0));
+    webview
+        .with_webview(move |w| unsafe {
+            // Both are WKWebViews (NSViews) that live as long as their windows; this runs on
+            // the main thread, as AppKit needs.
+            let page = &*(w.inner() as *const NSView);
+            let app_view = &*(main_view as *const NSView);
+            let Some(parent) = page.superview() else { return };
+            let frame = parent.convertRect_fromView(CGRect::new(CGPoint::new(x, y), CGSize::new(width, height)), Some(app_view));
+            page.setFrame(frame);
+            no_insets(page);
+        })
+        .map_err(|e| e.to_string())
+}
+
+/// Outside full screen the window has a title bar over its top, and WebKit insets a page's
+/// content by that much on its own. A tab below the toolbar isn't under it, but after a page
+/// load the inset still took effect and drew the page a title bar higher, over the toolbar.
+#[cfg(target_os = "macos")]
+unsafe fn no_insets(page: &objc2_app_kit::NSView) {
+    use objc2::runtime::{Bool, NSObjectProtocol};
+    use objc2::{msg_send, sel};
+    use objc2_foundation::NSEdgeInsets;
+    if page.respondsToSelector(sel!(_setAutomaticallyAdjustsContentInsets:)) {
+        let _: () = msg_send![page, _setAutomaticallyAdjustsContentInsets: Bool::NO];
+    }
+    let zero = NSEdgeInsets { top: 0.0, left: 0.0, bottom: 0.0, right: 0.0 };
+    if page.respondsToSelector(sel!(setObscuredContentInsets:)) {
+        let _: () = msg_send![page, setObscuredContentInsets: zero];
+    } else if page.respondsToSelector(sel!(_setTopContentInset:)) {
+        let _: () = msg_send![page, _setTopContentInset: 0.0f64];
+    }
 }
 
 /// Shows or hides a browser (hidden while its tab isn't visible or something overlaps it).

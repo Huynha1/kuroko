@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { Globe } from "lucide-react";
 import { useFavicon } from "@/lib/favicons";
 import { hostOf } from "@/lib/favorites";
 import { cn } from "@/lib/utils";
@@ -26,4 +27,12 @@ export function SiteIcon({ url, className }: { url: string; className?: string }
       )}
     </span>
   );
+}
+
+/** A browser tab's icon: the site's own, as browsers show it, or a globe until there is one. */
+export function TabSiteIcon({ url, className }: { url: string; className?: string }) {
+  const icon = useFavicon(url);
+  const [broken, setBroken] = useState<string | null>(null);
+  if (!icon || icon === broken) return <Globe className={cn("size-3.5 shrink-0", className)} />;
+  return <img src={icon} alt="" draggable={false} onError={() => setBroken(icon)} className="size-3.5 shrink-0 rounded-[3px] object-contain" />;
 }

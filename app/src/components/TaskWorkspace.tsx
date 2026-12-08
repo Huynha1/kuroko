@@ -15,6 +15,7 @@ import {
 } from "react-resizable-panels";
 import { AppWindow, ArrowRightToLine, ChevronDown, CircleAlert, Clock, Columns2, GalleryHorizontalEnd, Globe, History, Loader2, Trash2, Maximize2, Pencil, RotateCcw, ShieldAlert, Sparkles, Minimize2, PanelBottomClose, PanelBottomOpen, PanelRight, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { TaskHeader } from "@/components/TaskParts";
+import { TabSiteIcon } from "@/components/SiteIcon";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { ResizableHandle, ResizablePanel, ResizablePanelGroup } from "@/components/ui/resizable";
 import { usePanelRef } from "react-resizable-panels";
@@ -1379,6 +1380,14 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               <div
                 {...props}
                 data-tab-key={tab.id}
+                // Middle-click closes it, as the × does (not the chat tab, which has none).
+                onMouseDown={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    if (!tab.disableClose) workspaceRef.current?.closeTab(tab.id);
+                    return;
+                  }
+                }}
                 // Like cmux: double-click a tab to give its pane the whole workspace, again to restore.
                 onDoubleClick={(e) => {
                   if ((e.target as Element).closest("button, input")) return;
@@ -1399,7 +1408,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                     unread={!!chat && unread.has(chat.id)}
                   />
                 ) : tab.data.kind === "browser" ? (
-                  <Globe className="size-3.5 shrink-0" />
+                  <TabSiteIcon url={tab.data.url} />
                 ) : (
                   <SquareTerminal className="size-3.5 shrink-0" />
                 )}
@@ -1634,6 +1643,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                 onNavigate={(url) => workspaceRef.current?.updateTab(tab.id, { data: { kind: "browser", url, zoom: tab.data.zoom } })}
                 onTitle={(title) => workspaceRef.current?.updateTab(tab.id, { title })}
                 onPageFocus={() => focusTabOf(tab.id, true)}
+                onOpenTab={(url, background) => void openSideTab(task.id, "browser", { fresh: true, url, background })}
               />
             ) : (
               <TerminalView taskId={task.id} session={tab.data.session} zoom={tab.data.zoom ?? 1} />
@@ -2049,7 +2059,7 @@ function TabListMenu({
               {t.data.kind === "chat" ? (
                 <ChatTabIcon {...(chatState(t) ?? { wait: null })} />
               ) : t.data.kind === "browser" ? (
-                <Globe className="size-3.5 shrink-0 text-muted-foreground" />
+                <TabSiteIcon url={t.data.url} className="text-muted-foreground" />
               ) : (
                 <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
               )}

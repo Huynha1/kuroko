@@ -13,6 +13,7 @@
 
 import { spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, renameSync, statSync } from "node:fs";
+import { sep } from "node:path";
 import { homedir } from "node:os";
 import { basename, join, relative } from "node:path";
 import * as settings from "./mcp.ts";
@@ -188,6 +189,49 @@ export async function remove(name: string, repoId: string | null = null) {
   if (rel.startsWith("..") || !/^(skills|commands)\//.test(rel) || rel.startsWith("skills/synced/")) throw new Error("That skill isn't in your skills folder.");
   await toTrash(found.path);
   settings.close(); // the next list reads the folders afresh
+}
+
+/** A skill's folder or command file, only if it's one of the skills found on disk (never any other path). */
+function known(path: string): string {
+  const paths = [...[...onDisk().values()].map((f) => f.path), ...repoSkills().map((s) => s.path)];
+  if (!paths.includes(path)) throw new Error("That isn't a skill Kuroko knows about.");
+  return path;
+}
+
+const SKIP = new Set([".git", "node_modules", ".DS_Store", "__pycache__"]);
+
+/** The files in a skill: its folder's, SKILL.md first (a command is just its file). At most 200. */
+export function files(path: string): { rel: string; size: number }[] {
+  const root = known(path);
+  if (statSync(root).isFile()) return [{ rel: basename(root), size: statSync(root).size }];
+  const out: { rel: string; size: number }[] = [];
+  const walk = (dir: string) => {
+    let entries;
+    try {
+      entries = readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return;
+    }
+    for (const e of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+      if (out.length >= 200 || SKIP.has(e.name)) continue;
+      const full = join(dir, e.name);
+      if (e.isDirectory()) walk(full);
+      else if (e.isFile()) out.push({ rel: relative(root, full), size: statSync(full).size });
+    }
+  };
+  walk(root);
+  return out.sort((a, b) => (a.rel === "SKILL.md" ? -1 : b.rel === "SKILL.md" ? 1 : 0));
+}
+
+/** One of a skill's files as text, or null when it's binary or too big to show (over 1 MB). */
+export function readFile(path: string, rel: string): string | null {
+  const root = known(path);
+  const file = statSync(root).isFile() ? root : join(root, rel);
+  // Only inside the skill.
+  if (file !== root && (relative(root, file).startsWith("..") || !file.startsWith(root + sep))) throw new Error("Not a file of that skill.");
+  if (statSync(file).size > 1_000_000) return null;
+  const buf = readFileSync(file);
+  return buf.includes(0) ? null : buf.toString("utf8");
 }
 
 /** Uninstalls a plugin (all its skills, commands and servers), as `claude plugin uninstall` does. */

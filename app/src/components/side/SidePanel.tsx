@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, Bot, ChevronDown, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { TabSiteIcon } from "@/components/SiteIcon";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { SideChat } from "@/components/side/SideChat";
 import { ChangesView } from "@/components/side/ChangesView";
@@ -253,6 +254,7 @@ export function SidePanel({
                 port={task.port}
                 zoom={zoom}
                 onNavigate={(url) => updateSideTab(task.id, t.id, { url })}
+                onOpenTab={(url, background) => void openSideTab(task.id, "browser", { fresh: true, url, background, after: t.id })}
                 onTitle={(title) => updateSideTab(task.id, t.id, { title })}
                 onPageFocus={onPageFocus}
               />
@@ -320,7 +322,7 @@ function Tab({
       onPointerDown={onDragStart && ((e) => e.button === 0 && !(e.target as Element).closest("button") && onDragStart(e))}
       style={onDragStart ? { touchAction: "none" } : undefined}
     >
-      <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />
+      {tab.kind === "browser" ? <TabSiteIcon url={tab.url ?? ""} /> : <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />}
       {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>}
       <button
         title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : tab.kind === "terminal" ? "Close (ends this terminal)" : "Close"}
@@ -513,7 +515,7 @@ function AllTabs({ task, tabs, active, chats }: { task: Task; tabs: SideTab[]; a
                   t.id === active && "bg-accent/60 font-medium",
                 )}
               >
-                <item.icon className="size-3.5 shrink-0 text-muted-foreground" />
+                {t.kind === "browser" ? <TabSiteIcon url={t.url ?? ""} className="text-muted-foreground" /> : <item.icon className="size-3.5 shrink-0 text-muted-foreground" />}
                 <span className="min-w-0 flex-1 truncate">{tabTitle(t, task, tabs.filter((x) => x.kind === "chat").indexOf(t), chats)}</span>
                 <button
                   title="Close"
