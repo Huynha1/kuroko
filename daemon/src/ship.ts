@@ -52,16 +52,27 @@ async function gh(cwd: string, ...args: string[]): Promise<string> {
   return stdout.trim();
 }
 
+// `gh auth status` asks GitHub, which can take a second or two: a "ready" answer is kept for a
+// few minutes, and the quick reads (local git only) use the last answer rather than wait for one.
+let ghKnown: { state: GhState; at: number } | null = null;
+const GH_FRESH_MS = 5 * 60_000;
+
 async function ghState(): Promise<GhState> {
+  if (ghKnown?.state === "ready" && Date.now() - ghKnown.at < GH_FRESH_MS) return "ready";
   const path = await findGh();
-  if (!path) return "missing";
-  try {
-    await run(path, ["auth", "status"]);
-    return "ready";
-  } catch {
-    ghPath = null; // look again next time (it may have just been set up)
-    return "logged-out";
+  let state: GhState;
+  if (!path) state = "missing";
+  else {
+    try {
+      await run(path, ["auth", "status"]);
+      state = "ready";
+    } catch {
+      ghPath = null; // look again next time (it may have just been set up)
+      state = "logged-out";
+    }
   }
+  ghKnown = { state, at: Date.now() };
+  return state;
 }
 
 async function pullRequest(cwd: string, branch: string): Promise<PullRequest | null> {
@@ -99,7 +110,8 @@ async function fetchBase(cwd: string, base: string) {
  */
 export async function status(taskId: string, prs = true): Promise<ShipStatus> {
   const task = requireTask(taskId);
-  const gh = await ghState();
+  // A quick read doesn't use GitHub: the last answer about it will do (asked once, if never).
+  const gh = prs || !ghKnown ? await ghState() : ghKnown.state;
   // A freed copy (completed task) has no files to read.
   const repos = await Promise.all(task.repos.filter((r) => !r.freed).map((r) => repoStatus(task, r, prs && gh === "ready")));
   return { gh, repos };

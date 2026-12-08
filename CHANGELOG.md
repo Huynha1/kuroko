@@ -7,7 +7,16 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.24 (2026-12-08)
+
+### Changed
+- A task whose chat has replied since you last looked stands out more in the sidebar: its row is tinted with a blue edge, says "Replied · 2m ago" under the title, and its dot pulses a few times as the reply arrives.
+- A task's branch follows the repo's own naming rules instead of always being `agent/<task>`. Kuroko uses, in order: the project's **Branch names** template (new, on the project's page: `EEAC-{n}-{slug}`, `feature/{ticket}-{slug}` or just a prefix), a rule written in a repo copy (its CLAUDE.md, AGENTS.md, CONTRIBUTING or pull request template, e.g. "Branch names: EEAC-<n>-<short-desc>") or in the project's CLAUDE.md, and only then `agent/<task>`. The ticket comes from the task's title ("EEAC-435 OTP tracking" → `EEAC-435-otp-tracking`). The task's notes tell the agent which name was picked and why, and to push that name.
+- If the agent makes its own branch before Kuroko does, Kuroko keeps it, rather than switching to a new one and leaving the agent's behind (which then blocked renaming: "a branch named … already exists").
+
 ### Fixed
+- The git bar comes up straight away when a task opens: it shows what git says locally first (well under a second), then adds pull requests and the base branch's latest once GitHub answers. Kuroko also no longer asks GitHub whether you're signed in on every read (it remembers for a few minutes).
+- Switching tasks no longer shows the previous task's git bar (changes, branch, pull requests) in the new chat for a moment. A git read still running for the task you left could also land in the one you opened; it's now dropped. The new chat keeps its own last figures until fresh ones come in, rather than blinking off.
 - Outside full screen, a browser tab's toolbar could still go out of sight after a search, with the page over it, until you went full screen. The panel around it was being scrolled to show the address bar's suggestions; nothing around a browser tab scrolls now.
 
 ## v0.1.23 (2026-12-08)

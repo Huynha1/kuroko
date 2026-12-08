@@ -9,7 +9,7 @@ import { DB_PATH, type Chat, type ChatUsage, type ChatMode, type Effort, type Ch
 const db = new DatabaseSync(DB_PATH);
 db.exec("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;");
 
-const SCHEMA_VERSION = 14;
+const SCHEMA_VERSION = 15;
 
 const SCHEMA_V2 = `
   CREATE TABLE repos (
@@ -148,6 +148,9 @@ const SCHEMA_V13 = `ALTER TABLE tasks ADD COLUMN other_branches TEXT NOT NULL DE
 // branch kept); \`freed_on\` holds the branch the copy was on ("" detached) until reopened.
 const SCHEMA_V14 = `ALTER TABLE task_repos ADD COLUMN freed_on TEXT;`;
 
+// v15: a project's branch name template ("EEAC-{n}-{slug}", or a prefix), for its tasks' branches.
+const SCHEMA_V15 = `ALTER TABLE projects ADD COLUMN branch_template TEXT;`;
+
 migrate();
 
 function migrate() {
@@ -172,6 +175,7 @@ function migrate() {
     if (version < 12) db.exec(SCHEMA_V12);
     if (version < 13) db.exec(SCHEMA_V13);
     if (version < 14) db.exec(SCHEMA_V14);
+    if (version < 15) db.exec(SCHEMA_V15);
     db.exec(`PRAGMA user_version = ${SCHEMA_VERSION}`);
     db.exec("COMMIT");
   } catch (err) {
@@ -274,6 +278,7 @@ function toProject(r: Row): Project {
       .map((x) => x.repo_id as string),
     icon: (r.icon as string | null) ?? null,
     color: (r.color as string | null) ?? null,
+    branchTemplate: (r.branch_template as string | null) ?? null,
     createdAt: r.created_at as string,
   };
 }
@@ -306,6 +311,10 @@ export function insertProject(p: Project) {
 
 export function updateProjectTitle(id: string, title: string) {
   db.prepare("UPDATE projects SET title = ? WHERE id = ?").run(title, id);
+}
+
+export function setProjectBranchTemplate(id: string, template: string | null) {
+  db.prepare("UPDATE projects SET branch_template = ? WHERE id = ?").run(template, id);
 }
 
 export function setProjectRepos(id: string, repoIds: string[]) {

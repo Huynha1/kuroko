@@ -24,6 +24,7 @@ const project = (pid: string, title: string, icon: string | null, color: string 
   defaultRepoIds: repoIds,
   icon,
   color,
+  branchTemplate: null,
   createdAt: now,
 });
 

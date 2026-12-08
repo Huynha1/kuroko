@@ -5,7 +5,7 @@
 //   ~/.agent-orchestrator/tasks/<task>/
 //   ├── CLAUDE.md        generated: what the task is and which repos are here
 //   ├── <repo-a>/        git worktree of repo A (detached until it has changes,
-//   └── <repo-b>/        then on branch agent/<task>; the same name in every repo)
+//   └── <repo-b>/        then on the task's branch, named by branchNames.ts; the same name in every repo)
 //
 // The agent and the tmux terminal run in the task folder, so they see every
 // repo side by side. Creating a task is all-or-nothing: if any step fails,
@@ -17,6 +17,7 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameS
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import * as chats from "./chats.ts";
+import { applyRule, projectRule, ruleOnDisk, type BranchRule } from "./branchNames.ts";
 import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
 import { cloneDir } from "./settings.ts";
@@ -181,13 +182,14 @@ export function createProject(params: { title: string; description?: string; def
     defaultRepoIds: repoIds,
     icon: null,
     color: null,
+    branchTemplate: null,
     createdAt: new Date().toISOString(),
   };
   db.insertProject(project);
   return project;
 }
 
-export function updateProject(params: { projectId: string; title?: string; defaultRepoIds?: string[] }): Project {
+export function updateProject(params: { projectId: string; title?: string; defaultRepoIds?: string[]; branchTemplate?: string }): Project {
   const project = db.getProject(params.projectId);
   if (!project) throw new Error("Project not found");
   if (params.title !== undefined) {
@@ -197,6 +199,13 @@ export function updateProject(params: { projectId: string; title?: string; defau
   }
   if (params.defaultRepoIds) {
     db.setProjectRepos(project.id, params.defaultRepoIds.filter((id) => db.getRepo(id)));
+  }
+  if (params.branchTemplate !== undefined) {
+    const written = params.branchTemplate.trim();
+    if (written && !projectRule(written)) {
+      throw new Error("Not a branch name pattern: use letters, digits, - _ . / and {ticket}, {n} or {slug} (or just a prefix, like feature/).");
+    }
+    db.setProjectBranchTemplate(project.id, written || null);
   }
   return db.getProject(project.id)!;
 }
@@ -462,6 +471,19 @@ export async function syncTaskBranches(taskId: string): Promise<boolean> {
     if (tr.branched || !existsSync(tr.worktreePath)) continue;
     const repo = db.getRepo(tr.repoId);
     if (!repo || !(await worktreeHasWork(tr))) continue;
+    // The agent got there first (`git switch -c` with the repo's own naming): keep its branch
+    // rather than making another and leaving that one behind (a later rename then fails on it).
+    const own = await git(tr.worktreePath, "branch", "--show-current").catch(() => "");
+    if (own && own !== tr.baseBranch) {
+      if (await madeSince(tr.worktreePath, own, task.createdAt)) {
+        if (!db.getTask(task.id)!.branch) db.setTaskBranch(task.id, own);
+        else if (!db.getTask(task.id)!.branches.includes(own)) db.addTaskBranch(task.id, own);
+        branch ??= own;
+      }
+      db.setTaskRepoBranched(task.id, tr.repoId);
+      changed = true;
+      continue;
+    }
     if (!branch) branch = await freeBranchName(task);
     try {
       // switch -c keeps both uncommitted changes and detached commits.
@@ -530,9 +552,38 @@ async function madeSince(cwd: string, branch: string, since: string): Promise<bo
   return !!oldest && Number(oldest) > Math.floor(Date.parse(since) / 1000);
 }
 
-/** agent/<name from the title>, with -2, -3… if it's taken in any of the task's repos. */
+/** The naming rule for a task's branches: the project's template, else one written in a repo or the project's CLAUDE.md. */
+export function branchRule(task: Task): BranchRule | null {
+  const project = task.projectId ? db.getProject(task.projectId) : undefined;
+  const fromProject = projectRule(project?.branchTemplate);
+  if (fromProject) return fromProject;
+  const dirs = task.repos
+    .map((tr) => {
+      const repo = db.getRepo(tr.repoId);
+      const dir = existsSync(tr.worktreePath) ? tr.worktreePath : repo?.repoPath;
+      return dir ? { dir, name: repo?.name ?? basename(dir) } : null;
+    })
+    .filter((d): d is { dir: string; name: string } => !!d);
+  return ruleOnDisk(dirs, project?.folderPath ?? null);
+}
+
+/** The title's words as a branch name part, without the ticket key ("EEAC-435 OTP tracking" → "otp-tracking"). */
+function titleSlug(task: Task): string {
+  const { name, ticketKey } = taskName(task.title);
+  if (!ticketKey) return name || task.name;
+  return name.slice(ticketKey.length).replace(/^-+/, "");
+}
+
+/** The task's branch name by its rule (see branchNames.ts), else agent/<task name>. */
+function branchBase(task: Task): string {
+  const rule = branchRule(task);
+  const named = rule && applyRule(rule.template, { ticketKey: task.ticketKey, slug: titleSlug(task) });
+  return named || `agent/${taskName(task.title).name || task.name}`;
+}
+
+/** The task's branch name (branchBase), with -2, -3… if it's taken in any of the task's repos. */
 async function freeBranchName(task: Task): Promise<string> {
-  const base = `agent/${taskName(task.title).name || task.name}`;
+  const base = branchBase(task);
   for (let n = 1; ; n++) {
     const candidate = n === 1 ? base : `${base}-${n}`;
     let taken = false;
@@ -1099,6 +1150,14 @@ function knownRepos(task: Task): string[] {
 function writeTaskNotes(task: Task) {
   if (!isManagedFolder(task.folderPath)) return;
   const project = task.projectId ? db.getProject(task.projectId) : undefined;
+  const rule = branchRule(task);
+  const ruleName = rule && applyRule(rule.template, { ticketKey: task.ticketKey, slug: titleSlug(task) });
+  const ruleNote = rule
+    ? ruleName
+      ? `Named by the rule in ${rule.source} (\`${rule.written}\`).`
+      : `The rule in ${rule.source} (\`${rule.written}\`) needs a ticket this task's title doesn't have, so Kuroko used ` +
+        "`agent/<task name>`: rename it to follow the rule before pushing (`git branch -m <name>`)."
+    : null;
   const lines = [
     `# ${task.title}`,
     "",
@@ -1110,8 +1169,8 @@ function writeTaskNotes(task: Task) {
     task.branch
       ? `Branch: \`${task.branch}\` (the same name in every repo that has changes).`
       : task.repos.length
-        ? "No branch yet: the repos are detached at their base commit. The app creates a branch named " +
-          "after this task as soon as a repo has changes, keeping them; just edit and commit as usual."
+        ? "No branch yet: the repos are detached at their base commit. The app creates the task's branch " +
+          `(\`${ruleName || `agent/${taskName(task.title).name || task.name}`}\`) as soon as a repo has changes, keeping them; just edit and commit as usual.`
         : null,
     `Dev server port: \`$PORT\` (${task.port})`,
     "",
@@ -1163,9 +1222,12 @@ function writeTaskNotes(task: Task) {
     "## Committing, pushing and pull requests",
     "",
     "Only when the user asks, and do what they ask for, nothing more. You do these yourself, in each copy:",
-    `- **Branch:** ${task.branch ? `\`${task.branch}\`, in every copy with changes.` : "Kuroko creates the task's branch (`agent/<task name>`) within seconds of a copy's first change; `git branch --show-current` shows it."}`,
-    "  If the repo has its own branch naming rules (its CLAUDE.md, CONTRIBUTING, or a push refused over the name),",
-    "  rename it before pushing: `git branch -m <name>` (the same name in every copy); Kuroko follows the rename.",
+    `- **Branch:** ${task.branch ? `\`${task.branch}\`, in every copy with changes.` : "Kuroko creates the task's branch within seconds of a copy's first change; `git branch --show-current` shows it."}`,
+    ruleNote ? `  ${ruleNote}` : null,
+    "  Push this name (`git push -u origin HEAD` pushes the branch you're on); never push an `agent/…` name to a repo",
+    "  with naming rules. If the repo has rules Kuroko didn't follow (a push refused over the name), rename it",
+    "  first: `git branch -m <name>` (the same name in every copy); Kuroko follows the rename. If you make the",
+    "  branch yourself before the first change (`git switch -c <name>`), Kuroko keeps yours.",
     "  For another pull request from this task (separate work), start a new branch from the latest starting",
     "  branch: `git fetch origin`, then `git switch -c <name> origin/<base>`. Kuroko keeps track of every branch the",
     "  task works on. All of this task's chats share each copy, so a switch moves them all onto that branch.",

@@ -17,6 +17,8 @@ export interface Project {
   defaultRepoIds: string[];
   icon: string | null;
   color: string | null;
+  /** How its tasks' branches are named ("EEAC-{n}-{slug}", or a prefix); null: the repos' own rules, else agent/<task>. */
+  branchTemplate: string | null;
   createdAt: string;
 }
 

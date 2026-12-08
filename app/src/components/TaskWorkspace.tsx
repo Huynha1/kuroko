@@ -311,16 +311,34 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   // line's changes. Read when the task opens, the window comes back into focus, every
   // 2 minutes and after each turn; while an agent works, the changes (not the PRs,
   // which need GitHub) every few seconds.
-  const [shipStatus, setShipStatus] = useState<ShipStatus | null>(null);
+  // Tagged with its task: this workspace is reused when another task opens, and neither the
+  // last task's status nor a read of it still under way may show in the new task's chat.
+  // `read`: the status is from a read of this task (not just cleared on opening it).
+  const [ship, setShip] = useState<{ taskId: string; status: ShipStatus | null; read: boolean }>({ taskId: task.id, status: null, read: false });
+  const shipStatus = ship.taskId === task.id ? ship.status : null;
+  const currentTask = useRef(task.id);
+  currentTask.current = task.id;
+  const setShipStatus = useCallback(
+    (next: ShipStatus | null | ((cur: ShipStatus | null) => ShipStatus | null)) =>
+      setShip((prev) => {
+        const id = currentTask.current;
+        const cur = prev.taskId === id ? prev.status : null;
+        return { taskId: id, status: typeof next === "function" ? next(cur) : next, read: true };
+      }),
+    [],
+  );
   const refreshShip = useCallback(
-    (prs = true) => {
-      if (!task.repos.length) return setShipStatus(null);
+    (prs = true): Promise<void> => {
+      if (!task.repos.length) {
+        setShipStatus(null);
+        return Promise.resolve();
+      }
       const id = task.id;
-      void daemon
+      return daemon
         .shipStatus(id, prs)
         .then((s) =>
           setShipStatus((cur) => {
-            if (id !== task.id) return cur;
+            if (id !== currentTask.current) return cur; // read for a task that's no longer open
             // A quick read has no PRs: keep the ones already known.
             if (!prs && cur)
               s = {
@@ -337,11 +355,14 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         )
         .catch(() => {});
     },
-    [task.id, task.repos.length],
+    [task.id, task.repos.length, setShipStatus],
   );
   useEffect(() => {
-    setShipStatus(null);
-    refreshShip();
+    setShip({ taskId: currentTask.current, status: null, read: false });
+    // The local read first (git only, well under a second), so the bar is up at once; then the
+    // full one, which asks GitHub (fetches the base branch, finds pull requests) and takes longer.
+    // One after the other, so the quick one can't land last and undo the full one's figures.
+    void refreshShip(false).then(() => refreshShip());
     const onFocus = () => refreshShip();
     window.addEventListener("focus", onFocus);
     const timer = setInterval(() => document.visibilityState === "visible" && refreshShip(), 120_000);
@@ -350,11 +371,22 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       clearInterval(timer);
     };
   }, [refreshShip]);
-  useEffect(() => setTaskChanges(task.id, shipStatus), [task.id, shipStatus]);
+  // Only figures read for this task: until its first read, the chat keeps what it showed last time.
+  const shipRead = ship.taskId === task.id && ship.read;
+  useEffect(() => {
+    if (shipRead) setTaskChanges(task.id, shipStatus);
+  }, [task.id, shipStatus, shipRead]);
   // An agent finishing a turn may have committed or changed files.
   const anyRunning = taskChats.some((c) => c.status === "running");
+  // Running before, per task: opening a task isn't a turn finishing (that read is above).
+  const wasRunning = useRef<{ taskId: string; running: boolean }>({ taskId: task.id, running: anyRunning });
   useEffect(() => {
-    if (!anyRunning) return refreshShip();
+    const before = wasRunning.current;
+    wasRunning.current = { taskId: task.id, running: anyRunning };
+    if (!anyRunning) {
+      if (before.taskId === task.id && before.running) void refreshShip();
+      return;
+    }
     const timer = setInterval(() => document.visibilityState === "visible" && refreshShip(false), 8_000);
     return () => clearInterval(timer);
   }, [anyRunning, refreshShip]);

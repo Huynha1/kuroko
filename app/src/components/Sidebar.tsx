@@ -326,7 +326,10 @@ export function Sidebar({
     const wait = waitOf(task);
     const done = !!task.completedAt;
     // A chat of this task replied while you were elsewhere (lib/unread.ts).
-    const isUnread = chats.some((c) => c.taskId === task.id && unread.has(c.id));
+    const unreadChats = chats.filter((c) => c.taskId === task.id && unread.has(c.id));
+    const isUnread = unreadChats.length > 0;
+    // Replied and not seen yet (not while it's working or waiting on you, which show themselves).
+    const replied = isUnread && !wait && task.status !== "running" && task.status !== "queued";
     return (
     <li
       key={task.id}
@@ -359,6 +362,8 @@ export function Sidebar({
             selection?.kind === "task" && selection.id === task.id && "bg-sidebar-accent text-sidebar-accent-foreground",
             // Waiting on you: hard to miss.
             wait && cn("ring-1 ring-inset", WAIT[wait].ring),
+            // A reply you haven't seen: tinted, with an edge, so it stands out in a long list.
+            replied && "bg-sky-500/[0.08] shadow-[inset_2px_0_0_0] shadow-sky-400/80 hover:bg-sky-500/15",
           )}
         >
           {wait ? (
@@ -377,6 +382,7 @@ export function Sidebar({
               </span>
             </span>
             {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
+            {replied && <RepliedAgo chats={unreadChats} />}
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
             {task.status === "running" && <WorkingFor chats={chats.filter((c) => c.taskId === task.id)} />}
             {task.status === "queued" && <span className="mt-0.5 block text-[11px] text-muted-foreground">Waiting for a free slot</span>}
@@ -882,6 +888,17 @@ function RailButton({ title, onClick, children }: { title: string; onClick: () =
     >
       {children}
     </button>
+  );
+}
+
+/** "Replied · 2m ago": the latest unseen reply, under the title. */
+function RepliedAgo({ chats }: { chats: Chat[] }) {
+  const at = Math.max(...chats.map((c) => Date.parse(c.updatedAt)).filter((t) => !Number.isNaN(t)));
+  const ago = useElapsed(Number.isFinite(at) ? at : null);
+  return (
+    <span className="mt-0.5 block text-[11px] font-medium text-sky-400">
+      {!Number.isFinite(at) || ago < 60_000 ? "Replied just now" : `Replied · ${formatShort(ago)} ago`}
+    </span>
   );
 }
 

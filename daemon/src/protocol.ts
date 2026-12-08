@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 51;
+export const PROTOCOL_VERSION = 52;
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -67,6 +67,8 @@ export interface Project {
   defaultRepoIds: string[];
   icon: string | null;
   color: string | null;
+  /** How its tasks' branches are named ("EEAC-{n}-{slug}", or a prefix); null: the repos' own rules, else agent/<task>. */
+  branchTemplate: string | null;
   createdAt: string;
 }
 

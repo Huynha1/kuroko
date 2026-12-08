@@ -32,7 +32,7 @@ export const daemon = {
   repoInfo: (repoId: string) => request<RepoInfo>("repos.info", { repoId }),
   createProject: (title: string, description: string, defaultRepoIds: string[]) =>
     request<Project>("projects.create", { title, description, defaultRepoIds }),
-  updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[] }) =>
+  updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[]; branchTemplate?: string }) =>
     request<Project>("projects.update", { projectId, ...changes }),
   /** With tasks: keep them (moved out of the project) or delete them with it. */
   removeProject: (projectId: string, opts: { tasks?: "keep" | "delete"; force?: boolean } = {}) =>

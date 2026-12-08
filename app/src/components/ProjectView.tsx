@@ -106,6 +106,17 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
       .updateProject(project.id, { defaultRepoIds: project.defaultRepoIds.filter((id) => id !== repoId) })
       .catch((err) => onError(errorText(err)));
 
+  // Branch names for the project's tasks: saved on leaving the field.
+  const [template, setTemplate] = useState(project.branchTemplate ?? "");
+  useEffect(() => setTemplate(project.branchTemplate ?? ""), [project.branchTemplate]);
+  const saveTemplate = () => {
+    if (template.trim() === (project.branchTemplate ?? "")) return;
+    daemon.updateProject(project.id, { branchTemplate: template }).catch((err) => {
+      onError(errorText(err));
+      setTemplate(project.branchTemplate ?? "");
+    });
+  };
+
   // Removing asks first.
   const [confirmRemove, setConfirmRemove] = useState(false);
   const remove = () => setConfirmRemove(true);
@@ -227,6 +238,30 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
             >
               <FolderOpen className="size-3.5" /> Open docs folder
             </Button>
+          </div>
+
+          {/* Branch names */}
+          <div className="rounded-lg border px-4 py-3">
+            <div className="flex items-center gap-4">
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-medium">Branch names</div>
+                <div className="text-xs text-muted-foreground">
+                  How this project's tasks name their branches. <code>{"{ticket}"}</code> is the ticket in the task's title (EEAC-435),{" "}
+                  <code>{"{n}"}</code> its number, <code>{"{slug}"}</code> the rest of the title; or just a prefix, like <code>feature/</code>.
+                  Empty: a rule written in the repo (its CLAUDE.md, CONTRIBUTING or pull request template) or this project's
+                  instructions, else <code>agent/&lt;task&gt;</code>.
+                </div>
+              </div>
+              <Input
+                value={template}
+                onChange={(e) => setTemplate(e.target.value)}
+                onBlur={saveTemplate}
+                onKeyDown={(e) => e.key === "Enter" && (e.target as HTMLInputElement).blur()}
+                placeholder="EEAC-{n}-{slug}"
+                spellCheck={false}
+                className="h-7 w-52 shrink-0 font-mono text-xs"
+              />
+            </div>
           </div>
 
           {/* Repositories */}

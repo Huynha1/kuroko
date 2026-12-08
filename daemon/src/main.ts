@@ -157,6 +157,7 @@ async function handle(req: Request): Promise<unknown> {
           projectId: str(p, "projectId"),
           title: typeof p.title === "string" ? p.title : undefined,
           defaultRepoIds: optStrArray(p, "defaultRepoIds"),
+          branchTemplate: typeof p.branchTemplate === "string" ? p.branchTemplate : undefined,
         }),
       );
 
