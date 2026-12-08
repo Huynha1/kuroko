@@ -312,7 +312,14 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         const agents = t.title.startsWith("Research: tmux") && c.tabKey === "main";
         histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : agents ? subagentHistory(c) : []);
         // One background subagent still working, one waiting on an approval.
-        if (agents) c.backgroundTasks = 1;
+        if (agents) {
+          // The subagent, and a dev server Claude left running (its output reads below).
+          c.backgroundTasks = 2;
+          c.background = [
+            { taskId: "task-zellij", type: "local_agent", description: "zellij strengths" },
+            { taskId: "bg-dev", type: "local_bash", description: "pnpm dev", outputFile: "/tmp/preview-dev.output" },
+          ];
+        }
         if (sample) {
           c.status = "needs_approval";
           c.sessionId = "preview-session";
@@ -557,6 +564,13 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       const text = SAMPLE_FILES[path] ?? `// ${path}\n` + Array.from({ length: 40 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n") + "\n";
       return { path, text, binary: false, truncated: false, size: text.length };
     }
+    case "files.readLinked": {
+      // A file a chat linked: the same stand-in text, at a full path in the task's folder.
+      const rel = String(p.path);
+      const path = rel.startsWith("/") ? rel : `/Users/you/.agent-orchestrator/tasks/preview/${rel.replace(/^\.\//, "")}`;
+      const text = SAMPLE_FILES[rel] ?? `// ${rel}\n` + Array.from({ length: 60 }, (_, i) => `export const line${i + 1} = ${i + 1};`).join("\n") + "\n";
+      return { path, text, binary: false, truncated: false, size: text.length };
+    }
     case "files.image": {
       // A local image: a small drawn chart for any path with "chart" in it; otherwise missing.
       const path = String(p.path);
@@ -655,13 +669,20 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       }
       return null;
     }
+    case "chats.taskOutput": {
+      if (p.taskId !== "bg-dev") return null;
+      const n = Math.floor(Date.now() / 1000) % 1000;
+      const text = ["> web@0.1.0 dev", "> vite", "", "  VITE v6.0.0  ready in 412 ms", "", "  ➜  Local:   http://localhost:4102/", ...Array.from({ length: 6 }, (_, i) => `[vite] page reload src/App.tsx (${n - 5 + i})`)].join("\n") + "\n";
+      return { text, size: text.length };
+    }
     case "chats.stopTask": {
       // Stopped: its pending approval goes, and the SDK's "stopped" arrives as an entry.
       const c = chats.find((x) => x.id === p.chatId);
       const h = histories.get(String(p.chatId));
       if (!c || !h) return null;
       for (let i = approvals.length - 1; i >= 0; i--) if (approvals[i].chatId === c.id) approvals.splice(i, 1);
-      c.backgroundTasks = 0;
+      c.background = (c.background ?? []).filter((b) => b.taskId !== p.taskId);
+      c.backgroundTasks = c.background.length;
       const entry = { seq: h.length + 1, at: new Date().toISOString(), kind: "sdk" as const, data: { type: "system", subtype: "task_notification", task_id: p.taskId, tool_use_id: "ag-2", status: "stopped", summary: "zellij strengths" } };
       h.push(entry);
       setTimeout(() => {

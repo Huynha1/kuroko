@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Bot, ChevronDown, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowDownToLine, Bot, ChevronDown, FileCode, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TabSiteIcon } from "@/components/SiteIcon";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -17,6 +17,7 @@ import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
 import { cn } from "@/lib/utils";
 import type { ApprovalRequest, Chat, Task } from "@/types";
 import { DocView } from "@/components/side/DocView";
+import { FileTabView } from "@/components/side/FileTabView";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { VaultView } from "@/components/side/VaultView";
 
@@ -36,7 +37,9 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
 const PAST_ITEM = { kind: "past" as SideKind, label: "Previous chat", icon: History, hint: "" };
 /** A Markdown note opened from a link (an Obsidian note): not in the + menu either. */
 const DOC_ITEM = { kind: "doc" as SideKind, label: "Note", icon: FileText, hint: "" };
-const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? (kind === "doc" ? DOC_ITEM : PAST_ITEM);
+/** A file a chat linked: not in the + menu either. */
+const FILE_ITEM = { kind: "file" as SideKind, label: "File", icon: FileCode, hint: "" };
+const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? (kind === "doc" ? DOC_ITEM : kind === "file" ? FILE_ITEM : PAST_ITEM);
 
 /** Whether the open task has previous chats (set by the panel as it draws; one panel shows at a time). */
 let hasPrevious = false;
@@ -54,6 +57,7 @@ function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = [
   }
   if (tab.kind === "browser") return tab.title || (tab.url ? browserTitle(tab.url) : "New tab");
   if (tab.kind === "doc") return tab.title || "Note";
+  if (tab.kind === "file") return tab.title || tab.file?.split("#")[0].split("/").pop() || "File";
   if (tab.kind === "vault") return tab.title || "Obsidian";
   return item.label;
 }
@@ -243,6 +247,10 @@ export function SidePanel({
               renderPrevious()
             ) : t.kind === "past" ? (
               t.chatId ? renderPast(t.chatId) : null
+            ) : t.kind === "file" ? (
+              <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
+                <FileTabView taskId={task.id} link={t.file ?? ""} onTitle={(title) => t.title !== title && updateSideTab(task.id, t.id, { title })} />
+              </div>
             ) : t.kind === "doc" ? (
               <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
                 <DocView taskId={task.id} link={t.doc ?? ""} active={t.id === panel.active} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />

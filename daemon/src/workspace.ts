@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { lstat, open, readdir, readlink, realpath, stat } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { isAbsolute, join, relative, sep } from "node:path";
 import * as db from "./db.ts";
 import { baseRef } from "./tasks.ts";
 import type { DiffFile, FileContent, FileEntry, RepoChanges, Task } from "./protocol.ts";
@@ -187,6 +187,40 @@ export async function readIn(folder: string, rel: string): Promise<FileContent> 
   if ((await stat(full)).isDirectory()) throw new Error("That's a folder.");
   const { text, binary, truncated, size } = await readStart(full, MAX_FILE);
   return { path: rel, text, binary, truncated, size };
+}
+
+/**
+ * A file a chat linked or named (`app/src/App.tsx`, `~/notes/x.txt`, `/Users/…/y.ts`), for its
+ * own side panel tab. A relative path is looked for in the task's folder, then in each of its
+ * repo copies, then in those repos' own checkouts. `path` in the result is where it was found.
+ */
+export async function readLinked(taskId: string, linked: string): Promise<FileContent> {
+  const task = requireTask(taskId);
+  const raw = linked.trim();
+  const candidates: string[] = [];
+  if (raw.startsWith("~/")) candidates.push(join(homedir(), raw.slice(2)));
+  else if (isAbsolute(raw)) candidates.push(raw);
+  else {
+    const rel = raw.replace(/^\.\//, "");
+    candidates.push(join(task.folderPath, rel));
+    for (const tr of task.repos) candidates.push(join(tr.worktreePath, rel));
+    for (const tr of task.repos) {
+      const repo = db.getRepo(tr.repoId);
+      if (repo) candidates.push(join(repo.repoPath, rel));
+    }
+  }
+  for (const full of candidates) {
+    let info;
+    try {
+      info = await stat(full);
+    } catch {
+      continue;
+    }
+    if (info.isDirectory()) continue;
+    const { text, binary, truncated, size } = await readStart(full, MAX_FILE);
+    return { path: full, text, binary, truncated, size };
+  }
+  throw new Error(`Couldn't find ${raw}${isAbsolute(raw) || raw.startsWith("~/") ? "" : " in the task's folder or its repos"}.`);
 }
 
 // ── Open in VS Code ────────────────────────────────────────────────────────

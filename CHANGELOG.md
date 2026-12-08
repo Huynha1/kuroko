@@ -7,6 +7,17 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.25 (2026-12-08)
+
+### Added
+- **↑** in the message box brings back the message you sent before, as in a terminal; keep pressing for older ones, **↓** goes forward again and back to what you were typing. It only takes over at the top line (↑) or bottom line (↓), so moving around a long message still works.
+- Files a chat links or names open in the side panel: a `file://` link, or a path in a reply's code (`app/src/App.tsx:42`, `~/notes/todo.txt`, `/Users/…/main.go`). Each file gets its own tab (open as many as you like; ⌘-click opens one in the background), in its language's colours with line numbers, scrolled to the line if the link has one. Relative paths are looked for in the task's folder and its repos. Markdown files still open as formatted notes.
+- See what Claude left running in the background (a dev server, a build, a watcher). The task's row in the sidebar shows the command ("`pnpm dev` +1"); clicking it opens the task's **Agents** tab, where each background command opens onto its live output (following the end as it grows) and has a Stop button.
+
+### Fixed
+- **Settings → Models** reads your organisation's managed Claude Code settings (`/Library/Application Support/ClaudeCode/managed-settings.json`) as well as your own, as Claude Code does, so the model it shows next to Default is the one that actually runs.
+- Background shell commands and Monitors that Claude leaves running are no longer shown as subagents (with "0 steps" and "Starting…"). The chat says what's actually still running ("5 monitors still running") with a **Stop all** button, and the Agents tab lists them under **Background commands**, each with its own Stop. A subagent shows as working only while Claude Code still lists it as running, so one whose end was never reported isn't stuck on "working".
+
 ## v0.1.24 (2026-12-08)
 
 ### Changed

@@ -69,6 +69,8 @@ interface SdkMessage {
   tool_use_id?: string;
   task_id?: string;
   is_backgrounded?: boolean;
+  /** task_started: "local_agent" (a subagent), "local_bash" (a shell command), a Monitor's… */
+  task_type?: string;
   status?: string;
   summary?: string;
   last_tool_name?: string;
@@ -168,6 +170,11 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
       if (m.type === "system" && (m.subtype === "task_started" || m.subtype === "task_progress" || m.subtype === "task_notification")) {
         const parent = m.tool_use_id ? tools.get(m.tool_use_id) : undefined;
         if (!parent) continue;
+        // Background shell commands and Monitors report through the same events, but they aren't
+        // subagents (no steps, no report): they stay plain tool cards. The chat's waiting line
+        // and the Agents tab's "Background commands" list the ones still running.
+        const agentTask = !m.task_type || m.task_type === "local_agent" || m.task_type === "local_workflow";
+        if (!parent.agent && (!AGENT_TOOLS.has(parent.name) || !agentTask)) continue;
         const run = agentOf(parent);
         run.tracked = true;
         if (m.task_id) run.taskId = m.task_id;

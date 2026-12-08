@@ -45,3 +45,46 @@ export function noteMarkdown(content: string, links: Record<string, string | nul
 
 /** obsidian:// link that opens a note in Obsidian itself. */
 export const obsidianUrl = (path: string) => `obsidian://open?path=${encodeURIComponent(path)}`;
+
+/** A link to a file that isn't a note: file://… (any file but .md), or `file:` + a path relative to the task. */
+export const isFileLink = (url: string | undefined | null): boolean => /^file:/i.test(url ?? "") && !isDocUrl(url);
+
+/**
+ * A file path written in a reply's inline code, with its line if it has one: absolute
+ * (`/Users/…/x.ts`), home (`~/x.txt`), or relative with a folder and an extension
+ * (`app/src/App.tsx:42`). Null for anything else (a URL, a branch name, `@types/node`).
+ */
+export function filePathOf(text: string): { path: string; line: number | null } | null {
+  const t = text.trim();
+  if (!t || /\s/.test(t) || /^[a-z][a-z0-9+.-]*:\/\//i.test(t)) return null;
+  const m = /^(.+?)(?::(\d+)(?::\d+)?|#L(\d+))?$/.exec(t);
+  if (!m) return null;
+  const path = m[1];
+  const line = Number(m[2] ?? m[3]) || null;
+  const absolute = /^(\/|~\/|\.\.?\/)/.test(path);
+  // A file at the end (name.ext), and for a relative path a folder before it.
+  const file = /(^|\/)[\w.@+-]*[\w@+-]\.[A-Za-z][A-Za-z0-9]{0,9}$/.test(path) || /(^|\/)(Dockerfile|Makefile|\.[\w.-]+)$/.test(path);
+  if (!file || path.endsWith("/")) return null;
+  if (!absolute && !path.includes("/")) return null;
+  if (path.startsWith("@") && !path.includes(".")) return null;
+  return { path, line };
+}
+
+/** The link that opens a file path in its side panel tab. */
+export function fileLinkOf(path: string, line: number | null = null): string {
+  const base = /^(\/|~\/)/.test(path) ? `file://${encodeURI(path)}` : `file:${encodeURI(path)}`;
+  return line ? `${base}#L${line}` : base;
+}
+
+/** A file link back to its path and line (the reverse of fileLinkOf; any file:// link too). */
+export function parseFileLink(url: string): { path: string; line: number | null } {
+  const [raw, frag = ""] = url.replace(/^file:(\/\/)?/i, "").split("#");
+  let path = raw;
+  try {
+    path = decodeURI(raw);
+  } catch {
+    // a stray %: as written
+  }
+  const line = Number(/^L(\d+)/.exec(frag)?.[1]) || null;
+  return { path, line };
+}

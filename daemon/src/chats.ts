@@ -11,7 +11,7 @@
 // history again after a reload, and pushed to the app as it happens.
 
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "./claudeCode.ts";
 import * as db from "./db.ts";
@@ -30,7 +30,7 @@ import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
-import { CHAT_MODES, NEW_CHAT_TITLE, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
+import { CHAT_MODES, NEW_CHAT_TITLE, type BackgroundTask, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
 /** Close a chat's SDK process after this long without activity (resumed on the next message). */
 const IDLE_CLOSE_MS = 15 * 60_000;
@@ -90,7 +90,9 @@ interface Live {
   /** Settings changed while it was busy: close it once the turn ends, to restart with them. */
   restartWhenIdle?: boolean;
   /** Background subagents (and other background work) still running after the turn. */
-  background: Set<string>;
+  background: Map<string, BackgroundTask>;
+  /** Where each background command writes its output (from its launch result), by task id. */
+  outputs: Map<string, string>;
 }
 
 const live = new Map<string, Live>();
@@ -747,7 +749,7 @@ function start(chat: Chat, task: Task): Live {
     },
   });
 
-  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null }, background: new Set() };
+  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null }, background: new Map(), outputs: new Map() };
   live.set(chatId, session);
   void pump(chatId, session);
   return session;
@@ -787,12 +789,35 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
   if (msg.type === "system" && msg.subtype === "init") {
     for (const c of msg.terminal_slash_commands ?? []) session.terminalCommands.add(c);
   }
+  // A command started in the background says where its output goes: kept, to show it.
+  if (msg.type === "user") {
+    const content = (msg.message as { content?: unknown }).content;
+    for (const block of Array.isArray(content) ? content : []) {
+      if ((block as { type?: string }).type !== "tool_result") continue;
+      const inner = (block as { content?: unknown }).content;
+      const text = typeof inner === "string" ? inner : Array.isArray(inner) ? inner.map((c) => (c as { text?: string }).text ?? "").join("\n") : "";
+      const m = /in background with ID: (\S+?)\.? Output is being written to: (\S+)/.exec(text);
+      if (m) {
+        session.outputs.set(m[1], m[2]);
+        const task = session.background.get(m[1]);
+        if (task && !task.outputFile) {
+          task.outputFile = m[2];
+          listener.changed();
+        }
+      }
+    }
+  }
   // What's still running in the background (subagents Claude started): the full set each time.
   if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
-    const now = new Set(msg.tasks.filter((t) => !t.ambient).map((t) => t.task_id));
+    const now = new Map(
+      msg.tasks
+        .filter((t) => !t.ambient)
+        .map((t) => [t.task_id, { taskId: t.task_id, type: t.task_type, description: t.description, outputFile: session.outputs.get(t.task_id) }] as const),
+    );
     const before = session.background.size;
+    const changed = now.size !== before || [...now.keys()].some((id) => !session.background.has(id));
     session.background = now;
-    if (now.size !== before) listener.changed();
+    if (changed) listener.changed();
     // Not closed for being idle while they work; once they've finished, the usual timer.
     if (now.size) clearIdle(session);
     else if (before && db.getChat(chatId)?.status === "idle") armIdle(chatId, session);
@@ -874,6 +899,36 @@ export async function stopTask(chatId: string, taskId: string) {
 /** How many background subagents (or other background tasks) a chat has running. */
 export function backgroundCount(chatId: string): number {
   return live.get(chatId)?.background.size ?? 0;
+}
+
+/**
+ * The end of a background command's output (at most `bytes`), while it's running. Only a
+ * file a command of this chat said it writes to (never any other path).
+ */
+export function taskOutput(chatId: string, taskId: string, bytes = 64_000): { text: string; size: number } | null {
+  const file = live.get(chatId)?.outputs.get(taskId);
+  if (!file) return null;
+  try {
+    const size = statSync(file).size;
+    const start = Math.max(0, size - bytes);
+    const fd = openSync(file, "r");
+    try {
+      const buf = Buffer.alloc(size - start);
+      readSync(fd, buf, 0, buf.length, start);
+      // Starting mid-file: drop the partial first line.
+      const text = buf.toString("utf8");
+      return { text: start > 0 ? text.slice(text.indexOf("\n") + 1) : text, size };
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return { text: "", size: 0 };
+  }
+}
+
+/** The chat's background work still running, as Claude Code last listed it. */
+export function backgroundTasks(chatId: string): BackgroundTask[] {
+  return [...(live.get(chatId)?.background.values() ?? [])];
 }
 
 function armIdle(chatId: string, session: Live) {

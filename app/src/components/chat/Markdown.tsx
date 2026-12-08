@@ -10,7 +10,7 @@ import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markd
 import remarkGfm from "remark-gfm";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { isWebUrl, openExternally, useOpenLink } from "@/lib/links";
-import { isDocUrl } from "@/lib/docLinks";
+import { fileLinkOf, filePathOf, isDocUrl, isFileLink } from "@/lib/docLinks";
 import { cn } from "@/lib/utils";
 import { nodeText, rehypeDrafts, type HastNode } from "@/lib/drafts";
 import { ReplyImage } from "@/components/chat/ReplyImage";
@@ -31,7 +31,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
         e.preventDefault();
         if (!href) return;
         // A note (obsidian://open, or a .md file) opens in the side panel; other obsidian:// links in Obsidian.
-        if (web || isDocUrl(href)) openLink(href, { background: e.metaKey });
+        if (web || isDocUrl(href) || isFileLink(href)) openLink(href, { background: e.metaKey });
         else if (/^(mailto|obsidian):/i.test(href)) openExternally(href);
       }}
       className="cursor-pointer text-sky-400 underline decoration-sky-400/40 underline-offset-2 hover:decoration-sky-400"
@@ -50,6 +50,24 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
         <ContextMenuItem onSelect={() => void navigator.clipboard.writeText(href!)}>Copy link</ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>
+  );
+}
+
+/** A file path written as code (`app/src/App.tsx:42`): still code, but clicking opens the file in the side panel. */
+function FilePath({ text, path, line }: { text: string; path: string; line: number | null }) {
+  const openLink = useOpenLink();
+  const open = (background = false) => openLink(fileLinkOf(path, line), { background });
+  return (
+    <code
+      role="link"
+      tabIndex={0}
+      title={`Open ${path} in the side panel`}
+      onClick={(e) => open(e.metaKey)}
+      onKeyDown={(e) => e.key === "Enter" && open()}
+      className="cursor-pointer rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] underline decoration-muted-foreground/30 underline-offset-2 hover:text-sky-300 hover:decoration-sky-400"
+    >
+      {text}
+    </code>
   );
 }
 
@@ -110,6 +128,9 @@ const COMPONENTS: Components = {
     ) : typeof children === "string" && isDocUrl(children.trim()) ? (
       // A path to a .md file in backticks: opens in the side panel too.
       <DocPath path={children.trim()} />
+    ) : typeof children === "string" && filePathOf(children) ? (
+      // Any other file path in backticks: opens the file in its own side panel tab.
+      <FilePath text={children} {...filePathOf(children)!} />
     ) : (
       <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
     ),

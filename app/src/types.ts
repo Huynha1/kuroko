@@ -93,6 +93,8 @@ export interface Chat {
   terminalOwned?: boolean;
   /** Background subagents (or other background work) still running after its turn. */
   backgroundTasks?: number;
+  /** Those tasks, as Claude Code lists them (snapshot only). */
+  background?: BackgroundTask[];
   /** When it was last sent a message (since the daemon started): the current turn's start. */
   lastMessageAt?: string;
 }
@@ -500,4 +502,13 @@ export interface UsageStats {
   overrides: ModelPrice[];
   /** The models with a list price, to map to. */
   pricedModels: { id: string; name: string }[];
+}
+
+/** Background work a chat's agent started that's still running: a subagent ("local_agent"), a shell command ("local_bash"), a Monitor… */
+export interface BackgroundTask {
+  taskId: string;
+  type: string;
+  description: string;
+  /** A shell command's output file (daemon.taskOutput reads it). */
+  outputFile?: string;
 }

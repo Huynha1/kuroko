@@ -19,14 +19,21 @@ import type { GatewayModels } from "./protocol.ts";
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 
 /** Claude Code's env: the settings file's "env" over this process's environment. */
+/** An organisation's settings for Claude Code on this Mac (IT puts them there). They win over the user's own. */
+const MANAGED_SETTINGS = "/Library/Application Support/ClaudeCode/managed-settings.json";
+
 export function claudeEnv(): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) if (typeof v === "string") env[k] = v;
-  try {
-    const s = JSON.parse(readFileSync(join(CLAUDE_DIR, "settings.json"), "utf8")) as { env?: Record<string, unknown> };
-    for (const [k, v] of Object.entries(s.env ?? {})) if (typeof v === "string") env[k] = v;
-  } catch {
-    // no settings file: the environment alone
+  // Yours, then the managed ones over them, as Claude Code applies them: a work Mac's
+  // managed settings can name the models (ANTHROPIC_MODEL…), and they're what runs.
+  for (const file of [join(CLAUDE_DIR, "settings.json"), MANAGED_SETTINGS]) {
+    try {
+      const s = JSON.parse(readFileSync(file, "utf8")) as { env?: Record<string, unknown> };
+      for (const [k, v] of Object.entries(s.env ?? {})) if (typeof v === "string") env[k] = v;
+    } catch {
+      // no such file
+    }
   }
   return env;
 }

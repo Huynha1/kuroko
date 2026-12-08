@@ -10,7 +10,7 @@ import { daemon, errorText } from "@/lib/daemon";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault" | "file";
 export interface SideTab {
   id: string;
   kind: SideKind;
@@ -23,6 +23,8 @@ export interface SideTab {
   chatId?: string;
   /** A Markdown note ("doc"): the link it was opened from (obsidian://, file:// or a path). */
   doc?: string;
+  /** A file a chat linked ("file"): its link (file://… or file:<relative path>, #L<line>). */
+  file?: string;
 }
 export interface PanelState {
   open: boolean;
@@ -100,7 +102,7 @@ const lastOpened = new Map<string, string>();
 export function openSideTab(
   taskId: string,
   kind: SideKind,
-  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; background?: boolean; after?: string } = {},
+  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; file?: string; background?: boolean; after?: string } = {},
 ): string {
   const p = panelOf(taskId);
   const existing =
@@ -108,17 +110,22 @@ export function openSideTab(
       ? p.tabs.find((t) => t.session === opts.session)
       : kind === "doc"
         ? p.tabs.find((t) => t.kind === "doc" && t.doc === opts.doc)
+      : kind === "file"
+        ? p.tabs.find((t) => t.kind === "file" && t.file?.split("#")[0] === opts.file?.split("#")[0])
       : !opts.fresh || !MULTI_KINDS.includes(kind)
         ? p.tabs.find((t) => t.kind === kind)
         : undefined;
   if (existing) {
-    setPanel(taskId, { ...p, open: true, active: existing.id });
+    // The same file at another line: that tab goes to the new line.
+    const tabs = kind === "file" && opts.file && existing.file !== opts.file ? p.tabs.map((t) => (t.id === existing.id ? { ...t, file: opts.file } : t)) : p.tabs;
+    setPanel(taskId, { ...p, tabs, open: true, active: existing.id });
     return existing.id;
   }
   const tab: SideTab = { id: `${kind}-${crypto.randomUUID().slice(0, 8)}`, kind };
   if (kind === "terminal") tab.session = opts.session;
   if (kind === "browser") tab.url = opts.url ?? "";
   if (kind === "doc") tab.doc = opts.doc ?? "";
+  if (kind === "file") tab.file = opts.file ?? "";
   const tabs = [...p.tabs];
   let at = tabs.length;
   if (opts.after) {

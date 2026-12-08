@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -14,6 +14,8 @@ import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
+import { kindOf } from "@/lib/background";
+import { openSideTab } from "@/lib/sidePanel";
 import { leaveAnimation, useLeaving } from "@/lib/leaving";
 import { chatWorkingSince, formatShort, useElapsed } from "@/lib/duration";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
@@ -330,6 +332,8 @@ export function Sidebar({
     const isUnread = unreadChats.length > 0;
     // Replied and not seen yet (not while it's working or waiting on you, which show themselves).
     const replied = isUnread && !wait && task.status !== "running" && task.status !== "queued";
+    // Commands Claude left running (a dev server, a build): shown so you know something's going on.
+    const commands = chats.filter((c) => c.taskId === task.id).flatMap((c) => (c.background ?? []).filter((b) => kindOf(b) !== "subagent"));
     return (
     <li
       key={task.id}
@@ -383,6 +387,24 @@ export function Sidebar({
             </span>
             {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
             {replied && <RepliedAgo chats={unreadChats} />}
+            {commands.length > 0 && (
+              <span
+                role="button"
+                tabIndex={-1}
+                title={`Running in the background:\n${commands.map((c) => c.description).join("\n")}\n\nClick to see the output`}
+                onClick={(e) => {
+                  // Opens the task with its Agents tab, where the output and Stop are.
+                  e.stopPropagation();
+                  onSelect({ kind: "task", id: task.id });
+                  openSideTab(task.id, "agents");
+                }}
+                className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-sky-400/90 hover:text-sky-300"
+              >
+                <SquareTerminal className="size-3 shrink-0" />
+                <span className="truncate font-mono">{commands[0].description}</span>
+                {commands.length > 1 && <span className="shrink-0">+{commands.length - 1}</span>}
+              </span>
+            )}
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
             {task.status === "running" && <WorkingFor chats={chats.filter((c) => c.taskId === task.id)} />}
             {task.status === "queued" && <span className="mt-0.5 block text-[11px] text-muted-foreground">Waiting for a free slot</span>}

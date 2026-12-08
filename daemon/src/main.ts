@@ -284,6 +284,8 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     case "files.read":
       return workspace.read(str(p, "taskId"), str(p, "path"));
+    case "files.readLinked":
+      return workspace.readLinked(str(p, "taskId"), str(p, "path"));
     case "files.image": {
       // An image a reply shows by its path; relative paths are in the task's folder.
       const task = typeof p.taskId === "string" ? db.getTask(p.taskId) : undefined;
@@ -441,6 +443,9 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     }
 
+    case "chats.taskOutput":
+      return chats.taskOutput(str(p, "chatId"), str(p, "taskId"));
+
     case "chats.stopTask":
       await chats.stopTask(str(p, "chatId"), str(p, "taskId"));
       return null;
@@ -587,7 +592,7 @@ function snapshot(): Snapshot {
       const sent = chats.lastMessageAt(c.id);
       let chat: Chat = c.terminal && chats.ownsTerminal(c.id) ? { ...c, terminalOwned: true } : c;
       if (sent) chat = { ...chat, lastMessageAt: sent };
-      return background ? { ...chat, backgroundTasks: background } : chat;
+      return background ? { ...chat, backgroundTasks: background, background: chats.backgroundTasks(c.id) } : chat;
     }),
     approvals: chats.approvals(),
     naming: chats.naming(),

@@ -27,7 +27,7 @@ import { seedDraft } from "@/lib/draftSeed";
 import { requestFind } from "@/components/FindBar";
 import { UnreadDot } from "@/components/UnreadDot";
 import { setTaskChanges } from "@/lib/taskChanges";
-import { isDocUrl } from "@/lib/docLinks";
+import { isDocUrl, isFileLink } from "@/lib/docLinks";
 import { MULTI_KINDS, adoptSideBrowsers, closeSideTab, openPastChat, openSideTab, panelOf, selectSideTab, savePanelWidth, savedPanelWidth, setPanelFull, setPanelOpen, sideSessions, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
@@ -603,6 +603,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     (url: string, _fromTabId: string, opts: OpenLinkOptions = {}) => {
       // A note opens in its own side panel tab, whatever the link setting (that's for web pages).
       if (isDocUrl(url) && !opts.external) return void openSideTab(task.id, "doc", { doc: url, background: opts.background });
+      // Any other file a chat linked or named: its own tab, showing its text (several can be open).
+      if (isFileLink(url) && !opts.external) return void openSideTab(task.id, "file", { file: url, background: opts.background });
       if (opts.external || linkTarget() === "external") return openExternally(url);
       const open = panelOf(task.id).tabs.find((t) => t.kind === "browser" && t.url && sameUrl(t.url, url));
       if (open) {

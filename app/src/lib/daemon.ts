@@ -17,6 +17,8 @@ export const daemon = {
   taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
   listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
   readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),
+  /** A file a chat linked or named (absolute, ~/, or relative to the task's folder or a repo). */
+  readLinkedFile: (taskId: string, path: string) => request<FileContent>("files.readLinked", { taskId, path }),
   /** An image a reply shows by its path (relative: in the task's folder), as base64. */
   readImage: (taskId: string | null, path: string) => request<{ mediaType: string; data: string }>("files.image", { taskId, path }),
   /** Each repo's branch, what isn't pushed, and its pull request (for the header). */
@@ -41,6 +43,8 @@ export const daemon = {
   cloneDirInfo: () => request<{ path: string; exists: boolean }>("settings.cloneDir"),
   /** Stops one subagent a chat started (its task id from the SDK); the chat carries on. */
   stopTask: (chatId: string, taskId: string) => request<void>("chats.stopTask", { chatId, taskId }),
+  /** The end of a background command's output while it runs (null: not known). */
+  taskOutput: (chatId: string, taskId: string) => request<{ text: string; size: number } | null>("chats.taskOutput", { chatId, taskId }),
   /** What Kuroko keeps on disk (Settings → Storage); measured now, so takes a moment. */
   storageUsage: () => request<StorageUsage>("storage.usage"),
   usageStats: (range: UsageRange) => request<UsageStats>("usage.stats", { range }),

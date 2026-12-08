@@ -102,6 +102,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     items: [
       ["↩", "Send (while Claude works: queue a follow-up)"],
       ["⇧↩", "New line"],
+      ["↑  ↓", "Your earlier messages in this chat (at the top or bottom line of the box)"],
       ["/", "Commands and skills"],
       ["⇧Tab", "Cycle the mode: Auto, Manual, Accept edits, Plan"],
       ["Esc", "Stop Claude (in an empty message box)"],

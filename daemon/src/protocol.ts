@@ -24,7 +24,19 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 52;
+export const PROTOCOL_VERSION = 55;
+
+/**
+ * One piece of background work a chat's agent started and Claude Code says is still running:
+ * a subagent ("local_agent"), a shell command ("local_bash"), a Monitor ("monitor"…) or other.
+ */
+export interface BackgroundTask {
+  taskId: string;
+  type: string;
+  description: string;
+  /** A shell command's output file (chats.taskOutput reads it); unknown for other kinds. */
+  outputFile?: string;
+}
 
 /** The title of a task made with ⌘N; its first chat names it. */
 export const NEW_CHAT_TITLE = "New chat";
@@ -158,6 +170,8 @@ export interface Chat {
   terminalOwned?: boolean;
   /** Background subagents (or other background work) still running after its turn (snapshot only). */
   backgroundTasks?: number;
+  /** Those tasks, as Claude Code lists them (snapshot only). */
+  background?: BackgroundTask[];
   /** When it was last sent a message, since the daemon started: the current turn's start (snapshot only). */
   lastMessageAt?: string;
   createdAt: string;

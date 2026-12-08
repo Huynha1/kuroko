@@ -52,6 +52,7 @@ import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
+import { backgroundLabel } from "@/lib/background";
 import { cn } from "@/lib/utils";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { formatDuration, formatElapsed, formatWhen, rememberThought, thoughtTime, useElapsed } from "@/lib/duration";
@@ -109,6 +110,15 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // What you've sent here, oldest first (a repeat in a row once), for ↑ in the message box.
+  const sentPrompts = useMemo(
+    () =>
+      items
+        .filter((i): i is Extract<typeof i, { kind: "user" }> => i.kind === "user" && !!i.text.trim())
+        .map((i) => i.text)
+        .filter((t, n, all) => t !== all[n - 1]),
+    [items],
+  );
   // Replies that arrive while the chat is open fade in (ones there on opening don't).
   // A reply that streamed in live was already showing, so its stored copy doesn't.
   const seen = useRef<{ chatId: string; keys: Set<string>; fresh: Set<string> } | null>(null);
@@ -124,9 +134,11 @@ export function ChatView({
   hadLiveText.current = live.some((b) => b.type === "text" && !!b.text);
   // Shared with every card below; kept stable so streaming doesn't redraw them.
   const backgroundActive = (current?.backgroundTasks ?? 0) > 0;
+  // Which tasks Claude Code says are still running (by id), so a card can't be left "working".
+  const liveKey = (current?.background ?? []).map((b) => b.taskId).join(",");
   const subagents = useMemo(
-    () => ({ waiting, backgroundActive, watch: (id: string) => showAgent(task.id, id), chatId: chat?.id }),
-    [waiting, backgroundActive, task.id, chat?.id],
+    () => ({ waiting, backgroundActive, live: current?.background ? new Set(liveKey.split(",").filter(Boolean)) : null, watch: (id: string) => showAgent(task.id, id), chatId: chat?.id }),
+    [waiting, backgroundActive, liveKey, task.id, chat?.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const paths = useMemo(() => ({ root: task.folderPath, repos }), [task.folderPath, repos]);
   // Every tool use with a card, subagents' included: an approval for any other shows on its own.
@@ -446,7 +458,10 @@ export function ChatView({
               ))}
               {status === "running" && !streamingText && <Working since={turnStart} />}
               {status !== "running" && status !== "queued" && (current?.backgroundTasks ?? 0) > 0 && (
-                <Working label={`${current!.backgroundTasks} ${current!.backgroundTasks === 1 ? "subagent" : "subagents"} still working: Claude picks up their reports when they finish`} />
+                <div className="flex items-center gap-3">
+                  <Working label={backgroundLabel(current!.background, current!.backgroundTasks!)} />
+                  {chat && current?.background?.length ? <StopAll chatId={chat.id} taskIds={current.background.map((b) => b.taskId)} onError={onError} /> : null}
+                </div>
               )}
               {status === "queued" && <Working label="Waiting for a free slot…" />}
               {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
@@ -486,6 +501,7 @@ export function ChatView({
       ) : (
       <Composer
         zoom={zoom}
+        history={sentPrompts}
         autoFocus
         controls={
           current && (
@@ -617,6 +633,28 @@ function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNod
 }
 
 /** Claude is busy. With `since` (when the turn began): "Working for 12s", counting up. */
+/** Stops every background task still running (a Monitor left watching, a stuck command); the chat carries on. */
+function StopAll({ chatId, taskIds, onError }: { chatId: string; taskIds: string[]; onError: (m: string) => void }) {
+  const [stopping, setStopping] = useState(false);
+  return (
+    <button
+      disabled={stopping}
+      onClick={() => {
+        setStopping(true);
+        void Promise.allSettled(taskIds.map((id) => daemon.stopTask(chatId, id))).then((results) => {
+          setStopping(false);
+          const failed = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+          if (failed) onError(errorText(failed.reason));
+        });
+      }}
+      title="Stop them all (the chat carries on, and Claude is told they stopped)"
+      className="rounded-md px-1.5 py-0.5 text-xs text-muted-foreground transition-colors hover:bg-red-500/10 hover:text-red-400 disabled:opacity-60"
+    >
+      {stopping ? "Stopping…" : taskIds.length === 1 ? "Stop it" : "Stop all"}
+    </button>
+  );
+}
+
 function Working({ label, since }: { label?: string; since?: number | null }) {
   const elapsed = useElapsed(since ?? null);
   return (
@@ -910,7 +948,14 @@ function ToolCard({
 /** Each chat's scroll position (by task and chat tab), kept while Kuroko is open. */
 const SCROLLS = new Map<string, { top: number; bottom: boolean }>();
 
-export const SubagentContext = createContext<{ waiting: ApprovalRequest[]; backgroundActive: boolean; watch?: (toolUseId: string) => void; chatId?: string }>({ waiting: [], backgroundActive: false });
+export const SubagentContext = createContext<{
+  waiting: ApprovalRequest[];
+  backgroundActive: boolean;
+  /** The task ids Claude Code says are still running (null: not known). */
+  live?: Set<string> | null;
+  watch?: (toolUseId: string) => void;
+  chatId?: string;
+}>({ waiting: [], backgroundActive: false });
 
 const formatRunTime = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
 
@@ -935,7 +980,7 @@ export function AgentCard({
   /** Follow it in the side panel's Agents tab (shown on cards in the chat). */
   onWatch?: () => void;
 }) {
-  const { waiting, backgroundActive, chatId } = useContext(SubagentContext);
+  const { waiting, backgroundActive, live, chatId } = useContext(SubagentContext);
   const [open, setOpen] = useState(defaultOpen);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -945,7 +990,9 @@ export function AgentCard({
   const pendingIds = new Set(waiting.map((w) => w.toolUseId));
   const needsYou = steps.some((x) => x.kind === "tool" && pendingIds.has(x.toolUseId));
   // Working while the SDK hasn't said it ended, and something is still running it.
-  const working = (run?.status ?? (item.result ? "completed" : "running")) === "running" && (busy || backgroundActive);
+  // A background one is working only while Claude Code still lists it (when the list is known).
+  const stillListed = run?.taskId && live ? live.has(run.taskId) : backgroundActive;
+  const working = (run?.status ?? (item.result ? "completed" : "running")) === "running" && (busy || stillListed);
   const status = needsYou ? "waiting" : working ? "working" : (run?.status === "running" ? (item.result && !run.background ? "completed" : "stopped") : (run?.status ?? (item.result ? "completed" : "stopped")));
   const description = typeof item.input.description === "string" ? item.input.description : toolSummary(item.name, item.input, root);
   const brief = typeof item.input.prompt === "string" ? item.input.prompt : "";
@@ -1290,9 +1337,12 @@ function Composer({
   onSend,
   onStop,
   autoFocus,
+  history = [],
 }: {
   /** Focus the box when it appears, if nothing else has focus (a new task, ⌘T). */
   autoFocus?: boolean;
+  /** Messages sent in this chat, oldest first: ↑ and ↓ go back and forth through them. */
+  history?: string[];
   /** Model, effort and mode, in the box's bottom row. */
   controls?: ReactNode;
   /** The status line, under the box. */
@@ -1314,6 +1364,10 @@ function Composer({
   onStop: () => void;
 }) {
   const ref = useRef<MarkdownEditorHandle>(null);
+  // ↑ / ↓ through what you've sent, as in a terminal. `at`: how far back (null: your own draft,
+  // kept in `saved` while you look back). Typing makes the recalled text your draft.
+  const recall = useRef<{ at: number | null; saved: string; shown: string | null }>({ at: null, saved: "", shown: null });
+  if (recall.current.at !== null && draft !== recall.current.shown) recall.current = { at: null, saved: "", shown: null };
   // Formatting on (Teams-style): a toolbar over the text, ↩ a new line, ⌘↩ or the button sends.
   const [formatting, toggleFormatting] = useFormattingMode();
 
@@ -1437,6 +1491,20 @@ function Composer({
               }
               if ((e.key === "Enter" && !e.shiftKey) || e.key === "Tab") {
                 choose(matches[Math.min(picked, matches.length - 1)], e.key === "Enter");
+                return handled();
+              }
+            }
+            // ↑ at the top of the box: the message sent before; ↓ at the bottom: back towards your draft.
+            if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !e.shiftKey && !e.altKey && !e.metaKey && !e.ctrlKey && t && t.selectionStart === t.selectionEnd && history.length) {
+              const r = recall.current;
+              const up = e.key === "ArrowUp";
+              const onEdge = up ? !t.value.slice(0, t.selectionStart).includes("\n") : !t.value.slice(t.selectionEnd).includes("\n");
+              const next = up ? (r.at === null ? history.length - 1 : r.at - 1) : r.at === null ? null : r.at + 1;
+              if (onEdge && (up ? next !== null && next >= 0 : r.at !== null)) {
+                const saved = r.at === null ? t.value : r.saved;
+                const text = next !== null && next < history.length ? history[next] : saved;
+                recall.current = { at: next !== null && next < history.length ? next : null, saved, shown: text };
+                t.replace(0, t.value.length, text, text.length, text.length);
                 return handled();
               }
             }

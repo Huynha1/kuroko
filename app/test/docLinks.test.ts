@@ -28,3 +28,30 @@ test("noteMarkdown: wikilinks become links, embeds images, front matter goes, co
   assert.ok(md.includes("![pic one.png](<file:///v/pic%20one.png>)"));
   assert.ok(md.includes("```\n[[Plan]]\n```"));
 });
+
+import { fileLinkOf, filePathOf, isFileLink, parseFileLink } from "@/lib/docLinks";
+
+test("filePathOf: paths in a reply's code open as files", () => {
+  assert.deepEqual(filePathOf("app/src/App.tsx"), { path: "app/src/App.tsx", line: null });
+  assert.deepEqual(filePathOf("app/src/App.tsx:42"), { path: "app/src/App.tsx", line: 42 });
+  assert.deepEqual(filePathOf("src/x.ts:42:7"), { path: "src/x.ts", line: 42 });
+  assert.deepEqual(filePathOf("/Users/me/proj/main.go"), { path: "/Users/me/proj/main.go", line: null });
+  assert.deepEqual(filePathOf("~/notes/todo.txt"), { path: "~/notes/todo.txt", line: null });
+  assert.deepEqual(filePathOf("./Dockerfile"), { path: "./Dockerfile", line: null });
+  assert.deepEqual(filePathOf("daemon/tmux.conf"), { path: "daemon/tmux.conf", line: null });
+});
+
+test("filePathOf: other code isn't a file", () => {
+  for (const s of ["npm run build", "origin/main", "@types/node", "App.tsx", "https://x.com/a.js", "agent/fix-login", "a/b/", "git push origin HEAD"]) {
+    assert.equal(filePathOf(s), null, s);
+  }
+});
+
+test("file links: made and read back, notes excluded", () => {
+  assert.equal(fileLinkOf("app/src/My File.tsx", 3), "file:app/src/My%20File.tsx#L3");
+  assert.deepEqual(parseFileLink(fileLinkOf("app/src/My File.tsx", 3)), { path: "app/src/My File.tsx", line: 3 });
+  assert.deepEqual(parseFileLink("file:///Users/me/x.ts"), { path: "/Users/me/x.ts", line: null });
+  assert.ok(isFileLink("file:///Users/me/x.ts"));
+  assert.ok(!isFileLink("file:///Users/me/Plan.md")); // a note: opens as a note
+  assert.ok(!isFileLink("https://x.com"));
+});
