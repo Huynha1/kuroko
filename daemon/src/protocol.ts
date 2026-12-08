@@ -36,6 +36,8 @@ export interface BackgroundTask {
   description: string;
   /** A shell command's output file (chats.taskOutput reads it); unknown for other kinds. */
   outputFile?: string;
+  /** When it started (ms since 1970): Claude Code's task_started, else when it was first listed. */
+  startedAt?: number;
 }
 
 /** The title of a task made with ⌘N; its first chat names it. */

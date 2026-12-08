@@ -173,7 +173,9 @@ export function SidePanel({
         "group/tabset relative flex h-full min-w-0 flex-col bg-background outline-none",
         // The same outline flash as a pane in the workspace gaining focus (index.css).
         "pane-focus-flash after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0",
-        focused && "is-focused",
+        // Not over a web page: the native page covers all but the top of the outline (a
+        // stray blue line over the tab bar and toolbar).
+        focused && panel.tabs.find((t) => t.id === panel.active)?.kind !== "browser" && "is-focused",
       )}>
       {/* The tab bar, like a pane's. */}
       {/* With no tabs (the list showing), the bar carries the selected line itself (index.css). */}

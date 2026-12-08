@@ -1,10 +1,9 @@
 // The chat's turn rail (after T3 Code's timeline minimap): a short line at the chat's left
 // edge for each message you sent. The turns on screen are brighter; pointing at the rail
 // grows the nearest line (and its neighbours a little), shows what you asked and how Claude's
-// reply began, and a click glides there. ↑ / ↓ above and below step a turn at a time.
+// reply began, and a click glides there.
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type RefObject } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
 import { cn } from "@/lib/utils";
 
 export interface MinimapTurn {
@@ -53,6 +52,7 @@ export function ChatMinimap({
   /** Turns on screen now (by index). */
   const [inView, setInView] = useState<{ first: number; last: number } | null>(null);
   const [roomy, setRoomy] = useState(false);
+  const lastShown = useRef<{ turn: MinimapTurn; line: number } | null>(null);
 
   const n = turns.length;
   const elementOf = useCallback(
@@ -129,9 +129,14 @@ export function ChatMinimap({
     onUserScroll?.();
     el.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
   };
-  const current = inView?.first ?? null;
   const hoverLine = hover === null ? null : lineOf(hover);
   const shown = hover === null ? null : turns[hover];
+  // The preview stays mounted after the pointer leaves (with the last turn shown), so it
+  // fades out rather than vanishing, and glides from turn to turn rather than jumping.
+  if (shown && hoverLine !== null && (lastShown.current?.turn !== shown || lastShown.current.line !== hoverLine)) {
+    lastShown.current = { turn: shown, line: hoverLine };
+  }
+  const preview = lastShown.current;
 
   return (
     // Only the rail itself takes the pointer: the rest of the chat's edge scrolls and clicks as usual.
@@ -144,20 +149,12 @@ export function ChatMinimap({
           scroller.current?.scrollBy({ top: e.deltaY });
         }}
         className={cn(
-          "group/rail pointer-events-auto absolute top-1/2 -translate-y-1/2 transition-opacity duration-150",
+          "group/rail pointer-events-auto absolute top-1/2 -translate-y-1/2 transition-opacity duration-300 ease-out",
           // Room on the chat's left: always shown. Else a thin strip at the edge, shown on hover.
           roomy ? "left-3 w-8 opacity-100" : "left-0 w-3 opacity-0 hover:opacity-100 focus-within:opacity-100",
         )}
         style={{ height: `min(${(n - 1) * SPACING}px, max(4rem, calc(100% - 15rem)))` }}
       >
-        <button
-          aria-label="Previous turn"
-          disabled={current === null || current <= 0}
-          onClick={() => current !== null && go(current - 1)}
-          className="absolute bottom-[calc(100%+6px)] -left-1.5 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/rail:opacity-100 hover:text-foreground disabled:opacity-0"
-        >
-          <ChevronUp className="size-3.5" />
-        </button>
         <button
           type="button"
           aria-label={shown ? `Go to: ${plain(shown.user)}` : "Go to a turn"}
@@ -178,7 +175,7 @@ export function ChatMinimap({
                 key={line}
                 aria-hidden
                 className={cn(
-                  "pointer-events-none absolute left-0.5 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-[transform,background-color] duration-150",
+                  "pointer-events-none absolute left-0.5 h-0.5 w-6 origin-left -translate-y-1/2 rounded-full transition-[transform,background-color] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)]",
                   away === 0 ? "bg-foreground/70" : lit ? "bg-foreground/45" : "bg-muted-foreground/25",
                   away === 0 ? "scale-x-100" : away === 1 ? "scale-x-[0.67]" : away === 2 ? "scale-x-[0.42]" : "scale-x-[0.33]",
                 )}
@@ -187,21 +184,20 @@ export function ChatMinimap({
             );
           })}
         </button>
-        <button
-          aria-label="Next turn"
-          disabled={current === null || current >= n - 1}
-          onClick={() => current !== null && go(current + 1)}
-          className="absolute top-[calc(100%+6px)] -left-1.5 rounded p-0.5 text-muted-foreground opacity-0 transition-opacity group-hover/rail:opacity-100 hover:text-foreground disabled:opacity-0"
-        >
-          <ChevronDown className="size-3.5" />
-        </button>
-        {shown && hoverLine !== null && (
+        {preview && (
           // Shown only: the rail under it keeps following the pointer.
-          <div className="pointer-events-none absolute left-8 z-20 w-80 -translate-y-1/2" style={{ top: `${pct(hoverLine, lines)}%` }}>
+          <div
+            aria-hidden={!shown}
+            className={cn(
+              "pointer-events-none absolute left-8 z-20 w-80 -translate-y-1/2 transition-[top,opacity,translate] duration-200 ease-[cubic-bezier(0.22,1,0.36,1)]",
+              shown ? "translate-x-0 opacity-100" : "-translate-x-1 opacity-0",
+            )}
+            style={{ top: `${pct(Math.min(preview.line, lines - 1), lines)}%` }}
+          >
             <div className="rounded-xl border bg-popover/95 p-3 text-left shadow-xl shadow-black/30 backdrop-blur">
-              <div className="truncate text-sm font-medium">{plain(shown.user) || "Your message"}</div>
-              {shown.reply && (
-                <div className="mt-1 line-clamp-3 text-sm leading-5 text-muted-foreground">{plain(shown.reply)}</div>
+              <div className="truncate text-sm font-medium">{plain(preview.turn.user) || "Your message"}</div>
+              {preview.turn.reply && (
+                <div className="mt-1 line-clamp-3 text-sm leading-5 text-muted-foreground">{plain(preview.turn.reply)}</div>
               )}
             </div>
           </div>

@@ -49,6 +49,8 @@ export interface AgentRun {
   /** Tool uses so far, as the SDK counts them (else the ones seen). */
   toolUses: number;
   durationMs?: number;
+  /** When it started (ms since 1970, from its task_started), for how long it's been working. */
+  startedAt?: number;
   /** The SDK reported on this run (task events): its status is known, not guessed. */
   tracked?: boolean;
   /** The SDK's id for the run (from task_started), to stop it. */
@@ -180,6 +182,8 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
         if (m.task_id) run.taskId = m.task_id;
         if (m.subtype === "task_started") {
           if (m.is_backgrounded !== undefined) run.background = m.is_backgrounded;
+          const at = Date.parse(e.at);
+          if (!Number.isNaN(at)) run.startedAt ??= at;
         } else if (m.subtype === "task_progress") {
           run.current = m.summary || m.last_tool_name || run.current;
           if (m.usage?.tool_uses !== undefined) run.toolUses = m.usage.tool_uses;

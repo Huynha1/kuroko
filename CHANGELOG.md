@@ -7,6 +7,17 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.29 (2026-12-08)
+
+### Added
+- How long things have been running: the line under a chat ("Running in the background: `pnpm dev` · 4m 12s", or "· longest 4m 12s" for several), and in the Agents tab each background command and each working subagent, counting up once a second. It counts from Claude Code's own start of the task.
+
+### Changed
+- The chat's turn rail moves more smoothly: its lines grow and fade more gently as you point along it, and the preview glides from turn to turn and fades out, rather than jumping and vanishing. The ↑ / ↓ arrows above and below it are gone.
+
+### Fixed
+- Clicking into a browser tab no longer leaves a stray blue line along the top of its pane. The pane's focus outline flashed as usual, but the web page sits over the pane and hid all of it except the top edge; panes showing a web page don't flash any more.
+
 ## v0.1.28 (2026-12-08)
 
 ### Fixed

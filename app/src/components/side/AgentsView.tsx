@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { Bot, ChevronRight, Eye, Loader2, Square, SquareTerminal } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { AgentCard, SubagentContext } from "@/components/chat/ChatView";
+import { AgentCard, SubagentContext, startsOf } from "@/components/chat/ChatView";
+import { elapsedSince, useNow } from "@/lib/elapsed";
 import { buildTimeline, type ToolItem } from "@/components/chat/timeline";
 import { kindOf } from "@/lib/background";
 import { daemon, errorText } from "@/lib/daemon";
@@ -95,6 +96,7 @@ export function AgentsView({ task, chats, approvals, active }: { task: Task; cha
                     waiting: approvals.filter((a) => a.chatId === chat.id),
                     backgroundActive: (chat.backgroundTasks ?? 0) > 0,
                     live: chat.background ? new Set(chat.background.map((b) => b.taskId)) : null,
+                    liveStart: startsOf(chat.background),
                     chatId: chat.id,
                   }}
                 >
@@ -137,6 +139,7 @@ function BackgroundRow({ chatId, task, onError }: { chatId: string; task: Backgr
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-foreground/90">{task.description}</span>
       </button>
       <span className="shrink-0 rounded bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">{monitor ? "monitor" : "command"}</span>
+      <Elapsed startedAt={task.startedAt} />
       <Loader2 className="size-3.5 shrink-0 animate-spin text-sky-400" />
       <button
         disabled={stopping}
@@ -219,4 +222,10 @@ function useChatEntries(chatIds: string[]): Map<string, ChatEntry[]> {
     return () => void un.then((f) => f());
   }, [key, add]);
   return byChat;
+}
+
+/** How long it's been running, ticking once a second. */
+function Elapsed({ startedAt }: { startedAt?: number }) {
+  const text = elapsedSince(startedAt, useNow(!!startedAt));
+  return text ? <span className="shrink-0 text-muted-foreground tabular-nums" title="Running for">{text}</span> : null;
 }

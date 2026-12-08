@@ -93,6 +93,8 @@ interface Live {
   background: Map<string, BackgroundTask>;
   /** Where each background command writes its output (from its launch result), by task id. */
   outputs: Map<string, string>;
+  /** When each task started (task_started), by task id: how long it's been running. */
+  started: Map<string, number>;
 }
 
 const live = new Map<string, Live>();
@@ -749,7 +751,7 @@ function start(chat: Chat, task: Task): Live {
     },
   });
 
-  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null }, background: new Map(), outputs: new Map() };
+  const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null }, background: new Map(), outputs: new Map(), started: new Map() };
   live.set(chatId, session);
   void pump(chatId, session);
   return session;
@@ -808,12 +810,20 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
     }
   }
   // What's still running in the background (subagents Claude started): the full set each time.
+  if (msg.type === "system" && msg.subtype === "task_started" && msg.task_id && !session.started.has(msg.task_id)) {
+    session.started.set(msg.task_id, Date.now());
+  }
   if (msg.type === "system" && msg.subtype === "background_tasks_changed") {
     const now = new Map(
       msg.tasks
         .filter((t) => !t.ambient)
-        .map((t) => [t.task_id, { taskId: t.task_id, type: t.task_type, description: t.description, outputFile: session.outputs.get(t.task_id) }] as const),
+        .map((t) => {
+          const startedAt = session.background.get(t.task_id)?.startedAt ?? session.started.get(t.task_id) ?? Date.now();
+          return [t.task_id, { taskId: t.task_id, type: t.task_type, description: t.description, outputFile: session.outputs.get(t.task_id), startedAt }] as const;
+        }),
     );
+    // Ended ones: their start times go too.
+    for (const id of session.started.keys()) if (!now.has(id) && session.background.has(id)) session.started.delete(id);
     const before = session.background.size;
     const changed = now.size !== before || [...now.keys()].some((id) => !session.background.has(id));
     session.background = now;

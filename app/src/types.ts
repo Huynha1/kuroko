@@ -517,4 +517,6 @@ export interface BackgroundTask {
   description: string;
   /** A shell command's output file (daemon.taskOutput reads it). */
   outputFile?: string;
+  /** When it started (ms since 1970), for how long it's been running. */
+  startedAt?: number;
 }

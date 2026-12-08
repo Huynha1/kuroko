@@ -59,6 +59,7 @@ import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { formatDuration, formatElapsed, formatWhen, rememberThought, thoughtTime, useElapsed } from "@/lib/duration";
 import type { ApprovalDecision, ApprovalRequest, BackgroundTask, Chat, ChatCommand, Repo, Task } from "@/types";
 import { takeDraftSeed } from "@/lib/draftSeed";
+import { elapsedSince, useNow } from "@/lib/elapsed";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
@@ -147,7 +148,14 @@ export function ChatView({
   // Which tasks Claude Code says are still running (by id), so a card can't be left "working".
   const liveKey = (current?.background ?? []).map((b) => b.taskId).join(",");
   const subagents = useMemo(
-    () => ({ waiting, backgroundActive, live: current?.background ? new Set(liveKey.split(",").filter(Boolean)) : null, watch: (id: string) => showAgent(task.id, id), chatId: chat?.id }),
+    () => ({
+      waiting,
+      backgroundActive,
+      live: current?.background ? new Set(liveKey.split(",").filter(Boolean)) : null,
+      liveStart: startsOf(current?.background),
+      watch: (id: string) => showAgent(task.id, id),
+      chatId: chat?.id,
+    }),
     [waiting, backgroundActive, liveKey, task.id, chat?.id], // eslint-disable-line react-hooks/exhaustive-deps
   );
   const paths = useMemo(() => ({ root: task.folderPath, repos }), [task.folderPath, repos]);
@@ -663,6 +671,9 @@ function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNod
  */
 function BackgroundLine({ tasks, count, onOpen }: { tasks: BackgroundTask[] | undefined; count: number; onOpen: () => void }) {
   const one = singleBackground(tasks);
+  // How long: the one's, or for several the longest-running one's.
+  const firstStart = tasks?.reduce<number | undefined>((min, t) => (t.startedAt && (!min || t.startedAt < min) ? t.startedAt : min), undefined);
+  const elapsed = elapsedSince(firstStart, useNow(!!firstStart));
   return (
     <button
       onClick={onOpen}
@@ -674,9 +685,13 @@ function BackgroundLine({ tasks, count, onOpen }: { tasks: BackgroundTask[] | un
         <span className="flex min-w-0 items-center gap-1.5">
           <span className="shrink-0">{one.lead}</span>
           <span className={cn("truncate text-foreground/90", one.mono && "rounded bg-muted px-1 font-mono text-[11px]")}>{one.what}</span>
+          {elapsed && <span className="shrink-0">· {elapsed}</span>}
         </span>
       ) : (
-        <span className="truncate">{backgroundLabel(tasks, count)}</span>
+        <span className="truncate">
+          {backgroundLabel(tasks, count)}
+          {elapsed && <> · longest {elapsed}</>}
+        </span>
       )}
     </button>
   );
@@ -1002,9 +1017,16 @@ export const SubagentContext = createContext<{
   backgroundActive: boolean;
   /** The task ids Claude Code says are still running (null: not known). */
   live?: Set<string> | null;
+  /** When each of those started (ms since 1970), by task id. */
+  liveStart?: Map<string, number>;
   watch?: (toolUseId: string) => void;
   chatId?: string;
 }>({ waiting: [], backgroundActive: false });
+
+/** When each background task started, by task id. */
+export function startsOf(tasks: BackgroundTask[] | undefined): Map<string, number> {
+  return new Map((tasks ?? []).flatMap((t) => (t.startedAt ? [[t.taskId, t.startedAt] as [string, number]] : [])));
+}
 
 const formatRunTime = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))}s` : `${Math.floor(ms / 60_000)}m ${Math.round((ms % 60_000) / 1000)}s`);
 
@@ -1029,7 +1051,7 @@ export function AgentCard({
   /** Follow it in the side panel's Agents tab (shown on cards in the chat). */
   onWatch?: () => void;
 }) {
-  const { waiting, backgroundActive, live, chatId } = useContext(SubagentContext);
+  const { waiting, backgroundActive, live, liveStart, chatId } = useContext(SubagentContext);
   const [open, setOpen] = useState(defaultOpen);
   const [stopping, setStopping] = useState(false);
   const [stopError, setStopError] = useState<string | null>(null);
@@ -1048,6 +1070,10 @@ export function AgentCard({
   const lastTool = [...steps].reverse().find((x) => x.kind === "tool") as ToolItem | undefined;
   const now = run?.current || (lastTool ? `${toolLabel(lastTool.name)} ${toolSummary(lastTool.name, lastTool.input, root)}` : "Starting");
   const shownOpen = open || needsYou;
+  // While it works, how long it's been going (its start: the SDK's task_started, else when
+  // Claude Code first listed it).
+  const startedAt = run?.startedAt ?? (run?.taskId ? liveStart?.get(run.taskId) : undefined);
+  const elapsed = elapsedSince(startedAt, useNow(working && !!startedAt));
 
   return (
     <div data-agent-id={item.toolUseId} className={cn("overflow-hidden rounded-lg border text-xs transition-colors duration-200", needsYou ? "border-amber-500/60 bg-amber-500/5" : "bg-muted/20")}>
@@ -1061,6 +1087,7 @@ export function AgentCard({
         <span className="shrink-0 text-muted-foreground tabular-nums">
           {toolCount} {toolCount === 1 ? "step" : "steps"}
           {status === "completed" && run?.durationMs ? ` · ${formatRunTime(run.durationMs)}` : ""}
+          {working && elapsed ? ` · ${elapsed}` : ""}
         </span>
         {status === "waiting" ? (
           <span className="shrink-0 rounded bg-amber-500/15 px-1.5 py-0.5 text-[10px] font-medium text-amber-400">Needs approval</span>

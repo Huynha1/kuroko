@@ -7,6 +7,9 @@ import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import type { AgentSettings, ApprovalRequest, Chat, ChatEntry, Project, Repo, SkillInfo, Snapshot, Task } from "@/types";
 
+/** When the preview loaded: the sample background tasks' start times count from here. */
+const PREVIEW_START = Date.now();
+
 const now = new Date().toISOString();
 const id = () => crypto.randomUUID();
 
@@ -316,8 +319,8 @@ function handle(method: string, p: Record<string, unknown>): unknown {
           // The subagent, and a dev server Claude left running (its output reads below).
           c.backgroundTasks = 2;
           c.background = [
-            { taskId: "task-zellij", type: "local_agent", description: "zellij strengths" },
-            { taskId: "bg-dev", type: "local_bash", description: "pnpm dev", outputFile: "/tmp/preview-dev.output" },
+            { taskId: "task-zellij", type: "local_agent", description: "zellij strengths", startedAt: PREVIEW_START - 95_000 },
+            { taskId: "bg-dev", type: "local_bash", description: "pnpm dev", outputFile: "/tmp/preview-dev.output", startedAt: PREVIEW_START - 252_000 },
           ];
         }
         if (sample) {
