@@ -19,7 +19,8 @@ test("resolveModelAlias: a short name follows its model setting", () => {
   assert.deepEqual(resolveModelAlias("haiku", env), { id: "haiku", alias: null });
 });
 
-test("readPlist: an MDM profile's settings, read through plutil", () => {
+// plutil is macOS-only (the build machine runs Linux; MDM profiles are a Mac thing anyway).
+test("readPlist: an MDM profile's settings, read through plutil", { skip: process.platform !== "darwin" }, () => {
   const dir = mkdtempSync(join(tmpdir(), "mdm-"));
   const file = join(dir, "com.anthropic.claudecode.plist");
   writeFileSync(file, JSON.stringify({ env: { ANTHROPIC_MODEL: "sonnet" }, autoCompactWindow: 400000 }));
