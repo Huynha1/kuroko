@@ -7,6 +7,9 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+### Fixed
+- Outside full screen, a browser tab's toolbar could still go out of sight after a search, with the page over it, until you went full screen. The panel around it was being scrolled to show the address bar's suggestions; nothing around a browser tab scrolls now.
+
 ## v0.1.23 (2026-12-08)
 
 ### Added

@@ -189,6 +189,32 @@ export function BrowserView({
   /** The page area; the native page sits exactly over `slotRef` (all of it, or the phone frame in it). */
   const areaRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // Nothing around a browser tab scrolls, but WebKit still scrolls a clipped (overflow-hidden)
+  // box to bring a focused field or the address bar's suggestions into view. Outside full
+  // screen, after a search, that moved the panel up: the toolbar went out of sight and the
+  // page, which follows its slot, covered it, until a resize put the scroll back. So any
+  // scroll of the boxes this tab sits in (or of the window) is undone at once.
+  useEffect(() => {
+    const onScroll = (e: Event) => {
+      const root = rootRef.current;
+      if (!root) return;
+      if (e.target === document) {
+        if (window.scrollX || window.scrollY) window.scrollTo(0, 0);
+        return;
+      }
+      const el = e.target;
+      if (!(el instanceof HTMLElement) || !el.contains(root)) return;
+      const { overflowX, overflowY } = getComputedStyle(el);
+      if (/auto|scroll/.test(overflowX + overflowY)) return; // a real scroller: leave it
+      if (el.scrollTop || el.scrollLeft) {
+        el.scrollTop = 0;
+        el.scrollLeft = 0;
+      }
+    };
+    document.addEventListener("scroll", onScroll, true);
+    return () => document.removeEventListener("scroll", onScroll, true);
+  }, []);
 
   // Phone view: the page in a phone-sized frame, as an iPhone (see browser.rs). Kept per tab.
   const [device, setDeviceState] = useState<Device | null>(() => loadDevice(browserId));
@@ -470,7 +496,7 @@ export function BrowserView({
   };
 
   return (
-    <div className="flex h-full flex-col bg-background">
+    <div ref={rootRef} className="flex h-full flex-col bg-background">
       <div
         className="flex h-9 shrink-0 items-center gap-1 border-b px-2"
         // ⌘[ / ⌘] from the toolbar too (the page itself sends them as "key" events).
