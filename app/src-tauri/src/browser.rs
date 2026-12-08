@@ -286,16 +286,18 @@ pub async fn browser_set_bounds(
     y: f64,
     width: f64,
     height: f64,
-) -> Result<(), String> {
+    viewport_height: Option<f64>,
+) -> Result<bool, String> {
     let webview = browsers.get(&id)?;
     #[cfg(target_os = "macos")]
     {
-        place(&app, &webview, x, y, width, height)
+        place(&app, &webview, x, y, width, height, viewport_height)
     }
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = app;
-        webview.set_bounds(rect(x, y, width, height)).map_err(|e| e.to_string())
+        let _ = (app, viewport_height);
+        webview.set_bounds(rect(x, y, width, height)).map_err(|e| e.to_string())?;
+        Ok(false)
     }
 }
 
@@ -308,7 +310,9 @@ static MAIN_VIEW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 /// wry's own set_bounds flips y against that view's height, which outside full screen
 /// isn't the app page's (the title bar's height apart), leaving the page over the toolbar.
 #[cfg(target_os = "macos")]
-fn place(app: &AppHandle, webview: &Webview, x: f64, y: f64, width: f64, height: f64) -> Result<(), String> {
+/// Returns whether the page wasn't where it should be (it's sent again now and then while
+/// shown: something on the native side moving it is then put right, and reported).
+fn place(app: &AppHandle, webview: &Webview, x: f64, y: f64, width: f64, height: f64, viewport_height: Option<f64>) -> Result<bool, String> {
     use objc2_app_kit::NSView;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
     use std::sync::atomic::Ordering;
@@ -326,6 +330,7 @@ fn place(app: &AppHandle, webview: &Webview, x: f64, y: f64, width: f64, height:
         MAIN_VIEW.store(main_view, Ordering::Relaxed);
     }
     let (width, height) = (width.max(1.0), height.max(1.0));
+    let (tx, rx) = std::sync::mpsc::channel();
     webview
         .with_webview(move |w| unsafe {
             // Both are WKWebViews (NSViews) that live as long as their windows; this runs on
@@ -333,11 +338,27 @@ fn place(app: &AppHandle, webview: &Webview, x: f64, y: f64, width: f64, height:
             let page = &*(w.inner() as *const NSView);
             let app_view = &*(main_view as *const NSView);
             let Some(parent) = page.superview() else { return };
-            let frame = parent.convertRect_fromView(CGRect::new(CGPoint::new(x, y), CGSize::new(width, height)), Some(app_view));
-            page.setFrame(frame);
+            // Outside full screen the app's own page view runs up under the title bar and
+            // WebKit draws its content that much lower: the page's y=0 isn't the view's top.
+            // The gap is the view's height less the page's (window.innerHeight); in full
+            // screen there's none. Without it the page sat a title bar high, over the toolbar.
+            let inset = viewport_height
+                .map(|vh| (app_view.bounds().size.height - vh).max(0.0))
+                .unwrap_or(0.0);
+            let frame = parent.convertRect_fromView(CGRect::new(CGPoint::new(x, y + inset), CGSize::new(width, height)), Some(app_view));
+            let was = page.frame();
+            let off = (was.origin.x - frame.origin.x).abs() > 0.5
+                || (was.origin.y - frame.origin.y).abs() > 0.5
+                || (was.size.width - frame.size.width).abs() > 0.5
+                || (was.size.height - frame.size.height).abs() > 0.5;
+            if off {
+                page.setFrame(frame);
+            }
             no_insets(page);
+            let _ = tx.send(off);
         })
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    Ok(rx.recv_timeout(std::time::Duration::from_secs(2)).unwrap_or(false))
 }
 
 /// Outside full screen the window has a title bar over its top, and WebKit insets a page's

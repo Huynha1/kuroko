@@ -7,6 +7,11 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.28 (2026-12-08)
+
+### Fixed
+- Browser tabs no longer cover their toolbar (back, forward, address bar) outside full screen. There the app's own view runs up under the title bar and WebKit draws its content that much lower, so the page was placed a title bar too high; Kuroko now allows for it. The page is also checked against its place twice a second and put back if anything moved it.
+
 ## v0.1.27 (2026-12-08)
 
 ### Added

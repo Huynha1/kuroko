@@ -347,6 +347,7 @@ export function BrowserView({
     // When the bounds last changed, and whether they've been sent again since they settled.
     let changedAt = 0;
     let settled = true;
+    let checkedAt = 0;
     let lastVisible: boolean | null = null;
     let lastId = "";
     const tick = () => {
@@ -371,7 +372,12 @@ export function BrowserView({
         !coveredByOverlay(r);
       if (visible) {
         const bounds = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
-        const place = () => void invoke("browser_set_bounds", { id: instance.current, x: r.left, y: r.top, width: r.width, height: r.height });
+        const place = (check = false) =>
+          void invoke<boolean>("browser_set_bounds", { id: instance.current, x: r.left, y: r.top, width: r.width, height: r.height, viewportHeight: window.innerHeight }).then((moved) => {
+            // Its bounds hadn't changed here, yet the page wasn't over its slot: something on
+            // the native side moved it (it's put back now). Logged, to find out what.
+            if (check && moved) console.warn("[browser] the page had moved off its slot; put back", bounds);
+          });
         if (bounds !== lastBounds) {
           lastBounds = bounds;
           changedAt = performance.now();
@@ -383,6 +389,11 @@ export function BrowserView({
           // it (over the toolbar, say), with nothing left to correct it.
           settled = true;
           place();
+        } else if (settled && performance.now() - checkedAt > 500) {
+          // Twice a second, sent again even unchanged: if the native page was moved (over
+          // the toolbar, say, outside full screen), it's back within half a second.
+          checkedAt = performance.now();
+          place(true);
         }
       }
       if (visible !== lastVisible) {
