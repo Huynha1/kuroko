@@ -67,7 +67,7 @@ test("textColor: a named colour, or nothing for default and unknown", () => {
 // ── Saved settings ──
 
 const save = (o: unknown) => JSON.stringify(o);
-const ALL_KNOWN = save(["context", "fiveHour", "weekly", "cost", "tokens", "cache", "time", "turns", "branch", "changes", "prs", "mcp", "script"]);
+const ALL_KNOWN = save(["context", "fiveHour", "weekly", "portkey", "cost", "tokens", "cache", "time", "turns", "branch", "changes", "prs", "mcp", "script"]);
 
 test("nothing saved: the defaults", () => {
   assert.deepEqual(parseStatusLine(null, null), DEFAULT_STATUS_LINE);

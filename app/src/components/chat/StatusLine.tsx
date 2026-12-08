@@ -9,6 +9,8 @@ import {
   levelColor,
   textColor,
   usePlanLimits,
+  usePortkeyBudget,
+  budgetColor,
   useStatusLine,
   type CustomCommand,
   type GaugeStyle,
@@ -24,7 +26,7 @@ import { useTaskGit, type TaskChanges, type TaskGit } from "@/lib/taskChanges";
 import { useOpenLink } from "@/lib/links";
 import { usageWithPickedWindow } from "@/lib/contextWindows";
 import { GitBranch, GitPullRequest } from "lucide-react";
-import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PullRequest, Task } from "@/types";
+import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PortkeyBudget, PullRequest, Task } from "@/types";
 
 /** Opens Settings at the status line section (handled in App.tsx). */
 export function openStatusLineSettings() {
@@ -32,7 +34,7 @@ export function openStatusLineSettings() {
 }
 
 /** The figures about usage: double-clicking one opens Settings → Usage. */
-const USAGE_SEGMENTS = new Set<string>(["cost", "tokens", "cache", "fiveHour", "weekly"]);
+const USAGE_SEGMENTS = new Set<string>(["cost", "tokens", "cache", "fiveHour", "weekly", "portkey"]);
 const USAGE_HINT = "\nDouble-click for Settings → Usage.";
 
 /**
@@ -83,6 +85,8 @@ export function StatusLine({
           )
         ) : id === "mcp" ? (
           <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
+        ) : id === "portkey" ? (
+          <Portkey sample={preview ? (preview.portkey ?? null) : undefined} />
         ) : (
           segment(id, usageWithPickedWindow(chat) ?? freshUsage(chat.model), limits, task, settings, now, git)
         ),
@@ -619,6 +623,46 @@ function Limit({ label, name, w, plan, now, gauge }: { label: string; name: stri
   );
 }
 
+/** "$140": whole dollars, cents only under $10. */
+export function formatDollars(n: number): string {
+  return n < 10 ? `$${n.toFixed(2)}` : `$${Math.round(n).toLocaleString()}`;
+}
+
+/**
+ * Portkey's weekly budget, on a Mac whose Claude Code goes through Portkey: "Portkey $140 / $346",
+ * amber from 80%, red from 90%. Nothing when it isn't known. `sample`: Settings' preview.
+ */
+function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
+  const live = usePortkeyBudget();
+  const b = sample === undefined ? live : sample;
+  if (!b) return null;
+  if (b.status === "expired")
+    return (
+      <span className="text-red-400" data-tip="Portkey refused your key: it has expired or been revoked. Renew it to see your weekly budget again.">
+        Portkey key expired
+      </span>
+    );
+  if (b.limit == null || b.used == null || b.limit <= 0) return null;
+  const pct = (b.used / b.limit) * 100;
+  const resets = b.resetsAt
+    ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+    : null;
+  const tip = [
+    `Portkey weekly budget: $${b.used.toFixed(2)} of $${b.limit.toLocaleString()} (${Math.round(pct)}%)`,
+    resets ? `Resets ${resets}` : null,
+    "This key's spend only.",
+  ]
+    .filter(Boolean)
+    .join("\n");
+  return (
+    <span className="flex items-center gap-1" data-tip={tip + USAGE_HINT}>
+      <span className="text-muted-foreground/70">Portkey</span>
+      <span className={budgetColor(pct).text}>{formatDollars(b.used)}</span>
+      <span className="text-muted-foreground/70">/ {formatDollars(b.limit)}</span>
+    </span>
+  );
+}
+
 /**
  * A chat before its first reply: everything at zero, so the line is there from the start
  * rather than appearing after the first prompt. (Through a gateway such as Portkey there
@@ -678,11 +722,14 @@ export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; cha
     return cmd && (cmd.command.trim() || cmd.label.trim()) ? <CommandText cmd={cmd} text={cmd.command.trim() ? (preview.scripts[cmd.id] ?? "") : ""} /> : null;
   }
   if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
+  if (id === "portkey") return preview.portkey ? <Portkey sample={preview.portkey} /> : null;
   return <>{segment(id, chat.usage, preview.limits, task, settings, now, preview.git)}</>;
 }
 
 export interface StatusLinePreview {
   limits: PlanLimits;
+  /** A sample Portkey budget (shown in Settings even without Portkey). */
+  portkey?: PortkeyBudget | null;
   mcp: McpServer[];
   /** What each of your commands printed when Settings ran it, by command id. */
   scripts: Record<string, string>;

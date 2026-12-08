@@ -39,6 +39,7 @@ const chats = await import("./chats.ts");
 const exec = await import("./exec.ts");
 const agentSettings = await import("./settings.ts");
 const limits = await import("./limits.ts");
+const portkey = await import("./portkey.ts");
 const { errorMessage } = await import("./exec.ts");
 
 await tasks.reconcile();
@@ -66,6 +67,7 @@ side.setSideListener((e) => broadcast(e));
 
 // The plan's 5-hour and weekly limits, for the status line.
 limits.startPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0, openQuery: chats.anyOpenQuery });
+portkey.startPortkeyPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0 });
 
 // Worktrees start without a branch: give them one as soon as they have changes.
 setInterval(() => {
@@ -597,6 +599,7 @@ function snapshot(): Snapshot {
     approvals: chats.approvals(),
     naming: chats.naming(),
     planLimits: limits.planLimits(),
+    portkey: portkey.portkeyBudget(),
     account: limits.account(),
     settings: agentSettings.getSettings(),
   };

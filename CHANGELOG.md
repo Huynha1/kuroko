@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.30 (2026-12-08)
+
+### Added
+- **Portkey weekly budget**, on a Mac whose Claude Code goes through a Portkey gateway (where a Claude plan's limits don't apply). Settings → Usage has a card with what you've spent of the week's cap (e.g. $139.64 of $346), the percentage, when it resets, whether you're ahead of pace, and each day's spend; the status line shows "Portkey $140 / $346" (it can be switched off like the other items). Amber from 80%, red from 90%. A key Portkey refuses shows as expired rather than as nothing spent. Read from Portkey's control plane with your own key (from Claude Code's settings), every few minutes and after each turn, trusting the Mac's certificates; only your own budget is kept, and the key is never shown or logged.
+
+### Changed
+- A Portkey gateway's key no longer passes through a command line when Kuroko reads the gateway's models (any process on the Mac could have read it there).
+
 ## v0.1.29 (2026-12-08)
 
 ### Added

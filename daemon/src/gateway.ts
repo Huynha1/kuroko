@@ -110,17 +110,39 @@ export function parseHeaders(raw: string | undefined): Record<string, string> {
   return out;
 }
 
-// Run as `node -e`: fetches the list and prints it as JSON (or the error).
+// Run as `node -e`: fetches the URL and prints {status, body} as JSON (or the error). The
+// headers (a key among them) come in the environment, not the command line, which any
+// process on the Mac can read.
 const FETCH = `
-const [url, headers] = [process.argv[1], JSON.parse(process.argv[2])];
-fetch(url, { headers, signal: AbortSignal.timeout(15000) })
-  .then(async (r) => {
-    const body = await r.text();
-    if (!r.ok) throw new Error("The gateway answered " + r.status + ": " + body.slice(0, 200));
-    process.stdout.write(body);
-  })
+const [url, ms] = [process.argv[1], Number(process.argv[2])];
+const headers = JSON.parse(process.env.KUROKO_FETCH_HEADERS || "{}");
+fetch(url, { headers, signal: AbortSignal.timeout(ms) })
+  .then(async (r) => process.stdout.write(JSON.stringify({ status: r.status, body: await r.text() })))
   .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
 `;
+
+/**
+ * A GET in a short-lived Node with Claude Code's env, trusting the Mac's certificates (a
+ * work network that re-signs HTTPS). Resolves with the HTTP status and body; rejects on a
+ * network or certificate error (with what would fix it).
+ */
+export function gatewayGet(url: string, headers: Record<string, string>, env: Record<string, string>, timeoutMs = 15_000): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) =>
+    execFile(
+      process.execPath,
+      [...SYSTEM_CA, "-e", FETCH, url, String(timeoutMs)],
+      { env: { ...env, NODE_USE_SYSTEM_CA: "1", KUROKO_FETCH_HEADERS: JSON.stringify(headers) }, timeout: timeoutMs + 5_000, maxBuffer: 8 << 20 },
+      (err, stdout, stderr) => {
+        if (err) return reject(new Error(certHint(stderr.trim() || err.message, env)));
+        try {
+          resolve(JSON.parse(stdout) as { status: number; body: string });
+        } catch {
+          reject(new Error("No answer"));
+        }
+      },
+    ),
+  );
+}
 
 /** Node 22.15+ (and 23.8+) can trust the system's certificates; older ones don't know the flag. */
 const SYSTEM_CA = (() => {
@@ -204,11 +226,9 @@ export async function gatewayModels(): Promise<GatewayModels> {
 
   let body: string;
   try {
-    body = await new Promise<string>((resolve, reject) =>
-    execFile(process.execPath, [...SYSTEM_CA, "-e", FETCH, url, JSON.stringify(headers)], { env, timeout: 20_000, maxBuffer: 8 << 20 }, (err, stdout, stderr) =>
-      err ? reject(new Error(certHint(stderr.trim() || err.message, env))) : resolve(stdout),
-    ),
-    );
+    const r = await gatewayGet(url, headers, env);
+    if (r.status < 200 || r.status >= 300) throw new Error(`The gateway answered ${r.status}: ${r.body.slice(0, 200)}`);
+    body = r.body;
   } catch (err) {
     // The gateway won't list its models: still offer the ones the settings name.
     if (mapped.length) return { gateway: host, models: mapped, mapping, ...extra, error: err instanceof Error ? err.message : String(err) };

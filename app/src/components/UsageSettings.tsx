@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
-import { usePlanLimits } from "@/lib/statusLine";
+import { budgetColor, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
-import type { ModelPrice, UsageRange, UsageStats, UsageTotals } from "@/types";
+import type { ModelPrice, PortkeyBudget, UsageRange, UsageStats, UsageTotals } from "@/types";
 
 const RANGES: { id: UsageRange; label: string }[] = [
   { id: "day", label: "Today" },
@@ -485,6 +485,8 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
 /** The plan's 5-hour and weekly limits; on a gateway, a note that they don't apply. */
 function Limits({ stats }: { stats: UsageStats }) {
   const limits = usePlanLimits();
+  const portkey = usePortkeyBudget();
+  if (portkey) return <PortkeyCard b={portkey} />;
   if (stats.gateway) {
     return (
       <div className="rounded-lg border px-3 py-2.5 text-sm text-muted-foreground">
@@ -504,6 +506,109 @@ function Limits({ stats }: { stats: UsageStats }) {
         {limits.fiveHour && <LimitBar label="5-hour window" percent={limits.fiveHour.percent} resetsAt={limits.fiveHour.resetsAt} windowMs={5 * 3_600_000} />}
         {limits.weekly && <LimitBar label="Weekly" percent={limits.weekly.percent} resetsAt={limits.weekly.resetsAt} windowMs={7 * 86_400_000} />}
       </div>
+    </div>
+  );
+}
+
+const WEEK_MS = 7 * 86_400_000;
+
+/**
+ * The week's spend by local day, every day the week touches (a week starting mid-morning
+ * touches 8); days still to come are marked, with nothing at $0.
+ */
+export function spendByDay(points: { at: string; cost: number }[], weekStart: string, resetsAt: string | null, now = Date.now()): { day: Date; cost: number; future: boolean }[] {
+  const start = new Date(weekStart);
+  if (Number.isNaN(start.getTime())) return [];
+  const end = resetsAt ? Date.parse(resetsAt) : start.getTime() + WEEK_MS;
+  const first = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+  const days: { day: Date; cost: number; future: boolean }[] = [];
+  for (let d = new Date(first); d.getTime() < end && days.length < 8; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
+    days.push({ day: d, cost: 0, future: d.getTime() > now });
+  }
+  for (const p of points) {
+    const at = new Date(p.at);
+    const i = days.findIndex((d) => d.day.getFullYear() === at.getFullYear() && d.day.getMonth() === at.getMonth() && d.day.getDate() === at.getDate());
+    if (i >= 0) days[i].cost += p.cost;
+  }
+  return days;
+}
+
+/** Portkey's weekly budget (Claude Code through Portkey): spent of the cap, when it resets, and each day's spend. */
+function PortkeyCard({ b }: { b: PortkeyBudget }) {
+  if (b.status === "expired") {
+    return (
+      <div className="rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2.5 text-xs">
+        <div className="mb-1 font-medium">Portkey weekly budget</div>
+        <p className="text-red-400">Portkey refused your key: it has expired or been revoked. Renew it, and your budget shows here again.</p>
+      </div>
+    );
+  }
+  if (b.limit == null || b.used == null || b.limit <= 0) return null;
+  const pct = (b.used / b.limit) * 100;
+  const shown = Math.max(0, Math.min(100, pct));
+  const color = budgetColor(pct);
+  const reset = b.resetsAt
+    ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
+    : null;
+  const pace = paceOf(shown, b.resetsAt, WEEK_MS);
+  const days = b.weekStart ? spendByDay(b.points, b.weekStart, b.resetsAt) : [];
+  const top = Math.max(...days.map((d) => d.cost), 0);
+  return (
+    <div className="rounded-lg border px-3 py-2.5 text-xs">
+      <div className="mb-2 flex items-baseline">
+        <span className="font-medium">Portkey weekly budget</span>
+        <span className="ml-auto text-muted-foreground">This key's spend, as Portkey counts it</span>
+      </div>
+      <div className="mb-1 flex items-baseline gap-2">
+        <span className="tabular-nums">
+          <span className={cn("text-sm font-medium", color.text)}>${b.used.toFixed(2)}</span>
+          <span className="text-muted-foreground"> of ${b.limit.toLocaleString()}</span>
+        </span>
+        {pace && (
+          <span
+            className={cn("flex items-center gap-1", pace.pace === "ahead" ? "text-amber-400" : "text-muted-foreground")}
+            title={`${Math.round(pace.elapsed * 100)}% of the week has gone by`}
+          >
+            {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
+            {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}
+          </span>
+        )}
+        <span className="ml-auto tabular-nums text-muted-foreground">
+          {Math.round(pct)}% used{reset && ` · resets ${reset}`}
+        </span>
+      </div>
+      <div className="relative h-1.5 rounded-full bg-muted">
+        <div className={cn("h-full rounded-full", color.bar)} style={{ width: `${shown}%` }} />
+        {pace && <div className="absolute -top-0.5 h-2.5 w-px bg-foreground/60" style={{ left: `${pace.elapsed * 100}%` }} />}
+      </div>
+      {days.length > 0 && top > 0 && (
+        <div className="mt-3">
+          <div className="mb-1 text-muted-foreground">Each day</div>
+          <div className="flex items-end gap-1.5">
+            {days.map((d) => {
+              const label = d.day.toLocaleDateString(undefined, { weekday: "short" });
+              return (
+                <div
+                  key={d.day.toISOString()}
+                  className="group flex min-w-0 flex-1 flex-col items-center gap-1"
+                  title={`${d.day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}: ${d.future ? "still to come" : `$${d.cost.toFixed(2)}`}`}
+                >
+                  <span className="text-[10px] tabular-nums text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
+                    {d.future ? "" : `$${d.cost < 10 ? d.cost.toFixed(2) : Math.round(d.cost)}`}
+                  </span>
+                  <div className="flex h-10 w-full items-end">
+                    <div
+                      className="w-full rounded-t-[4px] bg-sky-400/70 transition-colors group-hover:bg-sky-400"
+                      style={{ height: d.cost > 0 ? `${Math.max(6, (d.cost / top) * 100)}%` : "2px", opacity: d.cost > 0 ? 1 : d.future ? 0.15 : 0.35 }}
+                    />
+                  </div>
+                  <span className={cn("text-[10px] text-muted-foreground", d.future && "opacity-50")}>{label}</span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

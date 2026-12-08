@@ -29,6 +29,7 @@ import { getSettings } from "./settings.ts";
 import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
+import { refreshPortkey } from "./portkey.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
 import { CHAT_MODES, NEW_CHAT_TITLE, type BackgroundTask, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
@@ -869,6 +870,7 @@ function recordUsage(chatId: string, session: Live, msg: SDKMessage) {
   if (!chat) return;
   const id = db.insertUsage(chatId, chat.taskId, usageFromResult(msg, session.lastReply));
   refreshLimits(session.query);
+  refreshPortkey();
   session.query
     .getContextUsage({ detail: "summary" })
     .then((c) => {

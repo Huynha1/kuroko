@@ -152,6 +152,8 @@ export interface Snapshot {
   naming: string[];
   /** The Claude plan's 5-hour and weekly limits; null when unknown. */
   planLimits: PlanLimits | null;
+  /** Portkey's weekly budget (Claude Code through a Portkey gateway); null when unknown. */
+  portkey?: PortkeyBudget | null;
   /** Who agents run as; null until Claude Code has been asked. */
   account: ClaudeAccount | null;
   /** App-wide agent settings (Settings → Claude). */
@@ -163,6 +165,19 @@ export interface LimitWindow {
   /** 0–100 */
   percent: number;
   resetsAt: string | null;
+}
+
+/** Portkey's weekly spend limit (daemon/src/portkey.ts). */
+export interface PortkeyBudget {
+  /** "expired": Portkey refused the key (expired or revoked); the figures are then null. */
+  status: "ok" | "expired";
+  /** Dollars. */
+  limit: number | null;
+  used: number | null;
+  resetsAt: string | null;
+  weekStart: string | null;
+  points: { at: string; cost: number }[];
+  at: string;
 }
 
 export interface PlanLimits {

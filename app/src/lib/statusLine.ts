@@ -3,9 +3,9 @@
 // app's other view preferences; every chat updates when it changes.
 
 import { useSyncExternalStore } from "react";
-import type { PlanLimits } from "@/types";
+import type { PlanLimits, PortkeyBudget } from "@/types";
 
-export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
+export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "portkey" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
 /** A built-in figure, or one of your commands ("cmd:" and its id). */
 export type SegmentId = BuiltinSegment | `cmd:${string}`;
 
@@ -19,6 +19,7 @@ export const SEGMENTS: { id: BuiltinSegment; label: string; description: string 
   { id: "context", label: "Context", description: "How full the context window is, with a small bar" },
   { id: "fiveHour", label: "5-hour limit", description: "Your Claude plan's 5-hour window: how much is used, and when it resets" },
   { id: "weekly", label: "Weekly limit", description: "Your Claude plan's weekly limit (all models), and when it resets" },
+  { id: "portkey", label: "Portkey budget", description: "Your Portkey weekly spend limit (when Claude Code goes through Portkey): spent of the cap, and when it resets" },
   { id: "cost", label: "Cost", description: "Estimated cost of this Claude session (list prices)" },
   { id: "tokens", label: "Tokens", description: "Tokens in (including cache) and out, this session" },
   { id: "cache", label: "Cache", description: "Cache reads and writes, this session" },
@@ -118,7 +119,7 @@ export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   visible: true,
   // The task's git state lives in the strip under the chat; Changes, Branch and Pull
   // requests can still be switched on here.
-  segments: ["context", "fiveHour", "weekly", "cost", "tokens", "time", "mcp"],
+  segments: ["context", "fiveHour", "weekly", "portkey", "cost", "tokens", "time", "mcp"],
   contextFormat: "both",
   costFormat: "session",
   costWarn: 5,
@@ -246,6 +247,34 @@ export function levelColor(percent: number): { text: string; bar: string } {
   if (percent >= 85) return { text: "text-red-400", bar: "bg-red-400" };
   if (percent >= 60) return { text: "text-orange-400", bar: "bg-orange-400" };
   if (percent >= 35) return { text: "text-yellow-400", bar: "bg-yellow-400" };
+  return { text: "text-emerald-400", bar: "bg-emerald-400" };
+}
+
+// ── Portkey's weekly budget (fed from the daemon's snapshots) ────────────────
+
+let portkey: PortkeyBudget | null = null;
+const portkeyListeners = new Set<() => void>();
+
+export function setPortkeyBudget(next: PortkeyBudget | null) {
+  if (JSON.stringify(next) === JSON.stringify(portkey)) return;
+  portkey = next;
+  for (const l of portkeyListeners) l();
+}
+
+export function usePortkeyBudget(): PortkeyBudget | null {
+  return useSyncExternalStore(
+    (l) => {
+      portkeyListeners.add(l);
+      return () => portkeyListeners.delete(l);
+    },
+    () => portkey,
+  );
+}
+
+/** A budget's colour: amber from 80% used, red from 90%. */
+export function budgetColor(percent: number): { text: string; bar: string } {
+  if (percent >= 90) return { text: "text-red-400", bar: "bg-red-400" };
+  if (percent >= 80) return { text: "text-amber-400", bar: "bg-amber-400" };
   return { text: "text-emerald-400", bar: "bg-emerald-400" };
 }
 

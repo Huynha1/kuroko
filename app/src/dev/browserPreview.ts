@@ -215,7 +215,25 @@ const snapshot = (): Snapshot => ({
   settings: { ...previewSettings },
   account: { method: "Claude Pro", email: "you@example.com", organization: null, plan: "pro", at: new Date().toISOString() },
   planLimits: { plan: "pro", fiveHour: { percent: 41, resetsAt: inHours(3.2) }, weekly: { percent: 72, resetsAt: inHours(110) }, at: new Date().toISOString() },
+  portkey: previewPortkey(),
 });
+
+/**
+ * ?portkey: as on a Mac whose Claude Code goes through Portkey ($139.64 of a $346 week,
+ * resetting in 5 days); ?portkey=expired: its key refused.
+ */
+function previewPortkey(): Snapshot["portkey"] {
+  const flag = new URLSearchParams(location.search).get("portkey");
+  if (flag === null) return null;
+  const at = new Date().toISOString();
+  if (flag === "expired") return { status: "expired", limit: null, used: null, resetsAt: null, weekStart: null, points: [], at };
+  const resetsAt = inHours(5 * 24);
+  const weekStart = new Date(Date.parse(resetsAt) - 7 * 24 * 3600_000).toISOString();
+  // Hourly-ish points over the two days so far: $139.64 in all.
+  const costs = [12.5, 18.25, 9.4, 0, 22.1, 31.6, 14.79, 31];
+  const points = costs.map((cost, i) => ({ at: new Date(Date.parse(weekStart) + (i + 1) * 5.5 * 3600_000).toISOString(), cost }));
+  return { status: "ok", limit: 346, used: 139.64, resetsAt, weekStart, points, at };
+}
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
 
 // The linked Obsidian vault (Settings → Obsidian): none at first, so the link prompt shows.

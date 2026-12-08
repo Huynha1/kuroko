@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 55;
+export const PROTOCOL_VERSION = 56;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -304,6 +304,8 @@ export interface Snapshot {
   naming: string[];
   /** The Claude plan's usage limits; null when unknown or not on a plan (e.g. an API key). */
   planLimits: PlanLimits | null;
+  /** Portkey's weekly budget (a Mac whose Claude Code goes through Portkey); null when unknown. */
+  portkey: PortkeyBudget | null;
   /** Who agents run as; null until Claude Code has been asked (shortly after start). */
   account: ClaudeAccount | null;
   settings: AgentSettings;
@@ -325,6 +327,24 @@ export interface PlanLimits {
   /** The weekly limit for all models. */
   weekly: LimitWindow | null;
   /** When they were read. */
+  at: string;
+}
+
+/** Portkey's weekly spend limit, when Claude Code goes through a Portkey gateway. */
+export interface PortkeyBudget {
+  /** "expired": Portkey refused the key (expired or revoked); the figures are then null. */
+  status: "ok" | "expired";
+  /** The week's cap, in dollars. */
+  limit: number | null;
+  /** Spent this week, in dollars. */
+  used: number | null;
+  /** When the week resets (ISO time). */
+  resetsAt: string | null;
+  /** When it began (7 days before the reset). */
+  weekStart: string | null;
+  /** The week's spend as Portkey's points (each its time and dollars), for a daily breakdown. */
+  points: { at: string; cost: number }[];
+  /** When it was read. */
   at: string;
 }
 
