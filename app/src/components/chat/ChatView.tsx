@@ -25,7 +25,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { TaskDetails, TaskRepos } from "@/components/TaskParts";
 import { GitStrip } from "@/components/chat/GitStrip";
-import { showAgent } from "@/lib/sidePanel";
+import { openSideTab, showAgent } from "@/lib/sidePanel";
 import { Markdown } from "@/components/chat/Markdown";
 import { McpDialog } from "@/components/chat/McpDialog";
 import { SkillsDialog } from "@/components/chat/SkillsDialog";
@@ -52,11 +52,12 @@ import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
-import { backgroundLabel } from "@/lib/background";
+import { backgroundLabel, singleBackground } from "@/lib/background";
+import { ChatMinimap, type MinimapTurn } from "@/components/chat/ChatMinimap";
 import { cn } from "@/lib/utils";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { formatDuration, formatElapsed, formatWhen, rememberThought, thoughtTime, useElapsed } from "@/lib/duration";
-import type { ApprovalDecision, ApprovalRequest, Chat, ChatCommand, Repo, Task } from "@/types";
+import type { ApprovalDecision, ApprovalRequest, BackgroundTask, Chat, ChatCommand, Repo, Task } from "@/types";
 import { takeDraftSeed } from "@/lib/draftSeed";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 
@@ -110,6 +111,15 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // The turn rail: each message you sent, with the last thing Claude wrote after it.
+  const turns = useMemo(() => {
+    const out: MinimapTurn[] = [];
+    for (const i of items) {
+      if (i.kind === "user" && i.text.trim()) out.push({ key: i.key, user: i.text, reply: null });
+      else if (i.kind === "text" && out.length) out[out.length - 1].reply = i.text;
+    }
+    return out;
+  }, [items]);
   // What you've sent here, oldest first (a repeat in a row once), for ↑ in the message box.
   const sentPrompts = useMemo(
     () =>
@@ -408,6 +418,15 @@ export function ChatView({
             <div className="pointer-events-auto">{header}</div>
           </div>
         )}
+        <ChatMinimap
+          turns={turns}
+          scroller={scroller}
+          // Going to a turn is like scrolling up yourself: the chat stops following the bottom.
+          onUserScroll={() => {
+            atBottom.current = false;
+            userScrolledAt.current = Date.now();
+          }}
+        />
         <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]">
           {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
           <div
@@ -459,7 +478,11 @@ export function ChatView({
               {status === "running" && !streamingText && <Working since={turnStart} />}
               {status !== "running" && status !== "queued" && (current?.backgroundTasks ?? 0) > 0 && (
                 <div className="flex items-center gap-3">
-                  <Working label={backgroundLabel(current!.background, current!.backgroundTasks!)} />
+                  <BackgroundLine
+                    tasks={current!.background}
+                    count={current!.backgroundTasks!}
+                    onOpen={() => openSideTab(task.id, "agents")}
+                  />
                   {chat && current?.background?.length ? <StopAll chatId={chat.id} taskIds={current.background.map((b) => b.taskId)} onError={onError} /> : null}
                 </div>
               )}
@@ -563,7 +586,7 @@ const TimelineItem = memo(function TimelineItem({
   switch (item.kind) {
     case "user":
       return (
-        <div className="flex flex-col items-end gap-1.5 pt-2 duration-200 animate-in fade-in-0 slide-in-from-bottom-1">
+        <div data-turn={item.key} className="flex flex-col items-end gap-1.5 pt-2 duration-200 animate-in fade-in-0 slide-in-from-bottom-1">
           {/* Files the text doesn't point to show above it; tagged ones show inline. */}
           <MessageFiles chatId={chatId} files={item.attachments.filter((a) => !a.label || !item.text.includes(`[${a.label}]`))} />
           {item.text.trim() && (
@@ -633,6 +656,32 @@ function Notice({ tone, children }: { tone: "info" | "error"; children: ReactNod
 }
 
 /** Claude is busy. With `since` (when the turn began): "Working for 12s", counting up. */
+/**
+ * What's still running after the turn: the task named when there's one ("Running in the
+ * background: pnpm dev"), else how many of each. Clicking opens the Agents tab, with each
+ * one's output and Stop.
+ */
+function BackgroundLine({ tasks, count, onOpen }: { tasks: BackgroundTask[] | undefined; count: number; onOpen: () => void }) {
+  const one = singleBackground(tasks);
+  return (
+    <button
+      onClick={onOpen}
+      title={`${tasks?.map((t) => t.description).join("\n") ?? ""}\n\nOpen the Agents tab: their output, and Stop`.trim()}
+      className="flex min-w-0 items-center gap-2 rounded-md py-1 text-left text-xs text-muted-foreground tabular-nums transition-colors duration-300 animate-in fade-in-0 hover:text-foreground"
+    >
+      <Loader2 className="size-3.5 shrink-0 animate-spin" />
+      {one ? (
+        <span className="flex min-w-0 items-center gap-1.5">
+          <span className="shrink-0">{one.lead}</span>
+          <span className={cn("truncate text-foreground/90", one.mono && "rounded bg-muted px-1 font-mono text-[11px]")}>{one.what}</span>
+        </span>
+      ) : (
+        <span className="truncate">{backgroundLabel(tasks, count)}</span>
+      )}
+    </button>
+  );
+}
+
 /** Stops every background task still running (a Monitor left watching, a stuck command); the chat carries on. */
 function StopAll({ chatId, taskIds, onError }: { chatId: string; taskIds: string[]; onError: (m: string) => void }) {
   const [stopping, setStopping] = useState(false);
@@ -1546,8 +1595,9 @@ function Composer({
           }}
         />
         </div>
-        {/* Attach on the left; model, effort and mode, then send, on the right. */}
-        <div className="flex items-center gap-1 px-1.5 pb-1.5">
+        {/* Attach on the left; model, effort and mode, then send, on the right. A container, so
+            the controls can drop words where the box is narrow (the Compact button's). */}
+        <div className="@container flex items-center gap-1 px-1.5 pb-1.5">
           <button
             onClick={onPickFiles}
             disabled={disabled}

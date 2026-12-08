@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, Loader2, MessageSquarePlus, Settings2, SquareTerminal, Star } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FoldVertical, Loader2, MessageSquarePlus, Settings2, SquareTerminal, Star } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import { modelLabel, usePickerModels } from "@/lib/modelList";
+import { usageWithPickedWindow } from "@/lib/contextWindows";
+import { useStatusLine } from "@/lib/statusLine";
 import type { Chat, ChatMode, ChatModel, Effort } from "@/types";
 
 /** The modes in Claude's order, with what each means. */
@@ -111,6 +113,7 @@ export function ChatControls({
           {handingOff ? <Loader2 className="size-3.5 animate-spin text-sky-400" /> : <MessageSquarePlus className="size-3.5" />}
         </button>
       )}
+      <CompactButton chat={chat} onError={onError} />
       </div>
       <ModelPicker
         models={pickerModels}
@@ -472,4 +475,39 @@ export function ModelPicker({
 /** Settings → Models. */
 function openModelSettings() {
   window.dispatchEvent(new CustomEvent("ao:settings", { detail: "models" }));
+}
+
+/**
+ * Compact: tells Claude to compact the conversation now (/compact), before Claude Code does it
+ * itself near the limit. Shown once the context is as full as Settings → Status line says
+ * (64% by default), with how full it is.
+ */
+function CompactButton({ chat, onError }: { chat: Chat; onError: (m: string) => void }) {
+  const { compactButtonAt } = useStatusLine();
+  const [sent, setSent] = useState(false);
+  const u = usageWithPickedWindow(chat);
+  // Each reply's figures are new: the button can be pressed again.
+  useEffect(() => setSent(false), [u?.at]);
+  const pct = u?.contextTokens != null && u.contextWindow ? Math.min(100, (u.contextTokens / u.contextWindow) * 100) : null;
+  if (!chat.sessionId || compactButtonAt > 100 || (compactButtonAt > 0 && (pct == null || pct < compactButtonAt))) return null;
+  const busy = ["running", "needs_approval", "queued"].includes(chat.status);
+  return (
+    <button
+      onClick={() => {
+        setSent(true);
+        void daemon.sendMessage(chat.id, "/compact").catch((err) => {
+          setSent(false);
+          onError(errorText(err));
+        });
+      }}
+      disabled={sent || busy}
+      title={`Compact the conversation now (/compact): Claude summarises it to free up context${pct != null ? ` (${Math.round(pct)}% full)` : ""}`}
+      className="flex h-6 items-center gap-1 rounded-md px-1.5 text-muted-foreground transition-colors duration-200 animate-in fade-in-0 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-40"
+    >
+      {sent ? <Loader2 className="size-3.5 animate-spin text-sky-400" /> : <FoldVertical className="size-3.5" />}
+      {/* The word only where there's room: the model's name comes first. */}
+      <span className="hidden @lg:inline">Compact</span>
+      {pct != null && <span className="hidden text-muted-foreground/70 tabular-nums @sm:inline">{Math.round(pct)}%</span>}
+    </button>
+  );
 }

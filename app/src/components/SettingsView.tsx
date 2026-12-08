@@ -5,7 +5,7 @@ import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
-import { checkForUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
+import { checkForUpdate, recheckUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { setStatusLine, useStatusLine } from "@/lib/statusLine";
@@ -1084,7 +1084,9 @@ function UpdateRow() {
         : state.status === "downloading"
           ? `Downloading ${state.version}${state.progress != null ? ` (${Math.round(state.progress * 100)}%)` : ""}…`
           : state.status === "ready"
-            ? `${state.version} is ready`
+            ? state.rechecking
+              ? `${state.version} is ready · checking for a newer one…`
+              : `${state.version} is ready${state.note ? ` · ${state.note}` : ""}`
             : state.status === "installing"
               ? `Installing ${state.version}…`
               : state.status === "error"
@@ -1096,6 +1098,16 @@ function UpdateRow() {
       <span className={cn("min-w-0 flex-1 truncate", state.status === "error" && "text-red-400")} title={text}>
         {text}
       </span>
+      {state.status === "ready" && (
+        <button
+          onClick={() => void recheckUpdate()}
+          disabled={state.rechecking}
+          title="Look for a newer version than the one ready"
+          className="flex shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-60"
+        >
+          <RefreshCw className={cn("size-3.5", state.rechecking && "animate-spin")} /> Check again
+        </button>
+      )}
       {state.status === "ready" || state.status === "installing" ? (
         <button
           onClick={() => void restartToUpdate()}

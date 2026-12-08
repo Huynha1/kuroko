@@ -22,6 +22,7 @@ import { MCP_STATUS } from "@/components/chat/McpDialog";
 import { useGlide } from "@/lib/glide";
 import { useTaskGit, type TaskChanges, type TaskGit } from "@/lib/taskChanges";
 import { useOpenLink } from "@/lib/links";
+import { usageWithPickedWindow } from "@/lib/contextWindows";
 import { GitBranch, GitPullRequest } from "lucide-react";
 import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PullRequest, Task } from "@/types";
 
@@ -83,7 +84,7 @@ export function StatusLine({
         ) : id === "mcp" ? (
           <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
         ) : (
-          segment(id, chat.usage ?? freshUsage(chat.model), limits, task, settings, now, git)
+          segment(id, usageWithPickedWindow(chat) ?? freshUsage(chat.model), limits, task, settings, now, git)
         ),
       };
     })
@@ -313,7 +314,7 @@ function Script({ chat, task, cmd, onShowTerminal }: { chat: Chat; task: Task; c
   useEffect(() => {
     let cancelled = false;
     const run = () => {
-      const u = chat.usage;
+      const u = usageWithPickedWindow(chat);
       // The fields Claude Code's own status line command gets, as far as we know them.
       const input = {
         session_id: chat.sessionId,
@@ -340,7 +341,7 @@ function Script({ chat, task, cmd, onShowTerminal }: { chat: Chat; task: Task; c
       cancelled = true;
       clearInterval(id);
     };
-  }, [key, everySec, turnAt, task.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, everySec, turnAt, task.id, chat.model]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!result || (!result.text && result.ok)) return null;
   const clickable = !!onClick.trim();
   return (

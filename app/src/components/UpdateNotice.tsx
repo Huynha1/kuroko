@@ -1,7 +1,8 @@
 import { useEffect } from "react";
-import { ArrowUpCircle, Loader2, X } from "lucide-react";
+import { ArrowUpCircle, Loader2, RefreshCw, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { dismissUpdate, restartToUpdate, startUpdateChecks, useUpdate } from "@/lib/updates";
+import { dismissUpdate, recheckUpdate, restartToUpdate, startUpdateChecks, useUpdate } from "@/lib/updates";
+import { cn } from "@/lib/utils";
 import type { Chat } from "@/types";
 
 /** A small card in the corner once a new version has downloaded: restart into it, or later. */
@@ -22,12 +23,25 @@ export function UpdateNotice({ chats }: { chats: Chat[] }) {
               ? `${working} ${working === 1 ? "chat is" : "chats are"} still working. Restarting stops ${working === 1 ? "it" : "them"}; you can restart once they're done.`
               : "Restart to start using it. Your tasks and chats stay as they are."}
           </p>
+          {state.status === "ready" && state.note && <p className="mt-1 text-xs text-muted-foreground">{state.note}</p>}
           <div className="mt-2.5 flex gap-2">
             <Button size="sm" onClick={() => void restartToUpdate()} disabled={state.status === "installing"}>
               {state.status === "installing" ? <><Loader2 className="size-3.5 animate-spin" /> Restarting…</> : "Restart now"}
             </Button>
             <Button size="sm" variant="ghost" onClick={dismissUpdate} disabled={state.status === "installing"}>
               Later
+            </Button>
+            {/* In case an even newer build came out since this one downloaded. */}
+            <Button
+              size="sm"
+              variant="ghost"
+              className="ml-auto px-2"
+              title="Check for a newer version"
+              aria-label="Check for a newer version"
+              onClick={() => void recheckUpdate()}
+              disabled={state.status === "installing" || (state.status === "ready" && state.rechecking)}
+            >
+              <RefreshCw className={cn("size-3.5", state.status === "ready" && state.rechecking && "animate-spin")} />
             </Button>
           </div>
         </div>

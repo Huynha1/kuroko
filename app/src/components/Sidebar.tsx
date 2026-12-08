@@ -358,7 +358,7 @@ export function Sidebar({
       >
         <button
           onClick={() => onSelect({ kind: "task", id: task.id })}
-          title={wait ? WAIT[wait].label : statusLabel(task.status)}
+          title={[wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null].filter(Boolean).join("\n")}
           className={cn(
             // On hover the title makes room for the label button instead of running under it.
             done ? "group-hover/task:pr-10 group-focus-within/task:pr-10" : "group-hover/task:pr-8",
@@ -408,14 +408,11 @@ export function Sidebar({
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
             {task.status === "running" && <WorkingFor chats={chats.filter((c) => c.taskId === task.id)} />}
             {task.status === "queued" && <span className="mt-0.5 block text-[11px] text-muted-foreground">Waiting for a free slot</span>}
-            {(task.label || task.repos.length > 0) && (
+            {/* The task's repos aren't listed here (long names made every row two or three lines
+                tall): its header has them, and so does this row's tooltip. */}
+            {task.label && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                {task.label && <LabelPill label={task.label} />}
-                {task.repos.map((r) => (
-                  <span key={r.repoId} className="rounded bg-muted px-1 font-mono text-[10px] text-muted-foreground">
-                    {repoName(r.repoId)}
-                  </span>
-                ))}
+                <LabelPill label={task.label} />
               </span>
             )}
           </span>

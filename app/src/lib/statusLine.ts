@@ -56,6 +56,8 @@ export interface StatusLineSettings {
   gauges: Record<GaugeSegment, GaugeStyle>;
   /** Your own commands, each a figure of its own ("cmd:<id>" in segments). */
   commands: CustomCommand[];
+  /** The chat's Compact button shows once the context is this full (%): 0 always, over 100 never. */
+  compactButtonAt: number;
 }
 
 /** Colours for a command's label and text. */
@@ -122,6 +124,7 @@ export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   costWarn: 5,
   gauges: { context: "bar", fiveHour: "bar", weekly: "bar" },
   commands: [],
+  compactButtonAt: 64,
 };
 
 /** Every segment the saved settings knew about, so segments added later show up by default. */

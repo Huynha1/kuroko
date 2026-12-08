@@ -7,6 +7,22 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.26 (2026-12-08)
+
+### Added
+- A **Compact** button beside the model tells Claude to compact the conversation now (/compact), with how full the context is. It shows once the context is 64% full; **Settings → Status line → Context** sets when (0 always, over 100 never). In a narrow message box it drops its words, keeping the model's name.
+- **Check again** for an update while one is already downloaded and waiting for a restart, in case an even newer build came out since: a ↻ on the update card, and a button in Settings → About. The waiting one stays ready meanwhile (and if the check fails).
+- Files a chat links or names: right-click to open them in the side panel, show them in Finder or copy the full path. A file's tab has a labelled **Show in Finder** button, and the same right-click menu on the tab.
+- A turn rail at the chat's left edge (after T3 Code's): a short line for each message you sent, the ones on screen brighter. Point at it to see what you asked and how Claude's reply began; click to glide there; ↑ / ↓ above and below step a turn at a time. In a narrow chat it shows when you point at the edge.
+
+### Changed
+- The line under a chat for work still running after the turn names it when there's one ("Running in the background: `pnpm dev`", "Subagent still working: zellij strengths", "Monitor still watching: …"), and counts them when there are several. Clicking it opens the Agents tab, with each one's output and Stop.
+- Tasks in the sidebar no longer list their repos under the title (long repo names made rows two or three lines tall). The task's header shows them, and so does the row's tooltip; labels stay.
+
+### Fixed
+- The chat's scrollbar can be seen: thin and faint, a little brighter when you point at it (macOS's own one all but vanished on the dark background).
+- The status line's context window follows a model switch straight away (e.g. 234k/400k on Opus becomes 234k/200k on Sonnet), rather than after the next reply. Kuroko remembers each model's window from its replies; for one it hasn't seen yet it shows 1M for a `[1m]` model, otherwise just the tokens.
+
 ## v0.1.25 (2026-12-08)
 
 ### Added

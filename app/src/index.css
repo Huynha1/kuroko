@@ -203,6 +203,23 @@
   -webkit-user-select: none;
   user-select: none;
 }
+/* The chat's scrollbar: thin and faint (macOS's overlay one vanished on the dark
+   background), a little brighter while the pointer is on it. */
+.chat-timeline::-webkit-scrollbar {
+  width: 8px;
+}
+.chat-timeline::-webkit-scrollbar-track {
+  background: transparent;
+}
+.chat-timeline::-webkit-scrollbar-thumb {
+  border-radius: 9999px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+  background-color: rgb(255 255 255 / 0.13);
+}
+.chat-timeline::-webkit-scrollbar-thumb:hover {
+  background-color: rgb(255 255 255 / 0.26);
+}
 .chat-timeline :is(p, li, pre, code, h1, h2, h3, h4, blockquote, td, th, .whitespace-pre-wrap, .font-mono, input) {
   -webkit-user-select: text;
   user-select: text;

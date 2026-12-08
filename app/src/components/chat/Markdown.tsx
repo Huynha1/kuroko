@@ -14,6 +14,7 @@ import { fileLinkOf, filePathOf, isDocUrl, isFileLink } from "@/lib/docLinks";
 import { cn } from "@/lib/utils";
 import { nodeText, rehypeDrafts, type HastNode } from "@/lib/drafts";
 import { ReplyImage } from "@/components/chat/ReplyImage";
+import { FileMenu } from "@/components/chat/FileMenu";
 
 /**
  * A link in Claude's text. Click: opens in the app's browser (where is a
@@ -39,6 +40,7 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
       {children}
     </a>
   );
+  if (href && isFileLink(href)) return <FileMenu link={href}>{anchor}</FileMenu>;
   if (!web) return anchor;
   return (
     <ContextMenu>
@@ -58,6 +60,7 @@ function FilePath({ text, path, line }: { text: string; path: string; line: numb
   const openLink = useOpenLink();
   const open = (background = false) => openLink(fileLinkOf(path, line), { background });
   return (
+    <FileMenu link={fileLinkOf(path, line)}>
     <code
       role="link"
       tabIndex={0}
@@ -68,6 +71,7 @@ function FilePath({ text, path, line }: { text: string; path: string; line: numb
     >
       {text}
     </code>
+    </FileMenu>
   );
 }
 

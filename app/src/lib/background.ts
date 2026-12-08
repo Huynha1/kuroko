@@ -35,3 +35,18 @@ export function backgroundLabel(tasks: BackgroundTask[] | undefined, count: numb
     ? `${list} still working: Claude picks up their reports when they finish`
     : `${list} still running: Claude ${verb === "is" ? "is told when it finishes" : "is told as each finishes"}`;
 }
+
+/**
+ * The one background task, named, for the chat's waiting line: what kind it is, and its
+ * description (a command's own text). Null when there are several (they're counted instead).
+ */
+export function singleBackground(tasks: BackgroundTask[] | undefined): { lead: string; what: string; mono: boolean } | null {
+  if (tasks?.length !== 1) return null;
+  const t = tasks[0];
+  const kind = kindOf(t);
+  return {
+    lead: kind === "subagent" ? "Subagent still working:" : kind === "monitor" ? "Monitor still watching:" : "Running in the background:",
+    what: t.description,
+    mono: kind !== "subagent",
+  };
+}

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Bot, ChevronDown, FileCode, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowDownToLine, Bot, ChevronDown, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TabSiteIcon } from "@/components/SiteIcon";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -18,6 +18,9 @@ import { cn } from "@/lib/utils";
 import type { ApprovalRequest, Chat, Task } from "@/types";
 import { DocView } from "@/components/side/DocView";
 import { FileTabView } from "@/components/side/FileTabView";
+import { resolveLinkedPath } from "@/components/chat/FileMenu";
+import { parseFileLink } from "@/lib/docLinks";
+import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { VaultView } from "@/components/side/VaultView";
 
@@ -344,6 +347,28 @@ function Tab({
       </button>
     </div>
   );
+  // A file's tab: Show in Finder and Copy path on right-click.
+  if (tab.kind === "file" && tab.file) {
+    const path = parseFileLink(tab.file).path;
+    const resolve = () => resolveLinkedPath(taskId, path);
+    return (
+      <ContextMenu>
+        <ContextMenuTrigger asChild>{el}</ContextMenuTrigger>
+        <ContextMenuContent className="w-52">
+          <ContextMenuItem onSelect={() => void resolve().then((full) => revealItemInDir(full)).catch(() => {})}>
+            <FolderOpen /> Show in Finder
+          </ContextMenuItem>
+          <ContextMenuItem onSelect={() => void resolve().catch(() => path).then((full) => navigator.clipboard.writeText(full))}>
+            <Copy /> Copy path
+          </ContextMenuItem>
+          <ContextMenuSeparator />
+          <ContextMenuItem onSelect={() => closeSideTab(taskId, tab.id)}>
+            <X /> Close
+          </ContextMenuItem>
+        </ContextMenuContent>
+      </ContextMenu>
+    );
+  }
   if (!onMoveToRow) return el;
   return (
     <ContextMenu>

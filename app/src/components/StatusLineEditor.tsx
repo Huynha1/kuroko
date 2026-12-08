@@ -470,6 +470,16 @@ function Options({ id, s, onRemoved }: { id: SegmentId; s: StatusLineSettings; o
           ]}
           onChange={(v) => setStatusLine({ contextFormat: v })}
         />
+        <NumberRow
+          label="Compact button"
+          prefix="from"
+          suffix="% full"
+          note="Shows a Compact button beside the model once the context is this full: it tells Claude to compact the conversation (/compact). 0 shows it always; over 100, never."
+          value={s.compactButtonAt}
+          min={0}
+          max={101}
+          onChange={(v) => setStatusLine({ compactButtonAt: v })}
+        />
         {gauge("context")}
         {colours}
       </>

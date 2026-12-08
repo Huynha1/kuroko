@@ -13,7 +13,8 @@ export type UpdateState =
   | { status: "checking" }
   | { status: "current" }
   | { status: "downloading"; version: string; progress: number | null }
-  | { status: "ready"; version: string; notes: string | null }
+  /** `rechecking`: looking for a newer one than this (it stays ready meanwhile); `note`: how that went. */
+  | { status: "ready"; version: string; notes: string | null; rechecking?: boolean; note?: string }
   | { status: "installing"; version: string }
   | { status: "error"; message: string };
 
@@ -26,7 +27,23 @@ const set = (s: UpdateState) => {
   for (const l of listeners) l();
 };
 
-export const updatesEnabled = import.meta.env.PROD && "__TAURI_INTERNALS__" in window;
+export let updatesEnabled = !!import.meta.env?.PROD && typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+
+/** Where updates come from: GitHub through Tauri's updater; tests put their own in. */
+let findUpdate: () => Promise<Update | null> = () => check();
+
+/** For tests: a stand-in for Tauri's updater, and (unless `keepState`) a fresh state. */
+export function useUpdaterForTests(find: () => Promise<Update | null>, keepState = false) {
+  findUpdate = find;
+  updatesEnabled = true;
+  if (keepState) return;
+  pending = null;
+  dismissed = null;
+  set({ status: "idle" });
+}
+
+/** The current state (tests; the app uses useUpdate). */
+export const updateState = (): UpdateState => state;
 
 /** Looks for a newer release and downloads it. `quiet`: a failed check isn't shown (offline, say). */
 export async function checkForUpdate(quiet = false): Promise<void> {
@@ -34,22 +51,50 @@ export async function checkForUpdate(quiet = false): Promise<void> {
   if (state.status === "ready") return;
   set({ status: "checking" });
   try {
-    const update = await check();
+    const update = await findUpdate();
     if (!update) return set({ status: "current" });
-    let total: number | null = null;
-    let got = 0;
-    set({ status: "downloading", version: update.version, progress: null });
-    await update.download((e) => {
-      if (e.event === "Started") total = e.data.contentLength ?? null;
-      if (e.event === "Progress") {
-        got += e.data.chunkLength;
-        set({ status: "downloading", version: update.version, progress: total ? got / total : null });
-      }
-    });
-    pending = update;
-    set({ status: "ready", version: update.version, notes: update.body ?? null });
+    await download(update);
   } catch (err) {
     set(quiet ? { status: "idle" } : { status: "error", message: err instanceof Error ? err.message : String(err) });
+  }
+}
+
+async function download(update: Update) {
+  let total: number | null = null;
+  let got = 0;
+  set({ status: "downloading", version: update.version, progress: null });
+  await update.download((e) => {
+    if (e.event === "Started") total = e.data.contentLength ?? null;
+    if (e.event === "Progress") {
+      got += e.data.chunkLength;
+      set({ status: "downloading", version: update.version, progress: total ? got / total : null });
+    }
+  });
+  // A newer one replaces the one downloaded before.
+  if (pending && pending !== update) void pending.close().catch(() => {});
+  pending = update;
+  set({ status: "ready", version: update.version, notes: update.body ?? null });
+}
+
+/**
+ * With a version already downloaded and waiting for a restart: looks again, in case an even
+ * newer one came out since. The waiting one stays ready meanwhile, and if the check fails.
+ */
+export async function recheckUpdate(): Promise<void> {
+  if (!updatesEnabled || state.status !== "ready" || state.rechecking) return;
+  const ready = { ...state, note: undefined };
+  set({ ...ready, rechecking: true });
+  try {
+    const update = await findUpdate();
+    if (!update || update.version === ready.version) {
+      if (update) void update.close().catch(() => {});
+      return set({ ...ready, rechecking: false, note: `${ready.version} is the newest.` });
+    }
+    await download(update);
+  } catch (err) {
+    // The one already downloaded still installs.
+    if (pending) set({ ...ready, rechecking: false, note: `Couldn't check: ${err instanceof Error ? err.message : String(err)}` });
+    else set({ status: "error", message: err instanceof Error ? err.message : String(err) });
   }
 }
 

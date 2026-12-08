@@ -59,8 +59,12 @@ export function FileTabView({ taskId, link, onTitle }: { taskId: string; link: s
           <RefreshCw className="size-3.5" />
         </button>
         {content && (
-          <button title="Show in Finder" onClick={() => void revealItemInDir(content.path).catch(() => {})} className={TOOLBAR_BUTTON}>
-            <FolderOpen className="size-3.5" />
+          <button
+            title="Show it in Finder"
+            onClick={() => void revealItemInDir(content.path).catch(() => {})}
+            className="flex shrink-0 items-center gap-1 rounded-md px-1.5 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          >
+            <FolderOpen className="size-3.5" /> Show in Finder
           </button>
         )}
       </div>
