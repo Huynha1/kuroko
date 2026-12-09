@@ -2,6 +2,7 @@
 // tool cards (each with its result and any approval), notices.
 
 import type { ApprovalRequest, Attachment, ChatEntry } from "@/types";
+import { patchOf, type Hunk } from "@/lib/diff";
 
 export interface ToolResult {
   text: string;
@@ -19,6 +20,8 @@ export type Item =
       name: string;
       input: Record<string, unknown>;
       result?: ToolResult;
+      /** Where an edit landed in the file, with lines around it (Edit, MultiEdit, Write, once run). */
+      patch?: Hunk[];
       /** The approval asked for this tool use, and how it was answered. */
       approval?: { request: ApprovalRequest; decision?: string; message?: string | null; answers?: Record<string, string> | null };
       /** Tools a subagent used working under this tool (Agent/Task). */
@@ -86,6 +89,8 @@ interface SdkMessage {
   content?: string;
   /** Added by the daemon to the result of a turn the user stopped. */
   ao_interrupted?: boolean;
+  /** The tool's own account of its result (for an edit: its patch). */
+  tool_use_result?: unknown;
 }
 
 const AGENT_TOOLS = new Set(["Agent", "Task"]);
@@ -163,7 +168,9 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
           for (const b of content) {
             if (b.type !== "tool_result" || !("tool_use_id" in b)) continue;
             const tool = tools.get(b.tool_use_id);
-            if (tool) tool.result = { text: resultText(b.content), isError: !!b.is_error };
+            if (!tool) continue;
+            tool.result = { text: resultText(b.content), isError: !!b.is_error };
+            tool.patch = patchOf(m.tool_use_result);
           }
         }
         continue;
@@ -218,6 +225,7 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
           const tool = tools.get(b.tool_use_id);
           if (!tool) continue;
           tool.result = { text: resultText(b.content), isError: !!b.is_error };
+          tool.patch = patchOf(m.tool_use_result);
           // An Agent tool: started in the background it returns at once; otherwise its result is the report.
           if (tool.agent || AGENT_TOOLS.has(tool.name)) {
             const run = agentOf(tool);

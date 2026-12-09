@@ -28,9 +28,14 @@ function Link({ href, children }: { href?: string; children?: ReactNode }) {
     <a
       href={href}
       title={href}
+      // Pressing and dragging selects its text, as elsewhere in a reply (WebKit drags a link
+      // away instead, so no highlight showed); a click that ends a selection doesn't open it.
+      draggable={false}
       onClick={(e) => {
         e.preventDefault();
         if (!href) return;
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.containsNode(e.currentTarget, true)) return;
         // A note (obsidian://open, or a .md file) opens in the side panel; other obsidian:// links in Obsidian.
         if (web || isDocUrl(href) || isFileLink(href)) openLink(href, { background: e.metaKey });
         else if (/^(mailto|obsidian):/i.test(href)) openExternally(href);

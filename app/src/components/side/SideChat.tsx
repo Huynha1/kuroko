@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { keepDraft, recallDraft } from "@/lib/composerDrafts";
 import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { ArrowUp, Eye, FileText, Globe, MessagesSquare, Search, Square, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -61,7 +62,9 @@ export function SideChat({
   const models = useModels();
   const pickerModels = usePickerModels(models, model);
   const label = models?.find((m) => m.value === model)?.displayName ?? modelName(model);
-  const [draft, setDraft] = useState("");
+  // What was left in the box when you went to another task (until a restart).
+  const [draft, setDraft] = useState(() => recallDraft(`side:${id}`).text);
+  useEffect(() => keepDraft(`side:${id}`, draft), [id, draft]);
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);

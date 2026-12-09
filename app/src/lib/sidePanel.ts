@@ -222,6 +222,18 @@ export function selectSideTab(taskId: string, id: string) {
   setPanel(taskId, { ...panelOf(taskId), active: id });
 }
 
+/** Moves a tab to another place in the bar (dragged there): `to` is its index once moved. */
+export function moveSideTab(taskId: string, id: string, to: number) {
+  const p = panelOf(taskId);
+  const from = p.tabs.findIndex((t) => t.id === id);
+  if (from < 0) return;
+  const at = Math.max(0, Math.min(to, p.tabs.length - 1));
+  if (at === from) return;
+  const tabs = p.tabs.filter((t) => t.id !== id);
+  tabs.splice(at, 0, p.tabs[from]);
+  setPanel(taskId, { ...p, tabs });
+}
+
 /** Closes a tab; a side chat ends for good. */
 export function closeSideTab(taskId: string, id: string) {
   const p = panelOf(taskId);

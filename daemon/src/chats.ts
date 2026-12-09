@@ -10,6 +10,7 @@
 // Everything the agent does is stored in chat_events, so the app can show the
 // history again after a reload, and pushed to the app as it happens.
 
+import { slimToolResult } from "./toolResult.ts";
 import { randomUUID } from "node:crypto";
 import { closeSync, existsSync, openSync, readSync, statSync } from "node:fs";
 import { query, type PermissionResult, type PermissionUpdate, type Query, type SDKMessage, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
@@ -843,7 +844,7 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
     if (msg.type === "user" && !hasToolResult(msg)) return;
     // A stopped turn ends with an error result; mark it so it isn't shown as a failure.
     const stopped = msg.type === "result" && msg.is_error && session.interrupted;
-    record(chatId, "sdk", stopped ? { ...msg, ao_interrupted: true } : msg);
+    record(chatId, "sdk", stopped ? { ...msg, ao_interrupted: true } : msg.type === "user" ? slimToolResult(msg) : msg);
   }
   trackReply(session.lastReply, msg);
   if (msg.type === "result") {

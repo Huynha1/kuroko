@@ -59,6 +59,8 @@ import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { formatDuration, formatElapsed, formatWhen, rememberThought, thoughtTime, useElapsed } from "@/lib/duration";
 import type { ApprovalDecision, ApprovalRequest, BackgroundTask, Chat, ChatCommand, Repo, Task } from "@/types";
 import { takeDraftSeed } from "@/lib/draftSeed";
+import { countChanges, editRows, type DiffRow } from "@/lib/diff";
+import { keepDraft, recallDraft } from "@/lib/composerDrafts";
 import { elapsedSince, useNow } from "@/lib/elapsed";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 
@@ -333,8 +335,12 @@ export function ChatView({
   // on the chat, or picked). Each file gets a tag, "[Image 1]" or "[File 1]",
   // put into the text where it was added, so the message can refer to it.
   // A new chat from "Continue in new chat" starts with its handoff note, to check and send.
-  const [draft, setDraft] = useState(() => takeDraftSeed(task.id, tabKey) ?? "");
-  const [files, setFiles] = useState<PendingFile[]>([]);
+  // Otherwise what was left in the box when you went to another task (until a restart).
+  const draftKey = `chat:${task.id}:${tabKey}`;
+  const [remembered] = useState(() => recallDraft<PendingFile>(draftKey));
+  const [draft, setDraft] = useState(() => takeDraftSeed(task.id, tabKey) ?? remembered.text);
+  const [files, setFiles] = useState<PendingFile[]>(remembered.files);
+  useEffect(() => keepDraft(draftKey, draft, files), [draftKey, draft, files]);
   const filesRef = useRef(files);
   filesRef.current = files;
   const addFiles = (more: PendingFile[], at?: { start: number; end: number }) => {
@@ -946,6 +952,9 @@ function ToolCard({
   const { watch } = useContext(SubagentContext);
   const Icon = TOOL_ICONS[item.name] ?? (item.name.startsWith("mcp__terminals__") ? SquareTerminal : Wrench);
   const summary = toolSummary(item.name, item.input, root);
+  // An edit's changes, worked out once (its count shows on the line; the rows once opened).
+  const diff = useMemo(() => editRows(item.name, item.input, item.patch), [item.name, item.input, item.patch]);
+  const changes = useMemo(() => (diff ? countChanges(diff) : null), [diff]);
   const decision = item.approval?.decision;
   const denied = decision === "deny" || decision === "cancelled";
   const state = pending
@@ -990,13 +999,20 @@ function ToolCard({
         <Icon className="size-3.5 shrink-0 text-muted-foreground" />
         <span className="shrink-0 font-medium">{toolLabel(item.name)}</span>
         <span className="min-w-0 flex-1 truncate font-mono text-muted-foreground">{summary}</span>
+        {changes && (changes.added > 0 || changes.removed > 0) && (
+          <span className="shrink-0 font-mono text-[11px] tabular-nums" title={`${changes.added} line${changes.added === 1 ? "" : "s"} added, ${changes.removed} removed`}>
+            {changes.added > 0 && <span className="text-emerald-400">+{changes.added}</span>}
+            {changes.added > 0 && changes.removed > 0 && " "}
+            {changes.removed > 0 && <span className="text-red-400">−{changes.removed}</span>}
+          </span>
+        )}
         {item.steps > 0 && <span className="shrink-0 text-muted-foreground">{item.steps} steps</span>}
         <ToolState state={state} />
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", (open || pending) && "rotate-90")} />
       </button>
       {(open || pending) && (item.result || !inputIsEmpty(item.name, item.input)) && (
         <div className="space-y-2 border-t px-3 py-2.5 duration-150 animate-in fade-in-0">
-          <ToolInput name={item.name} input={item.input} />
+          {diff ? <Diff rows={diff} /> : <ToolInput name={item.name} input={item.input} />}
           {item.result && (
             <ToolOutput text={item.result.text} isError={item.result.isError} />
           )}
@@ -1214,17 +1230,6 @@ function ToolInput({ name, input }: { name: string; input: Record<string, unknow
       </div>
     );
   }
-  if (name === "Edit") return <Diff before={s("old_string")} after={s("new_string")} />;
-  if (name === "MultiEdit" && Array.isArray(input.edits)) {
-    return (
-      <div className="space-y-2">
-        {(input.edits as { old_string?: string; new_string?: string }[]).map((e, i) => (
-          <Diff key={i} before={e.old_string ?? ""} after={e.new_string ?? ""} />
-        ))}
-      </div>
-    );
-  }
-  if (name === "Write") return <pre className={block}>{clip(s("content"), 6000)}</pre>;
   if (name === "Read" || name === "Glob" || name === "Grep" || name === "WebSearch" || name === "WebFetch") {
     const extra = Object.entries(input).filter(([k]) => !["file_path", "pattern", "query", "url"].includes(k));
     return extra.length ? <pre className={block}>{JSON.stringify(Object.fromEntries(extra), null, 2)}</pre> : null;
@@ -1234,24 +1239,41 @@ function ToolInput({ name, input }: { name: string; input: Record<string, unknow
   return <pre className={block}>{JSON.stringify(input, null, 2)}</pre>;
 }
 
-/** Old and new text of an edit: removed lines in red, added in green. */
-function Diff({ before, after }: { before: string; after: string }) {
-  const lines = (text: string) => (text ? text.split("\n") : []);
+/** The most rows an edit shows (a long new file: the rest is a count). */
+const DIFF_ROWS = 2000;
+
+/**
+ * An edit's changes: lines kept plain, removed in red, added in green, each change by what it
+ * replaced, with its line number in the file once the edit has run.
+ */
+function Diff({ rows }: { rows: DiffRow[] }) {
+  const shown = rows.length > DIFF_ROWS ? rows.slice(0, DIFF_ROWS) : rows;
+  const numbered = rows.some((r) => r.kind !== "gap" && r.line !== undefined);
   return (
-    <pre className="max-h-72 overflow-auto rounded border bg-background/60 py-1 font-mono text-[11px] leading-relaxed">
-      {lines(before).map((l, i) => (
-        <div key={`-${i}`} className="bg-red-500/10 px-2 text-red-300 whitespace-pre-wrap break-words">
-          <span className="mr-2 select-none opacity-60">-</span>
-          {l}
-        </div>
-      ))}
-      {lines(after).map((l, i) => (
-        <div key={`+${i}`} className="bg-emerald-500/10 px-2 text-emerald-300 whitespace-pre-wrap break-words">
-          <span className="mr-2 select-none opacity-60">+</span>
-          {l}
-        </div>
-      ))}
-    </pre>
+    <div className="max-h-96 overflow-auto rounded border bg-background/60 py-1 font-mono text-[11px] leading-relaxed">
+      {shown.map((r, i) =>
+        r.kind === "gap" ? (
+          <div key={i} className="my-0.5 border-y border-dashed border-border/60 px-2 text-center text-[10px] text-muted-foreground/60 select-none">
+            ⋯
+          </div>
+        ) : (
+          <div
+            key={i}
+            className={cn(
+              "flex",
+              r.kind === "add" && "bg-emerald-500/10 text-emerald-300",
+              r.kind === "del" && "bg-red-500/10 text-red-300",
+              r.kind === "same" && "text-muted-foreground",
+            )}
+          >
+            {numbered && <span className="w-10 shrink-0 pr-2 text-right tabular-nums opacity-50 select-none">{r.line}</span>}
+            <span className="w-4 shrink-0 text-center opacity-60 select-none">{r.kind === "add" ? "+" : r.kind === "del" ? "-" : ""}</span>
+            <span className="min-w-0 flex-1 pr-2 whitespace-pre-wrap break-words">{r.text || " "}</span>
+          </div>
+        ),
+      )}
+      {shown.length < rows.length && <div className="px-2 pt-1 text-muted-foreground">… {rows.length - shown.length} more lines</div>}
+    </div>
   );
 }
 

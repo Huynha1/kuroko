@@ -132,6 +132,11 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
       { content: "Run the tests", status: "pending" },
     ] } }]),
     assistant([{ type: "text", text: "Found it: `checkout()` adds up `price` but never multiplies by `quantity`.\n\n- Line 14 in `web/src/checkout.ts`\n- The cart shows the same value\n\nI'll fix the reduce:" }]),
+    assistant([{ type: "tool_use", id: "tu-6", name: "Edit", input: { file_path: `${folder}/web/src/cart.tsx`, old_string: "  <Total value={total} />", new_string: "  <Total value={total} currency={currency} />\n  <Savings items={items} />" } }]),
+    sdk({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "tu-6", content: "The file has been updated." }] },
+      tool_use_result: { filePath: `${folder}/web/src/cart.tsx`, structuredPatch: [{ oldStart: 37, oldLines: 7, newStart: 37, newLines: 8, lines: [
+        "   return (", "     <div className=\"cart\">", "       <Items items={items} />", "-  <Total value={total} />", "+  <Total value={total} currency={currency} />", "+  <Savings items={items} />", "     </div>", "   );", " }",
+      ] }] } }),
     assistant([{ type: "tool_use", id: "tu-5", name: "Bash", input: { command: "npm test -- checkout", description: "Run the checkout tests" } }]),
     results("tu-5", "FAIL  src/checkout.test.ts\n  ✕ totals quantities (4 ms)\n\nExpected: 30\nReceived: 10", true),
     assistant([{ type: "tool_use", id: "tu-4", name: "Edit", input: request.input }]),

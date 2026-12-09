@@ -224,12 +224,19 @@
   -webkit-user-select: text;
   user-select: text;
 }
+/* Links in replies: pressing and dragging selects text rather than dragging the link out. */
+.md-body a {
+  -webkit-user-drag: none;
+}
 
 /* A pane that gains focus: its outline appears, then fades away (the selected
    tab's accent bar is the lasting sign). The class is added on focus, so the
    animation runs each time. */
 .pane-focus-flash.is-focused::after {
   animation: pane-focus-flash 900ms ease-out forwards;
+}
+.pane-focus-flash.is-focused.no-focus-flash::after {
+  animation: none;
 }
 @keyframes pane-focus-flash {
   0%, 35% { opacity: 1; }

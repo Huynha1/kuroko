@@ -1394,12 +1394,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             tabset: (t: TabsetNode<TabData>) =>
               cn(
                 CLASS_NAMES.tabset,
-                t.id === focusedId &&
-                  !(panel.open && sideFocused) &&
-                  // A web page is a native view over the pane: it would hide all but the top of
-                  // the focus outline (a stray blue line over the tab bar), so no flash there.
-                  (t.tabs.find((x) => x.id === t.selectedId) ?? t.tabs[0])?.data.kind !== "browser" &&
-                  "is-focused",
+                t.id === focusedId && !(panel.open && sideFocused) && "is-focused",
+                // A web page is a native view over the pane: it would hide all but the top of
+                // the focus outline (a stray blue line over the tab bar), so no flash there. The
+                // selected tab's blue line stays.
+                (t.tabs.find((x) => x.id === t.selectedId) ?? t.tabs[0])?.data.kind === "browser" && "no-focus-flash",
                 isHidden(t) && "is-collapsed",
                 // The chat's pane: its tab bar floats over the conversation (index.css, .is-chat).
                 t.tabs.some((x) => x.data.kind === "chat") && "is-chat",

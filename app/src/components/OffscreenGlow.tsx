@@ -91,7 +91,7 @@ function Glow({ edge, side }: { edge: Edge; side: "top" | "bottom" }) {
     >
       {/* A soft wash of the colour, fading into the list, and a bright line on the edge itself. */}
       <span className={cn("pointer-events-none absolute inset-0 animate-pulse to-transparent", s.glow, top ? "bg-gradient-to-b" : "bg-gradient-to-t")} />
-      <span className={cn("pointer-events-none absolute inset-x-2 h-0.5 animate-pulse rounded-full shadow-[0_0_8px_1px]", s.line, top ? "top-0" : "bottom-0")} />
+      <span className={cn("pointer-events-none absolute inset-x-0 h-0.5 animate-pulse shadow-[0_0_8px_1px]", s.line, top ? "top-0" : "bottom-0")} />
     </button>
   );
 }

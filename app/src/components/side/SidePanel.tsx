@@ -10,7 +10,7 @@ import { NotesView } from "@/components/side/NotesView";
 import { AgentsView } from "@/components/side/AgentsView";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView, browserTitle } from "@/components/BrowserView";
-import { MULTI_KINDS, closeSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
+import { MULTI_KINDS, closeSideTab, moveSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
 import { errorText } from "@/lib/daemon";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
@@ -141,6 +141,45 @@ export function SidePanel({
   const root = useRef<HTMLDivElement>(null);
   // Too narrow for every tab's name: the tabs show just their icons (names on hover).
   const bar = useRef<HTMLDivElement>(null);
+  const strip = useRef<HTMLDivElement>(null);
+  // A tab being dragged along the bar to a new place: where it would go, and where the line shows.
+  const [reorder, setReorder] = useState<{ id: string; to: number; x: number } | null>(null);
+  const startReorder = (e: React.PointerEvent, id: string) => {
+    if (e.button !== 0 || (e.target as Element).closest("button")) return;
+    const startX = e.clientX;
+    let moving = false;
+    let to = -1;
+    const move = (ev: PointerEvent) => {
+      if (!moving && Math.abs(ev.clientX - startX) < 5) return;
+      moving = true;
+      const box = bar.current?.getBoundingClientRect();
+      const list = strip.current;
+      // Dragged down off the bar (a terminal going under the chat): no new place in the bar.
+      if (!box || !list || ev.clientY < box.top - 16 || ev.clientY > box.bottom + 16) {
+        to = -1;
+        setReorder(null);
+        return;
+      }
+      const others = [...list.querySelectorAll<HTMLElement>("[data-side-tab]")].filter((el) => el.dataset.sideTab !== id);
+      to = others.filter((el) => {
+        const r = el.getBoundingClientRect();
+        return ev.clientX > r.left + r.width / 2;
+      }).length;
+      const left = list.getBoundingClientRect().left;
+      const x = others.length === 0 ? 0 : to < others.length ? others[to].getBoundingClientRect().left : others[others.length - 1].getBoundingClientRect().right;
+      setReorder({ id, to, x: x - left });
+    };
+    const end = (ev: Event) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (moving && to >= 0 && ev.type === "pointerup") moveSideTab(task.id, id, to);
+      setReorder(null);
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
   const [barWidth, setBarWidth] = useState(0);
   useEffect(() => {
     const el = bar.current;
@@ -173,17 +212,22 @@ export function SidePanel({
         "group/tabset relative flex h-full min-w-0 flex-col bg-background outline-none",
         // The same outline flash as a pane in the workspace gaining focus (index.css).
         "pane-focus-flash after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-sky-500/70 after:opacity-0",
-        // Not over a web page: the native page covers all but the top of the outline (a
-        // stray blue line over the tab bar and toolbar).
-        focused && panel.tabs.find((t) => t.id === panel.active)?.kind !== "browser" && "is-focused",
+        focused && "is-focused",
+        // No flash over a web page: the native page covers all but the top of the outline (a
+        // stray blue line over the tab bar and toolbar). The selected tab's blue line stays.
+        panel.tabs.find((t) => t.id === panel.active)?.kind === "browser" && "no-focus-flash",
       )}>
       {/* The tab bar, like a pane's. */}
       {/* With no tabs (the list showing), the bar carries the selected line itself (index.css). */}
       <div ref={bar} className={cn("relative flex h-8 shrink-0 items-stretch border-b bg-sidebar", panel.tabs.length === 0 && "side-bar-empty")}>
-        <div className="flex min-w-0 flex-initial items-stretch overflow-hidden">
+        <div ref={strip} className="relative flex min-w-0 flex-initial items-stretch overflow-hidden">
+          {/* Where a dragged tab would go. */}
+          {reorder && <span className="pointer-events-none absolute inset-y-1 z-10 w-0.5 -translate-x-1/2 rounded-full bg-sky-500" style={{ left: Math.max(1, reorder.x) }} />}
           {panel.tabs.map((t) => (
             <Tab
               key={t.id}
+              dragging={reorder?.id === t.id}
+              onReorder={(e) => startReorder(e, t.id)}
               tab={t}
               title={tabTitle(t, task, panel.tabs.filter((x) => x.kind === "chat").indexOf(t), allChats)}
               selected={t.id === panel.active}
@@ -303,6 +347,8 @@ function Tab({
   onDoubleClick,
   onMoveToRow,
   onDragStart,
+  onReorder,
+  dragging,
 }: {
   tab: SideTab;
   title: string;
@@ -314,6 +360,10 @@ function Tab({
   onMoveToRow?: () => void;
   /** Terminals: can be dragged down under the chat. */
   onDragStart?: (e: React.PointerEvent) => void;
+  /** Dragged along the bar: moves to where it's let go. */
+  onReorder: (e: React.PointerEvent) => void;
+  /** Being dragged to a new place. */
+  dragging: boolean;
 }) {
   const item = itemOf(tab.kind);
   const chat = useSideChat(tab.id);
@@ -322,7 +372,8 @@ function Tab({
     <div
       // Tabs share the bar when the panel is narrow: each shrinks (its name cut short, down to its
       // icon) rather than pushing the last ones out of sight.
-      className={cn(tabClass(selected, "duration-200 animate-in fade-in-0"), "min-w-9 shrink overflow-hidden", iconOnly && "justify-center px-2.5")}
+      data-side-tab={tab.id}
+      className={cn(tabClass(selected, "duration-200 animate-in fade-in-0"), "min-w-9 shrink overflow-hidden", iconOnly && "justify-center px-2.5", dragging && "opacity-50")}
       title={title}
       onMouseDown={(e) => {
         if (e.button === 1) {
@@ -332,8 +383,12 @@ function Tab({
       }}
       onClick={() => selectSideTab(taskId, tab.id)}
       onDoubleClick={onDoubleClick}
-      onPointerDown={onDragStart && ((e) => e.button === 0 && !(e.target as Element).closest("button") && onDragStart(e))}
-      style={onDragStart ? { touchAction: "none" } : undefined}
+      onPointerDown={(e) => {
+        onReorder(e);
+        // A terminal can also be dragged down under the chat.
+        if (onDragStart && e.button === 0 && !(e.target as Element).closest("button")) onDragStart(e);
+      }}
+      style={{ touchAction: "none" }}
     >
       {tab.kind === "browser" ? <TabSiteIcon url={tab.url ?? ""} /> : <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />}
       {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>}

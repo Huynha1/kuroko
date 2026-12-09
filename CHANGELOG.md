@@ -7,6 +7,21 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.31 (2026-12-09)
+
+### Added
+- The side panel's tabs can be dragged to a new place in the bar (a terminal can still be dragged down under the chat).
+
+### Changed
+- Usage charts are smooth lines: Cost per day draws a line per model (the Bars/Line switch is gone, and with it the bars and line drawn over each other), and the Portkey weekly budget's Each day is a line too. Pointing shows one day's figures, and they go when the pointer leaves (the Portkey prices could stay showing).
+- A file edit in the chat shows how big it is (+12 −3) on its line, and opened, its changes as in a code review: each changed line by what it replaced, the lines around it, and the line numbers in the file. An edit's history keeps just its changes, not a copy of the whole file.
+- What you've typed in a chat's message box (and any files waiting to go with it) is kept when you go to another task, and is there when you come back; the side chat's box too. It's cleared when you send it, and when the app restarts.
+
+### Fixed
+- A selected web page tab, in the side panel or a pane, shows its blue line again (lost when the focus outline was turned off over web pages).
+- The sidebar's edge glow for a task scrolled out of sight runs the full width of the sidebar.
+- A link in a reply can be selected by dragging across it, like the text around it (it used to drag the link instead, with no highlight); letting go after a selection doesn't open it.
+
 ## v0.1.30 (2026-12-08)
 
 ### Added

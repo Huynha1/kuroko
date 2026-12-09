@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { budgetColor, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
+import { smoothArea, smoothPath } from "@/lib/smoothPath";
 import { cn } from "@/lib/utils";
 import type { ModelPrice, PortkeyBudget, UsageRange, UsageStats, UsageTotals } from "@/types";
 
@@ -14,7 +15,6 @@ const RANGES: { id: UsageRange; label: string }[] = [
 ];
 
 type Metric = "cost" | "tokens";
-type ChartKind = "bars" | "line";
 
 // The bars are split by model family, each always the same colour; versions are in
 // the tooltip and the table. Opus is Claude's own orange; the others are lighter and
@@ -244,22 +244,6 @@ function niceMax(max: number): { top: number; step: number } {
 
 function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   const [hover, setHover] = useState<number | null>(null);
-  // Bars (each day's models stacked) or lines (one per model, better for a trend); remembered.
-  const [kind, setKindState] = useState<ChartKind>(() => {
-    try {
-      return localStorage.getItem("usage.chart") === "line" ? "line" : "bars";
-    } catch {
-      return "bars";
-    }
-  });
-  const setKind = (k: ChartKind) => {
-    setKindState(k);
-    try {
-      localStorage.setItem("usage.chart", k);
-    } catch {
-      // private storage: not remembered
-    }
-  };
   // Models hidden from the chart (clicked off in its legend); remembered.
   const [hidden, setHidden] = useState<Set<Family>>(() => {
     try {
@@ -301,10 +285,10 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   // Every model in the range is in the legend (hidden ones dimmed); only shown ones are drawn.
   const inRange = FAMILIES.filter((f) => stats.buckets.some((b) => Object.entries(b.byModel).some(([m, t]) => familyOf(m) === f && valueOf(t, metric) > 0)));
   const present = inRange.filter((f) => !hidden.has(f));
-  // Stacked bars reach each day's total; lines only the highest single model.
-  const peak = kind === "bars" ? Math.max(0, ...bars.map((b) => b.total)) : Math.max(0, ...bars.flatMap((b) => [...b.fam.values()]));
+  // A line per model: the axis reaches the highest single model.
+  const peak = Math.max(0, ...bars.flatMap((b) => [...b.fam.values()]));
   const { top, step } = niceMax(peak);
-  // What's drawn: each bar's parts (or each line's points) and the axis glide to new figures.
+  // What's drawn: each line's points and the axis glide to new figures.
   const anim = useTween(
     bars.map((b) => FAMILIES.map((f) => b.fam.get(f) ?? 0)),
     top,
@@ -316,7 +300,6 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
   const plotW = W - pad.l - pad.r;
   const plotH = H - pad.t - pad.b;
   const slot = plotW / Math.max(1, bars.length);
-  const barW = Math.max(2, Math.min(28, slot * 0.7));
   const y = (v: number) => pad.t + plotH - (v / anim.top) * plotH;
   const cx = (i: number) => pad.l + i * slot + slot / 2;
   // About six labels along the bottom.
@@ -327,15 +310,6 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
     <div className="rounded-lg border p-3">
       <div className="mb-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
         <span className="font-medium">{metric === "cost" ? "Cost" : "Tokens"} per {stats.bucket}</span>
-        <Segmented
-          className="p-px text-[11px] [&_button]:px-2 [&_button]:py-0.5"
-          options={[
-            { id: "bars", label: "Bars" },
-            { id: "line", label: "Line" },
-          ]}
-          value={kind}
-          onChange={setKind}
-        />
         <span className="ml-auto flex flex-wrap items-center gap-x-1 gap-y-1 text-muted-foreground">
           {inRange.length > 1 &&
             inRange.map((f) => {
@@ -367,7 +341,21 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
         </span>
       </div>
       <div className="relative">
-        <svg viewBox={`0 0 ${W} ${H}`} className="block h-auto w-full" role="img" aria-label={`${metric === "cost" ? "Cost" : "Tokens"} per ${stats.bucket}`} onMouseLeave={() => setHover(null)}>
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="block h-auto w-full"
+          role="img"
+          aria-label={`${metric === "cost" ? "Cost" : "Tokens"} per ${stats.bucket}`}
+          // The nearest column to the pointer, worked out from where it is (not from what it last
+          // entered, which could leave a value showing after the pointer had gone).
+          onPointerMove={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            const x = ((e.clientX - box.left) / box.width) * W;
+            const i = Math.floor((x - pad.l) / slot);
+            setHover(x < pad.l || i < 0 || i >= bars.length ? null : i);
+          }}
+          onPointerLeave={() => setHover(null)}
+        >
           {/* Switching cost ↔ tokens: the axis fades into its new units while the marks glide. */}
           <g key={metric} className="animate-in fade-in-0 duration-300">
           {Array.from({ length: Math.round(top / step) + 1 }, (_, i) => i * step)
@@ -381,17 +369,17 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
             </g>
           ))}
           </g>
-          {kind === "line" && (
-            <g key="line" className="animate-in fade-in-0 duration-300">
+            <g>
               {hover !== null && (
                 <line x1={cx(hover)} x2={cx(hover)} y1={pad.t} y2={pad.t + plotH} stroke="currentColor" className="text-muted-foreground/40" strokeWidth={1} />
               )}
               {present.map((f) => {
                 const j = FAMILIES.indexOf(f);
-                const pts = bars.map((_, i) => `${cx(i)},${y(anim.vals[i]?.[j] ?? 0)}`);
+                const pts = bars.map((_, i) => ({ x: cx(i), y: y(anim.vals[i]?.[j] ?? 0) }));
                 return (
                   <g key={f}>
-                    <path d={`M${pts.join(" L")}`} fill="none" stroke={FAMILY_COLOR[f]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+                    <path d={smoothArea(pts, pad.t + plotH)} fill={FAMILY_COLOR[f]} opacity={0.08} />
+                    <path d={smoothPath(pts)} fill="none" stroke={FAMILY_COLOR[f]} strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
                     {/* One bucket has no line to draw: a dot instead. */}
                     {(bars.length === 1 || hover !== null) && (
                       <circle
@@ -408,44 +396,13 @@ function Chart({ stats, metric }: { stats: UsageStats; metric: Metric }) {
                 );
               })}
             </g>
+          {bars.map((b, i) =>
+            i % every === 0 ? (
+              <text key={b.start} x={cx(i)} y={H - 6} textAnchor="middle" fontSize={10} className="fill-muted-foreground">
+                {bucketLabel(b.start, stats.bucket)}
+              </text>
+            ) : null,
           )}
-          <g key={kind} className="animate-in fade-in-0 duration-300">
-          {bars.map((b, i) => {
-            const x = pad.l + i * slot + (slot - barW) / 2;
-            let acc = 0;
-            const drawn = anim.vals[i] ?? [];
-            const segs = present.filter((f) => (drawn[FAMILIES.indexOf(f)] ?? 0) > 0);
-            return (
-              <g key={b.start} opacity={kind === "line" || hover === null || hover === i ? 1 : 0.45}>
-                {kind === "bars" && segs.map((f, j) => {
-                  const v = drawn[FAMILIES.indexOf(f)];
-                  const y0 = y(acc);
-                  acc += v;
-                  const y1 = y(acc);
-                  // A 2px gap between stacked parts; the top part gets the rounded end.
-                  const gap = j > 0 ? 2 : 0;
-                  const hgt = Math.max(0, y0 - y1 - gap);
-                  const last = j === segs.length - 1;
-                  const r = last ? Math.min(4, barW / 2, hgt) : 0;
-                  return hgt > 0 ? (
-                    <path
-                      key={f}
-                      fill={FAMILY_COLOR[f]}
-                      d={`M${x},${y0 - gap} V${y1 + r} Q${x},${y1} ${x + r},${y1} H${x + barW - r} Q${x + barW},${y1} ${x + barW},${y1 + r} V${y0 - gap} Z`}
-                    />
-                  ) : null;
-                })}
-                {/* Hit area: the whole column, bigger than the bar. */}
-                <rect x={pad.l + i * slot} y={pad.t} width={slot} height={plotH} fill="transparent" onMouseEnter={() => setHover(i)} />
-                {i % every === 0 && (
-                  <text x={pad.l + i * slot + slot / 2} y={H - 6} textAnchor="middle" fontSize={10} className="fill-muted-foreground">
-                    {bucketLabel(b.start, stats.bucket)}
-                  </text>
-                )}
-              </g>
-            );
-          })}
-          </g>
         </svg>
         {h && hover !== null && (
           <div
@@ -581,34 +538,67 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         <div className={cn("h-full rounded-full", color.bar)} style={{ width: `${shown}%` }} />
         {pace && <div className="absolute -top-0.5 h-2.5 w-px bg-foreground/60" style={{ left: `${pace.elapsed * 100}%` }} />}
       </div>
-      {days.length > 0 && top > 0 && (
-        <div className="mt-3">
-          <div className="mb-1 text-muted-foreground">Each day</div>
-          <div className="flex items-end gap-1.5">
-            {days.map((d) => {
-              const label = d.day.toLocaleDateString(undefined, { weekday: "short" });
-              return (
-                <div
-                  key={d.day.toISOString()}
-                  className="group flex min-w-0 flex-1 flex-col items-center gap-1"
-                  title={`${d.day.toLocaleDateString(undefined, { weekday: "long", day: "numeric", month: "short" })}: ${d.future ? "still to come" : `$${d.cost.toFixed(2)}`}`}
-                >
-                  <span className="text-[10px] tabular-nums text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100">
-                    {d.future ? "" : `$${d.cost < 10 ? d.cost.toFixed(2) : Math.round(d.cost)}`}
-                  </span>
-                  <div className="flex h-10 w-full items-end">
-                    <div
-                      className="w-full rounded-t-[4px] bg-sky-400/70 transition-colors group-hover:bg-sky-400"
-                      style={{ height: d.cost > 0 ? `${Math.max(6, (d.cost / top) * 100)}%` : "2px", opacity: d.cost > 0 ? 1 : d.future ? 0.15 : 0.35 }}
-                    />
-                  </div>
-                  <span className={cn("text-[10px] text-muted-foreground", d.future && "opacity-50")}>{label}</span>
-                </div>
-              );
-            })}
+      {days.length > 0 && top > 0 && <DailySpend days={days} top={top} />}
+    </div>
+  );
+}
+
+/**
+ * The week's spend each day, as a smooth line over the days gone by (days to come: just their
+ * labels, dimmed). Pointing at a day shows its spend; leaving clears it.
+ */
+function DailySpend({ days, top }: { days: { day: Date; cost: number; future: boolean }[]; top: number }) {
+  const [hover, setHover] = useState<number | null>(null);
+  const W = 640;
+  const H = 64;
+  const pad = { l: 6, r: 6, t: 8, b: 4 };
+  const slot = (W - pad.l - pad.r) / days.length;
+  const cx = (i: number) => pad.l + slot * i + slot / 2;
+  const y = (v: number) => pad.t + (H - pad.t - pad.b) * (1 - v / top);
+  const past = days.filter((d) => !d.future);
+  const pts = past.map((d, i) => ({ x: cx(i), y: y(d.cost) }));
+  const h = hover !== null ? days[hover] : null;
+  return (
+    <div className="mt-3">
+      <div className="mb-1 text-muted-foreground">Each day</div>
+      <div className="relative">
+        <svg
+          viewBox={`0 0 ${W} ${H}`}
+          className="block h-auto w-full overflow-visible"
+          role="img"
+          aria-label="Spend each day this week"
+          onPointerMove={(e) => {
+            const box = e.currentTarget.getBoundingClientRect();
+            const i = Math.floor((((e.clientX - box.left) / box.width) * W - pad.l) / slot);
+            setHover(i >= 0 && i < days.length ? i : null);
+          }}
+          onPointerLeave={() => setHover(null)}
+        >
+          <line x1={pad.l} x2={W - pad.r} y1={H - pad.b} y2={H - pad.b} stroke="currentColor" className="text-border" strokeWidth={1} />
+          {hover !== null && <line x1={cx(hover)} x2={cx(hover)} y1={pad.t - 4} y2={H - pad.b} stroke="currentColor" className="text-muted-foreground/40" strokeWidth={1} />}
+          <path d={smoothArea(pts, H - pad.b)} className="fill-sky-400/10" />
+          <path d={smoothPath(pts)} fill="none" stroke="currentColor" className="text-sky-400" strokeWidth={2} strokeLinejoin="round" strokeLinecap="round" />
+          {pts.map((p, i) => (
+            <circle key={i} cx={p.x} cy={p.y} r={hover === i ? 4 : 2.5} stroke="currentColor" strokeWidth={hover === i ? 2 : 0} className="fill-sky-400 text-background" />
+          ))}
+        </svg>
+        {h && hover !== null && (
+          <div
+            className="pointer-events-none absolute -top-7 z-10 -translate-x-1/2 rounded-md border bg-popover px-2 py-1 text-[11px] whitespace-nowrap shadow-md"
+            style={{ left: `${(cx(hover) / W) * 100}%` }}
+          >
+            <span className="text-muted-foreground">{h.day.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</span>{" "}
+            <span className="tabular-nums">{h.future ? "still to come" : `$${h.cost.toFixed(2)}`}</span>
           </div>
-        </div>
-      )}
+        )}
+      </div>
+      <div className="mt-1 flex">
+        {days.map((d, i) => (
+          <span key={d.day.toISOString()} className={cn("flex-1 text-center text-[10px] text-muted-foreground transition-colors", d.future && "opacity-50", hover === i && "text-foreground")}>
+            {d.day.toLocaleDateString(undefined, { weekday: "short" })}
+          </span>
+        ))}
+      </div>
     </div>
   );
 }
