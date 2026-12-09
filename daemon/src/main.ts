@@ -503,6 +503,11 @@ async function handle(req: Request): Promise<unknown> {
     case "gateways.importActive":
       await gateways.importActiveKey();
       return null;
+    case "gateways.restoreKey": {
+      const { settingsChanged } = await gateways.restoreSavedKey();
+      if (settingsChanged) afterGatewayChange();
+      return null;
+    }
     case "gateways.removeKey":
       await gateways.removeKey(String(p.id));
       return null;

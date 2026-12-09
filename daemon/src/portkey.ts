@@ -145,7 +145,8 @@ class Expired extends Error {}
 
 async function getJson(url: string, key: string, env: Record<string, string>): Promise<unknown> {
   const r = await gatewayGet(url, { "x-portkey-api-key": key, accept: "application/json" }, env, TIMEOUT_MS);
-  if (r.status === 401) throw new Expired("key refused");
+  // 403: a key that can't read budgets (e.g. made by another tool): refused all the same.
+  if (r.status === 401 || r.status === 403) throw new Expired("key refused");
   // The body isn't logged: it may be the org's policy list.
   if (r.status < 200 || r.status >= 300) throw new Error(`Portkey answered ${r.status}`);
   return JSON.parse(r.body);

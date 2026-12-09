@@ -2,7 +2,7 @@
 // command, its label and what clicking it runs, from what the user asks for.
 //
 // It may look around the home folder (read only: Read, Glob, Grep, nothing that runs or
-// edits), so it can find the user's own scripts (~/bin/portkey-expiry) rather than guess.
+// edits), so it can find the user's own scripts (in ~/bin, say) rather than guess.
 // Settings then runs the command it wrote and shows what it prints. Models are tried as
 // titles are (Haiku, then up; then the user's settings, for a gateway's key).
 
@@ -21,7 +21,7 @@ Look around first when it helps (read only): the user's ~/bin, ~/.local/bin, ~/.
 Print just the value, short (e.g. "7d", "3 open", "$1.20"): the label says what it is. ANSI colours work, but prefer the label and colour fields.
 
 Reply with only a JSON object, no prose, in a \`\`\`json block:
-{"name": "what it is, 1-3 words (e.g. Portkey key)", "label": "very short, e.g. PK, or empty", "labelColor": one of ${COLORS.join("|")}, "color": colour of the printed text, one of the same, "command": "the shell command", "everySec": seconds between runs (60-3600; longer for slow or rarely changing things), "onClick": "command run in a terminal when clicked, or empty", "note": "one short sentence on what it does or anything the user must set up"}`;
+{"name": "what it is, 1-3 words (e.g. Battery)", "label": "very short, e.g. PK, or empty", "labelColor": one of ${COLORS.join("|")}, "color": colour of the printed text, one of the same, "command": "the shell command", "everySec": seconds between runs (60-3600; longer for slow or rarely changing things), "onClick": "command run in a terminal when clicked, or empty (never one that renews or swaps a Portkey key: Kuroko manages those keys itself)", "note": "one short sentence on what it does or anything the user must set up"}`;
 
 export interface SuggestedCommand {
   name: string;

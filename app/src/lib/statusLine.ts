@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlanLimits, PortkeyBudget, PortkeyGateway } from "@/types";
 
-export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "portkey" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
+export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "portkey" | "portkeyKey" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
 /** A built-in figure, or one of your commands ("cmd:" and its id). */
 export type SegmentId = BuiltinSegment | `cmd:${string}`;
 
@@ -20,6 +20,7 @@ export const SEGMENTS: { id: BuiltinSegment; label: string; description: string 
   { id: "fiveHour", label: "5-hour limit", description: "Your Claude plan's 5-hour window: how much is used, and when it resets" },
   { id: "weekly", label: "Weekly limit", description: "Your Claude plan's weekly limit (all models), and when it resets" },
   { id: "portkey", label: "Portkey budget", description: "Your Portkey weekly spend limit (when Claude Code goes through Portkey): spent of the cap, and when it resets" },
+  { id: "portkeyKey", label: "Portkey key", description: "The gateway in use and its key's days left (e.g. \"Main · 29 days left\"), or that the key was changed outside Kuroko; click for Settings → Gateway" },
   { id: "cost", label: "Cost", description: "Estimated cost of this Claude session (list prices)" },
   { id: "tokens", label: "Tokens", description: "Tokens in (including cache) and out, this session" },
   { id: "cache", label: "Cache", description: "Cache reads and writes, this session" },
@@ -119,7 +120,7 @@ export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   visible: true,
   // The task's git state lives in the strip under the chat; Changes, Branch and Pull
   // requests can still be switched on here.
-  segments: ["context", "fiveHour", "weekly", "portkey", "cost", "tokens", "time", "mcp"],
+  segments: ["context", "fiveHour", "weekly", "portkey", "portkeyKey", "cost", "tokens", "time", "mcp"],
   contextFormat: "both",
   costFormat: "session",
   costWarn: 5,
@@ -148,6 +149,9 @@ function load(): StatusLineSettings {
  * first of your commands, figures that no longer exist go, and figures added since they were
  * saved (not in `known`, what that version knew about) are switched on after Context.
  */
+/** A key-renewal script Kuroko no longer runs (it manages Portkey keys itself). */
+export const RENEW_SCRIPT = /\bupdate-portkey\b/;
+
 export function parseStatusLine(raw: string | null, knownRaw: string | null): StatusLineSettings {
   try {
     const saved = JSON.parse(raw ?? "null") as (Partial<StatusLineSettings> & { script?: { command?: string; everySec?: number; onClick?: string } }) | null;
@@ -164,6 +168,17 @@ export function parseStatusLine(raw: string | null, knownRaw: string | null): St
       }
     }
     delete saved.script;
+    // A command whose click ran update-portkey (a key-renewal script that knows nothing of
+    // Kuroko's gateways and swapped in a key that can't read the budget): Kuroko keeps the keys
+    // now, so that figure becomes the built-in Portkey key one, and the click is dropped.
+    const renewing = commands.filter((c) => RENEW_SCRIPT.test(c.onClick));
+    if (renewing.length) {
+      commands = commands.map((c) => (RENEW_SCRIPT.test(c.onClick) ? { ...c, onClick: "" } : c));
+      const ids = new Set(renewing.map((c) => cmdSegment(c.id) as string));
+      const at = savedSegments.findIndex((x) => ids.has(x));
+      savedSegments = savedSegments.filter((x) => !ids.has(x));
+      if (!savedSegments.includes("portkeyKey")) savedSegments.splice(Math.max(0, at), 0, "portkeyKey");
+    }
     const known = new Set<string>([...SEGMENTS.map((s) => s.id), ...commands.map((c) => cmdSegment(c.id))]);
     const seen = new Set(JSON.parse(knownRaw ?? "null") ?? ["context", "cost", "tokens", "cache", "time", "turns", "model", "branch"]);
     const segments = savedSegments.filter((s): s is SegmentId => known.has(s));

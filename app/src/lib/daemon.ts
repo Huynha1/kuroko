@@ -155,6 +155,8 @@ export const daemon = {
   useGateway: (id: string) => request<null>("gateways.use", { id }),
   /** Saves the key Claude Code uses now to the active gateway's Keychain entry. */
   importGatewayKey: () => request<null>("gateways.importActive"),
+  /** Claude Code's key was changed outside Kuroko: writes the active gateway's saved key back. */
+  restoreGatewayKey: () => request<null>("gateways.restoreKey"),
   removeGatewayKey: (id: string) => request<null>("gateways.removeKey", { id }),
   /** Adds a gateway to ~/.agent-orchestrator/gateways.json (or replaces the one with its id). */
   addGateway: (gateway: GatewayInput) => request<null>("gateways.add", { gateway }),

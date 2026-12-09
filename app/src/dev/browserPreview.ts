@@ -253,7 +253,7 @@ const previewGateways: PortkeyGateway[] = new URLSearchParams(location.search).h
   ? [
       {
         id: "main", name: "Main", note: "The new gateway", keysUrl: "https://keys.example.com/api-keys", baseUrl: "https://llm.example.com",
-        active: false, key: { last4: "Q7x2", savedAt: new Date(Date.now() - 3 * DAY).toISOString() }, canImport: false,
+        active: false, key: { last4: "Q7x2", savedAt: new Date(Date.now() - 3 * DAY).toISOString() }, canImport: false, keyChanged: false,
         budget: (() => {
           const now = new Date();
           const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
@@ -263,7 +263,11 @@ const previewGateways: PortkeyGateway[] = new URLSearchParams(location.search).h
       },
       {
         id: "legacy", name: "Legacy", note: "The old gateway, being retired", keysUrl: "https://old-keys.example.com", baseUrl: "https://llm-old.example.com",
-        active: true, key: { last4: "k9Lm", savedAt: new Date(Date.now() - 26 * DAY).toISOString() }, canImport: false, budget: null,
+        active: true, key: { last4: "k9Lm", savedAt: new Date(Date.now() - 26 * DAY).toISOString() },
+        // ?portkey=changed: Claude Code's key was swapped by something outside Kuroko.
+        canImport: new URLSearchParams(location.search).get("portkey") === "changed",
+        keyChanged: new URLSearchParams(location.search).get("portkey") === "changed",
+        budget: null,
       },
     ]
   : [];
@@ -417,7 +421,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       const g = p.gateway as Record<string, string>;
       if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(g.id ?? "")) throw new Error("The id is lower-case letters, digits and dashes (e.g. main).");
       const i = previewGateways.findIndex((x) => x.id === g.id);
-      const next: PortkeyGateway = { id: g.id, name: g.name, note: g.note ?? "", keysUrl: g.keysUrl, baseUrl: g.baseUrl, active: g.baseUrl === "https://llm.example.com" && !previewGateways.some((x) => x.active), key: null, canImport: false, budget: null };
+      const next: PortkeyGateway = { id: g.id, name: g.name, note: g.note ?? "", keysUrl: g.keysUrl, baseUrl: g.baseUrl, active: g.baseUrl === "https://llm.example.com" && !previewGateways.some((x) => x.active), key: null, canImport: false, keyChanged: false, budget: null };
       if (i >= 0) previewGateways[i] = { ...previewGateways[i], ...next, key: previewGateways[i].key };
       else previewGateways.push(next);
       changed();
@@ -429,10 +433,17 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       changed();
       return null;
     }
+    case "gateways.restoreKey": {
+      const g = previewGateways.find((x) => x.active)!;
+      g.canImport = g.keyChanged = false;
+      changed();
+      return null;
+    }
     case "gateways.importActive":
     case "gateways.removeKey": {
       const g = previewGateways.find((x) => (method === "gateways.importActive" ? x.active : x.id === p.id))!;
       g.key = method === "gateways.removeKey" ? null : { last4: "Zz09", savedAt: new Date().toISOString() };
+      g.canImport = g.keyChanged = false;
       changed();
       return null;
     }
@@ -712,19 +723,19 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "script.run":
       // A command naming a missing file fails, as a real one would.
       if (/missing|does-not-exist/.test(String(p.command))) return { text: `zsh:1: no such file or directory: ${String(p.command)}`, ok: false };
-      if (/days left/.test(String(p.command))) return { text: "7 days left", ok: true };
-      return { text: "\x1b[33mPK: 11d\x1b[0m", ok: true };
+      if (/pmset/.test(String(p.command))) return { text: "82%", ok: true };
+      return { text: "\x1b[33mok\x1b[0m", ok: true };
     case "script.suggest":
       // Claude writing a command takes a moment.
       return new Promise((r) => setTimeout(() => r({
-        name: "Portkey key",
-        label: "PK",
+        name: "Battery",
+        label: "⚡",
         labelColor: "yellow",
         color: "default",
-        command: 'echo "$(( ($(~/bin/portkey-expiry) + 86399) / 86400 )) days left"',
+        command: "pmset -g batt | grep -o '[0-9]*%'",
         everySec: 300,
-        onClick: "update-portkey",
-        note: "Uses your ~/bin/portkey-expiry; clicking runs update-portkey in a terminal.",
+        onClick: "open -a 'Activity Monitor'",
+        note: "Reads the battery with pmset; clicking opens Activity Monitor.",
       }), 1200));
     case "terminals.run":
       return `${findTask(p.taskId).tmuxSession}__2`;

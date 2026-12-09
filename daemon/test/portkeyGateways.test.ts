@@ -148,6 +148,31 @@ test("gateways: import the key in use, save another gateway's key (checked first
   assert.equal(readSettings().env.ANTHROPIC_AUTH_TOKEN, "key-for-b-0003");
   await assert.rejects(gw.useGateway("a"), /Set a key for A first/);
 
+  // Something outside Kuroko swaps Claude Code's key: noticed, without showing either key.
+  const outside = (token: string) => {
+    const cur = readSettings();
+    writeFileSync(settingsFile, JSON.stringify({ ...cur, env: { ...cur.env, ANTHROPIC_AUTH_TOKEN: token } }));
+  };
+  outside("key-for-b-0002");
+  await gw.refreshGateways();
+  assert.deepEqual(gw.portkeyGateways().map((g) => g.keyChanged), [false, true]);
+  // Use saved key: the Keychain's key goes back into the settings.
+  assert.deepEqual(await gw.restoreSavedKey(), { settingsChanged: true });
+  assert.equal(readSettings().env.ANTHROPIC_AUTH_TOKEN, "key-for-b-0003");
+  assert.deepEqual(gw.portkeyGateways().map((g) => g.keyChanged), [false, false]);
+  assert.deepEqual(await gw.restoreSavedKey(), { settingsChanged: false });
+  // Save this one instead: checked with the gateway first (a refused one isn't saved).
+  outside("key-for-a-0001");
+  await gw.refreshGateways();
+  await assert.rejects(gw.importActiveKey(), /refused/);
+  assert.equal(store.get("test-b"), "key-for-b-0003");
+  outside("key-for-b-0002");
+  await gw.importActiveKey();
+  assert.equal(store.get("test-b"), "key-for-b-0002");
+  assert.deepEqual(gw.portkeyGateways().map((g) => g.keyChanged), [false, false]);
+  // Nothing saved for A yet: a key in the settings isn't "changed", just not saved.
+  assert.ok(gw.portkeyGateways().every((g) => !JSON.stringify(g).includes("key-for")));
+
   // Each key went only to its own gateway's control plane.
   for (const r of seen) if (r.key.startsWith("key-for-b")) assert.ok(r.path.startsWith("/b/"), r.path);
 });

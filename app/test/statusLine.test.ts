@@ -67,7 +67,7 @@ test("textColor: a named colour, or nothing for default and unknown", () => {
 // ── Saved settings ──
 
 const save = (o: unknown) => JSON.stringify(o);
-const ALL_KNOWN = save(["context", "fiveHour", "weekly", "portkey", "cost", "tokens", "cache", "time", "turns", "branch", "changes", "prs", "mcp", "script"]);
+const ALL_KNOWN = save(["context", "fiveHour", "weekly", "portkey", "portkeyKey", "cost", "tokens", "cache", "time", "turns", "branch", "changes", "prs", "mcp", "script"]);
 
 test("nothing saved: the defaults", () => {
   assert.deepEqual(parseStatusLine(null, null), DEFAULT_STATUS_LINE);
@@ -136,4 +136,28 @@ test("blank commands in Hidden are dropped; set-up ones and ones in the line sta
     ALL_KNOWN,
   );
   assert.deepEqual(s.commands.map((c) => c.id), ["b2", "named"]);
+});
+
+test("parseStatusLine: a command whose click ran update-portkey becomes the built-in Portkey key figure", () => {
+  const saved = {
+    segments: ["context", "cmd:pk1", "cost"],
+    commands: [
+      { id: "pk1", name: "Portkey key", label: "PK", labelColor: "yellow", color: "default", command: "~/bin/portkey-days", everySec: 300, onClick: "update-portkey" },
+      { id: "x2", name: "Other", label: "", labelColor: "default", color: "default", command: "date", everySec: 60, onClick: "open ." },
+    ],
+  };
+  const s = parseStatusLine(JSON.stringify(saved), ALL_KNOWN);
+  assert.deepEqual(s.segments, ["context", "portkeyKey", "cost"]);
+  // Its click is gone (the command itself is kept, hidden); other commands are untouched.
+  assert.equal(s.commands.find((c) => c.id === "pk1")?.onClick, "");
+  assert.equal(s.commands.find((c) => c.id === "x2")?.onClick, "open .");
+  // Already showing the figure: not added twice.
+  const again = parseStatusLine(JSON.stringify({ ...saved, segments: ["portkeyKey", "cmd:pk1"] }), ALL_KNOWN);
+  assert.deepEqual(again.segments, ["portkeyKey"]);
+});
+
+test("parseStatusLine: the Portkey key figure is new for older saved settings", () => {
+  const s = parseStatusLine(JSON.stringify({ segments: ["context", "cost"] }), JSON.stringify(["context", "cost", "portkey"]));
+  assert.ok(s.segments.includes("portkeyKey"));
+  assert.ok(DEFAULT_STATUS_LINE.segments.includes("portkeyKey"));
 });

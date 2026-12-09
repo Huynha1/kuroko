@@ -10,6 +10,8 @@ import {
   textColor,
   usePlanLimits,
   usePortkeyBudget,
+  usePortkeyGateways,
+  RENEW_SCRIPT,
   periodWord,
   budgetColor,
   useStatusLine,
@@ -19,6 +21,7 @@ import {
   type StatusLineSettings,
 } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
+import { keyBadge, openGateway } from "@/lib/keyBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import { mcpProblems } from "@/lib/mcp";
 import { MCP_STATUS } from "@/components/chat/McpDialog";
@@ -88,6 +91,8 @@ export function StatusLine({
           <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
         ) : id === "portkey" ? (
           <Portkey sample={preview ? (preview.portkey ?? null) : undefined} />
+        ) : id === "portkeyKey" ? (
+          <PortkeyKey now={now} preview={!!preview} />
         ) : (
           segment(id, usageWithPickedWindow(chat) ?? freshUsage(chat.model), limits, task, settings, now, git)
         ),
@@ -344,6 +349,8 @@ function Script({ chat, task, cmd, onShowTerminal }: { chat: Chat; task: Task; c
     };
   }, [key, everySec, turnAt, task.id, chat.model]); // eslint-disable-line react-hooks/exhaustive-deps
   if (!result || (!result.text && result.ok)) return null;
+  // Never update-portkey (Kuroko keeps the keys now): such a click opens Settings → Gateway instead.
+  const renew = RENEW_SCRIPT.test(onClick);
   const clickable = !!onClick.trim();
   return (
     <span
@@ -351,7 +358,9 @@ function Script({ chat, task, cmd, onShowTerminal }: { chat: Chat; task: Task; c
       onClick={
         clickable
           ? () =>
-              void daemon
+              renew
+                ? openGateway({ gateway: "", replace: false })
+                : void daemon
                 .runInTerminal(task.id, onClick)
                 .then((session) => onShowTerminal?.(session))
                 .catch(() => {})
@@ -635,7 +644,7 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
   if (!b) return null;
   if (b.status === "expired")
     return (
-      <span className="text-red-400" data-tip="Portkey refused your key: it has expired or been revoked. Replace it in Settings → Claude & chats → Gateway.">
+      <span className="text-red-400" data-tip="Portkey refused your key: it has expired, been revoked, or can't read the budget. Replace it in Settings → Claude & chats → Gateway.">
         Portkey key expired
       </span>
     );
@@ -656,6 +665,24 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
       <span className="text-muted-foreground/70">Portkey</span>
       <span className={budgetColor(pct).text}>{formatDollars(b.used)}</span>
       <span className="text-muted-foreground/70">/ {formatDollars(b.limit)}</span>
+    </span>
+  );
+}
+
+/** The Portkey key badge: the gateway in use and its key's days left (lib/keyBadge.ts); a click opens Settings → Gateway. */
+function PortkeyKey({ now, preview }: { now: number; preview: boolean }) {
+  const { list } = usePortkeyGateways();
+  const budget = usePortkeyBudget();
+  const b = keyBadge(list, budget, now);
+  if (!b) return null;
+  return (
+    <span
+      role="button"
+      onClick={preview ? undefined : () => openGateway(b.target)}
+      className={cn(b.tone === "bad" ? "text-red-400" : b.tone === "warn" ? "text-amber-400" : undefined)}
+      data-tip={b.tip}
+    >
+      {b.text}
     </span>
   );
 }
@@ -720,6 +747,7 @@ export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; cha
   }
   if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
   if (id === "portkey") return preview.portkey ? <Portkey sample={preview.portkey} /> : null;
+  if (id === "portkeyKey") return <PortkeyKey now={now} preview />;
   return <>{segment(id, chat.usage, preview.limits, task, settings, now, preview.git)}</>;
 }
 

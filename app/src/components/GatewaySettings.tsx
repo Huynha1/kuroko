@@ -4,7 +4,7 @@
 // them to ~/.agent-orchestrator/gateways.json, on this Mac only. Shown once there's a gateway,
 // or Claude Code goes through one.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRightLeft, Check, ExternalLink, KeyRound, Loader2, Plus, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -26,6 +26,7 @@ import { cn } from "@/lib/utils";
 import type { GatewayInput, ModelSettingCheck, ModelSettingsCheck, PortkeyGateway } from "@/types";
 import { modelName } from "@/components/chat/ChatControls";
 import { keyAge } from "@/lib/keyAge";
+import { takeGatewayFocus } from "@/lib/keyBadge";
 
 export function GatewaySection() {
   const { list: gateways, toAdd } = usePortkeyGateways();
@@ -36,6 +37,33 @@ export function GatewaySection() {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [switched, setSwitched] = useState<string | null>(null);
+  // The status line's key badge asked for a gateway: scroll to its row and light it up (and
+  // open Replace key for a key that's expiring or refused).
+  const [lit, setLit] = useState<string | null>(null);
+  const latest = useRef(gateways);
+  latest.current = gateways;
+  useEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const focus = () => {
+      const t = takeGatewayFocus();
+      if (!t) return;
+      const list = latest.current;
+      const g = list.find((x) => x.id === t.gateway) ?? list.find((x) => x.active);
+      if (!g) return;
+      setLit(g.id);
+      // After Settings has opened and laid out.
+      setTimeout(() => document.querySelector(`[data-gateway="${g.id}"]`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 120);
+      if (t.replace) setEditing(g);
+      clearTimeout(timer);
+      timer = setTimeout(() => setLit(null), 2500);
+    };
+    focus();
+    window.addEventListener("ao:gateway-focus", focus);
+    return () => {
+      window.removeEventListener("ao:gateway-focus", focus);
+      clearTimeout(timer);
+    };
+  }, []);
   if (!gateways.length && !toAdd) return null;
   const active = gateways.find((g) => g.active);
   const importable = gateways.find((g) => g.canImport);
@@ -53,7 +81,27 @@ export function GatewaySection() {
     <>
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Gateway</h3>
       <div className="mb-6 rounded-lg border text-sm">
-        {importable && (
+        {importable?.keyChanged && (
+          <div className="flex items-center gap-3 border-b bg-amber-500/5 px-3 py-2.5 text-xs">
+            <TriangleAlert className="size-3.5 shrink-0 text-amber-400" />
+            <span className="min-w-0 flex-1 leading-relaxed">
+              Claude Code's key was changed outside Kuroko.{" "}
+              <span className="text-muted-foreground">
+                Its settings now hold a different {importable.name} key from the one saved here (another script may have swapped it). Use
+                the saved key again, or check this one with {importable.name} and save it instead.
+              </span>
+            </span>
+            <Button size="xs" variant="outline" disabled={!!busy} onClick={() => run("restore", () => daemon.restoreGatewayKey())}>
+              {busy === "restore" ? <Loader2 className="animate-spin" /> : null}
+              Use saved key
+            </Button>
+            <Button size="xs" variant="outline" disabled={!!busy} onClick={() => run("import", () => daemon.importGatewayKey())}>
+              {busy === "import" ? <Loader2 className="animate-spin" /> : null}
+              Save this one instead
+            </Button>
+          </div>
+        )}
+        {importable && !importable.keyChanged && (
           <div className="flex items-center gap-3 border-b bg-sky-500/5 px-3 py-2.5 text-xs">
             <KeyRound className="size-3.5 shrink-0 text-sky-400" />
             <span className="min-w-0 flex-1 text-muted-foreground">
@@ -83,6 +131,7 @@ export function GatewaySection() {
             <GatewayRow
               key={g.id}
               g={g}
+              lit={lit === g.id}
               busy={busy}
               onSetKey={() => setEditing(g)}
               onForget={() => setForgetting(g)}
@@ -155,6 +204,7 @@ export function GatewaySection() {
 
 function GatewayRow({
   g,
+  lit,
   busy,
   onSetKey,
   onUse,
@@ -162,6 +212,7 @@ function GatewayRow({
   onRemove,
 }: {
   g: PortkeyGateway;
+  lit: boolean;
   busy: string | null;
   onSetKey: () => void;
   onUse: () => void;
@@ -173,7 +224,7 @@ function GatewayRow({
   const b = g.budget?.status === "ok" && g.budget.limit != null && g.budget.used != null && g.budget.limit > 0 ? g.budget : null;
   const pct = b ? (b.used! / b.limit!) * 100 : 0;
   return (
-    <div className="px-3 py-2.5">
+    <div data-gateway={g.id} className={cn("px-3 py-2.5 transition-colors duration-700", lit && "bg-sky-500/10")}>
       <div className="flex items-center gap-2">
         <span className="shrink-0 font-medium">{g.name}</span>
         {/* Its own width, on one line: a long note is what gets cut short. */}

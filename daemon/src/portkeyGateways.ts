@@ -269,6 +269,22 @@ export async function importActiveKey(): Promise<void> {
   await refreshGateways();
 }
 
+/**
+ * Claude Code's key was changed outside Kuroko: puts the active gateway's saved (Keychain) key
+ * back into its settings. Returns whether the settings changed (chats then restart onto it).
+ */
+export async function restoreSavedKey(): Promise<{ settingsChanged: boolean }> {
+  const p = activeProfile();
+  if (!p) throw new Error("Claude Code isn't using a gateway Kuroko knows.");
+  const key = await keychain.get(p.keychainService);
+  if (!key) throw new Error(`No key is saved for ${p.name}.`);
+  const token = settingsEnv().ANTHROPIC_AUTH_TOKEN;
+  if (typeof token === "string" && token.trim() === key) return { settingsChanged: false };
+  writeActive(p, key, await savedAtOf(p));
+  await refreshGateways();
+  return { settingsChanged: true };
+}
+
 /** Forgets a gateway's key (its Keychain entry). Claude Code's settings are left as they are. */
 export async function removeKey(id: string): Promise<void> {
   const p = profile(id);
@@ -339,6 +355,7 @@ async function readState(): Promise<{ list: PortkeyGateway[]; toAdd: string | nu
       active: isActive,
       key: key ? { last4: key.slice(-4), savedAt: readMeta()[p.id]?.savedAt ?? (await keychain.changedAt(p.keychainService)) } : null,
       canImport: isActive && typeof token === "string" && looksLikeKey(token.trim()) && token.trim() !== key,
+      keyChanged: isActive && !!key && typeof token === "string" && looksLikeKey(token.trim()) && token.trim() !== key,
       budget,
     });
   }
@@ -362,10 +379,23 @@ export function refreshGateways(): Promise<void> {
   return reading;
 }
 
+function settingsMtime(): number {
+  try {
+    return statSync(CLAUDE_SETTINGS).mtimeMs;
+  } catch {
+    return 0;
+  }
+}
+
 export function startGatewayPolling(opts: { changed: () => void; hasClients: () => boolean }) {
   onChange = opts.changed;
+  // Claude Code's settings changed (another script swapped the key?): read again soon, not in 5 minutes.
+  let settingsAt = settingsMtime();
   const tick = () => {
-    if (opts.hasClients() && Date.now() - lastRead >= POLL_MS - 10_000) void refreshGateways();
+    const at = settingsMtime();
+    const touched = at !== settingsAt;
+    settingsAt = at;
+    if (opts.hasClients() && (touched || Date.now() - lastRead >= POLL_MS - 10_000)) void refreshGateways();
   };
   setTimeout(tick, 5_000);
   setInterval(tick, 30_000);

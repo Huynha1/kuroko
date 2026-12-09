@@ -590,7 +590,7 @@ function CommandOptions({ cmd, onRemoved }: { cmd: CustomCommand; onRemoved: () 
       </div>
       <div className="divide-y">
         <DescribeRow cmd={cmd} onFill={set} />
-        <TextRow label="Name" placeholder="e.g. Portkey key" value={cmd.name} onSave={(name) => set({ name })} />
+        <TextRow label="Name" placeholder="e.g. Battery" value={cmd.name} onSave={(name) => set({ name })} />
         <div className="flex items-center gap-4 px-3 py-2">
           <span className="w-32 shrink-0 text-muted-foreground">Label</span>
           <LabelInput value={cmd.label} onSave={(label) => set({ label })} />
@@ -608,7 +608,7 @@ function CommandOptions({ cmd, onRemoved }: { cmd: CustomCommand; onRemoved: () 
         </div>
         <TrialRow command={cmd.command} />
         <NumberRow label="Run every" suffix="seconds" value={cmd.everySec} min={10} max={86400} onChange={(everySec) => set({ everySec })} />
-        <TextRow label="On click" placeholder="optional, e.g. update-portkey" value={cmd.onClick} onSave={(onClick) => set({ onClick })} />
+        <TextRow label="On click" placeholder="optional, e.g. open -a 'Activity Monitor'" value={cmd.onClick} onSave={(onClick) => set({ onClick })} />
         <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
           Runs in the task's folder through your login shell, at the interval and after each of Claude's turns, and shows the
           first line it prints after the label. ANSI colours in its output win over the text colour. Like Claude Code's own
@@ -664,7 +664,7 @@ function DescribeRow({ cmd, onFill }: { cmd: CustomCommand; onFill: (c: Partial<
           placeholder={
             cmd.command.trim()
               ? "Describe a change, e.g. “show it as PK 7 days left, PK in yellow” or “it fails, fix it”"
-              : "Describe what to show, e.g. “days left on my Portkey key, labelled PK in yellow; clicking renews it”"
+              : "Describe what to show, e.g. “battery percentage, labelled ⚡ in yellow; clicking opens Activity Monitor”"
           }
           className="min-h-12 flex-1 resize-none rounded-md border bg-background px-2 py-1.5 text-xs outline-none placeholder:text-muted-foreground/70 focus:border-violet-400/60 disabled:opacity-60"
         />

@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 58;
+export const PROTOCOL_VERSION = 59;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -336,7 +336,7 @@ export interface PlanLimits {
 
 /** Portkey's spend limit, when Claude Code goes through a Portkey gateway. */
 export interface PortkeyBudget {
-  /** "expired": Portkey refused the key (expired or revoked); the figures are then null. */
+  /** "expired": Portkey refused the key (401: expired or revoked; 403: not allowed to read budgets); the figures are then null. */
   status: "ok" | "expired";
   /** How often it resets (null when expired). */
   period: "weekly" | "monthly" | null;
@@ -368,6 +368,8 @@ export interface PortkeyGateway {
   key: { last4: string; savedAt: string | null } | null;
   /** Active, with a key in Claude Code's settings that isn't in the Keychain yet: can be saved there. */
   canImport: boolean;
+  /** Active, with a key saved here, and Claude Code's settings now hold a different one (something outside Kuroko changed it). */
+  keyChanged: boolean;
   /** Its budget, read with its own key; null when not read (no key) or unreadable. */
   budget: PortkeyBudget | null;
 }

@@ -7,6 +7,19 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.36 (2026-12-09)
+
+### Added
+
+- A built-in Portkey key figure on the status line: the gateway in use and its key's days left (e.g. "Main · 29 days left"), from the key Kuroko saved, amber from day 25, red when expired or when Portkey refuses the key. A click opens Settings → Claude & chats → Gateway with that gateway's row lit, and its Replace key dialog when the key is expiring or refused.
+- Kuroko notices when Claude Code's key in ~/.claude/settings.json no longer matches the gateway's saved key (something outside Kuroko changed it), within 30 seconds: the figure says "key changed", and Settings → Gateway offers "Use saved key" (writes the saved key back) or "Save this one instead" (checked with the gateway first). Neither key is shown.
+
+### Changed
+
+- A status-line command whose click ran `update-portkey` becomes the built-in Portkey key figure, and its click is dropped: Kuroko keeps the keys now, and that script swapped in a key that couldn't read the budget. Kuroko never runs it from the status line.
+- A 403 from Portkey's control plane counts as a refused key (shown, rather than the budget quietly disappearing).
+- The custom command examples no longer suggest a Portkey key script.
+
 ## v0.1.35 (2026-12-09)
 
 ### Added

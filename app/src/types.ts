@@ -209,6 +209,8 @@ export interface PortkeyGateway {
   key: { last4: string; savedAt: string | null } | null;
   /** Claude Code uses a key for it that isn't saved yet: it can be saved from there. */
   canImport: boolean;
+  /** Active, with a key saved here, and Claude Code's settings now hold a different one (something outside Kuroko changed it). */
+  keyChanged: boolean;
   budget: PortkeyBudget | null;
 }
 
