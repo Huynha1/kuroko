@@ -1,13 +1,14 @@
-// Portkey's weekly spend limit, for a Mac whose Claude Code goes through a Portkey gateway
-// rather than a Claude plan (so there are no plan limits to show). Portkey gives each user a
-// weekly dollar budget; this reads how much of it is used, like the plan limits are read.
+// Portkey's spend limit, for a Mac whose Claude Code goes through a Portkey gateway rather
+// than a Claude plan (so there are no plan limits to show). A Portkey gateway gives each user
+// a dollar budget (weekly or monthly); this reads how much of it is used, like the plan
+// limits are read.
 //
 // Through Portkey's control plane (not the gateway itself), with the user's own key, which
 // can read two things, and both are enough:
 // - GET /policies/usage-limits: the org's budget policies. The list names other people's
-//   policies too, so it's never shown: only the active weekly cost one whose name has
-//   "default" in it is kept (its cap, and when the week resets);
-// - GET /analytics/graphs/cost: this key's spend since the week began, in cents.
+//   policies too, so it's never shown: only the user's own active cost one is kept (its cap,
+//   and when the period resets);
+// - GET /analytics/graphs/cost: this key's spend since the period began, in cents.
 // A 401 means the key expired or was revoked: shown as that, not as nothing spent.
 //
 // Read every few minutes while the app is connected, and after each turn. Any other failure
@@ -15,6 +16,7 @@
 // to a known Portkey control plane, and never logged or passed to the app.
 
 import { claudeEnv, gatewayGet } from "./gateway.ts";
+import { hostOf, loadProfiles, type GatewayProfile } from "./gatewayProfiles.ts";
 import type { PortkeyBudget } from "./protocol.ts";
 
 const POLL_MS = 5 * 60_000;
@@ -22,10 +24,6 @@ const POLL_MS = 5 * 60_000;
 const MIN_GAP_MS = 60_000;
 const TIMEOUT_MS = 10_000;
 
-/** Gateway hosts whose control plane isn't on the same host, and where it is. */
-const CONTROL_PLANES: Record<string, string> = {
-  "portkey.aipe.cba": "https://portkey.genai.cba/albus/v1",
-};
 
 let current: PortkeyBudget | null = null;
 let lastRead = 0;
@@ -36,7 +34,7 @@ export function portkeyBudget(): PortkeyBudget | null {
   return current;
 }
 
-/** A Portkey gateway's host: api.portkey.ai, portkey.aipe.cba… */
+/** A Portkey gateway's host: api.portkey.ai, portkey.example.com… */
 export function isPortkeyHost(host: string): boolean {
   return /(^|\.)portkey(\.|$)/i.test(host);
 }
@@ -45,7 +43,7 @@ export function isPortkeyHost(host: string): boolean {
  * Where to read the budget, and with which key: null when Claude Code doesn't go through a
  * known Portkey gateway (then nothing is sent anywhere).
  */
-export function portkeySource(env: Record<string, string>): { controlPlane: string; key: string } | null {
+export function portkeySource(env: Record<string, string>, profiles: GatewayProfile[] = loadProfiles()): { controlPlane: string; key: string } | null {
   const base = env.ANTHROPIC_BASE_URL?.trim();
   const key = (env.PORTKEY_API_KEY || env.ANTHROPIC_AUTH_TOKEN || "").trim();
   if (!base || !key) return null;
@@ -55,10 +53,12 @@ export function portkeySource(env: Record<string, string>): { controlPlane: stri
   } catch {
     return null;
   }
-  if (!isPortkeyHost(url.hostname)) return null;
+  // One of the person's own gateways (gatewayProfiles.ts): its control plane, whatever its host.
+  const own = profiles.find((p) => hostOf(p.baseUrl) === url.hostname.toLowerCase());
+  if (!own && !isPortkeyHost(url.hostname)) return null;
   const override = env.C3_PORTKEY_CONTROL_PLANE_URL?.trim();
-  // Portkey's own cloud answers both on one host; a company's may not (the table above).
-  const controlPlane = override || CONTROL_PLANES[url.hostname.toLowerCase()] || (/(^|\.)portkey\.ai$/i.test(url.hostname) ? `${url.origin}/v1` : null);
+  // Portkey's own cloud answers both on one host; a company's may not (then it's in gateways.json).
+  const controlPlane = override || own?.controlPlane || (/(^|\.)portkey\.ai$/i.test(url.hostname) ? `${url.origin}/v1` : null);
   return controlPlane ? { controlPlane: controlPlane.replace(/\/+$/, ""), key } : null;
 }
 
@@ -71,25 +71,62 @@ type Policy = {
   next_usage_reset_at?: unknown;
 };
 
-/** The user's weekly budget among the org's policies (the others are never kept). */
-export function pickPolicy(list: unknown): { limit: number; resetsAt: string } | null {
+export type BudgetPeriod = "weekly" | "monthly";
+
+/**
+ * The user's own budget among the org's policies (the others are never kept): an active cost
+ * policy that resets weekly or monthly, one whose name says "per user" first, else one named
+ * "default".
+ */
+export function pickPolicy(list: unknown): { limit: number; resetsAt: string | null; period: BudgetPeriod } | null {
   if (!Array.isArray(list)) return null;
-  const p = (list as Policy[]).find(
+  const mine = (list as Policy[]).filter(
     (x) =>
       x &&
       x.type === "cost" &&
-      x.periodic_reset === "weekly" &&
+      (x.periodic_reset === "weekly" || x.periodic_reset === "monthly") &&
       (x.status === undefined || x.status === "active") &&
       typeof x.name === "string" &&
-      /default/i.test(x.name),
+      typeof x.credit_limit === "number",
   );
-  if (!p || typeof p.credit_limit !== "number" || typeof p.next_usage_reset_at !== "string") return null;
-  const reset = new Date(p.next_usage_reset_at);
-  if (Number.isNaN(reset.getTime())) return null;
-  return { limit: p.credit_limit, resetsAt: reset.toISOString() };
+  const p = mine.find((x) => /per user/i.test(x.name as string)) ?? mine.find((x) => /default/i.test(x.name as string));
+  if (!p) return null;
+  // When it resets may be missing (then worked out from the period).
+  const reset = typeof p.next_usage_reset_at === "string" ? new Date(p.next_usage_reset_at) : null;
+  return {
+    limit: p.credit_limit as number,
+    resetsAt: reset && !Number.isNaN(reset.getTime()) ? reset.toISOString() : null,
+    period: p.periodic_reset as BudgetPeriod,
+  };
 }
 
-/** The week's spend: its total and its points, cents to dollars. */
+/**
+ * When the period began, and when it resets. Weekly: 7 days before the reset (Monday 00:00
+ * UTC); monthly: a calendar month before it (UTC). Without a reset time: the current week
+ * from Monday 00:00 UTC, or month from the 1st, in UTC.
+ */
+export function periodOf(period: BudgetPeriod, resetsAt: string | null, now = Date.now()): { start: string; resetsAt: string } {
+  const reset = resetsAt ? new Date(resetsAt) : null;
+  if (reset && !Number.isNaN(reset.getTime())) {
+    const start =
+      period === "weekly"
+        ? new Date(reset.getTime() - 7 * 86_400_000)
+        : new Date(Date.UTC(reset.getUTCFullYear(), reset.getUTCMonth() - 1, reset.getUTCDate(), reset.getUTCHours(), reset.getUTCMinutes(), reset.getUTCSeconds()));
+    return { start: start.toISOString(), resetsAt: reset.toISOString() };
+  }
+  const d = new Date(now);
+  if (period === "monthly") {
+    return {
+      start: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)).toISOString(),
+      resetsAt: new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + 1, 1)).toISOString(),
+    };
+  }
+  const sinceMonday = (d.getUTCDay() + 6) % 7;
+  const monday = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - sinceMonday);
+  return { start: new Date(monday).toISOString(), resetsAt: new Date(monday + 7 * 86_400_000).toISOString() };
+}
+
+/** The period's spend: its total and its points, cents to dollars. */
 export function parseCost(json: unknown): { used: number; points: { at: string; cost: number }[] } | null {
   const r = json as { summary?: { total?: unknown }; data_points?: unknown };
   const total = r?.summary?.total;
@@ -114,24 +151,43 @@ async function getJson(url: string, key: string, env: Record<string, string>): P
   return JSON.parse(r.body);
 }
 
-/** Reads the budget now (null: not through Portkey, or it couldn't be read). */
+/** Reads the budget Claude Code's gateway gives now (null: not through Portkey, or it couldn't be read). */
 export async function readBudget(env = claudeEnv()): Promise<PortkeyBudget | null> {
   const src = portkeySource(env);
-  if (!src) return null;
+  return src ? readBudgetAt(src.controlPlane, src.key, env) : null;
+}
+
+/** A gateway's budget for this key, from its control plane (another gateway's, with its own key). */
+export async function readBudgetAt(controlPlane: string, key: string, env: Record<string, string>): Promise<PortkeyBudget | null> {
   const at = new Date().toISOString();
   try {
-    const policies = (await getJson(`${src.controlPlane}/policies/usage-limits`, src.key, env)) as { data?: unknown };
+    const policies = (await getJson(`${controlPlane}/policies/usage-limits`, key, env)) as { data?: unknown };
     const policy = pickPolicy(policies?.data);
     if (!policy) return null;
-    const weekStart = new Date(new Date(policy.resetsAt).getTime() - 7 * 24 * 3600_000).toISOString();
-    const q = new URLSearchParams({ time_of_generation_min: weekStart, time_of_generation_max: at });
-    const cost = parseCost(await getJson(`${src.controlPlane}/analytics/graphs/cost?${q}`, src.key, env));
+    const { start, resetsAt } = periodOf(policy.period, policy.resetsAt);
+    const q = new URLSearchParams({ time_of_generation_min: start, time_of_generation_max: at });
+    const cost = parseCost(await getJson(`${controlPlane}/analytics/graphs/cost?${q}`, key, env));
     if (!cost) return null;
-    return { status: "ok", limit: policy.limit, used: cost.used, resetsAt: policy.resetsAt, weekStart, points: cost.points, at };
+    return { status: "ok", period: policy.period, limit: policy.limit, used: cost.used, resetsAt, periodStart: start, points: cost.points, at };
   } catch (err) {
-    if (err instanceof Expired) return { status: "expired", limit: null, used: null, resetsAt: null, weekStart: null, points: [], at };
+    if (err instanceof Expired) return { status: "expired", period: null, limit: null, used: null, resetsAt: null, periodStart: null, points: [], at };
     throw err;
   }
+}
+
+/**
+ * Whether a key works on a gateway, by asking its control plane for the budgets (free: no
+ * model call). "refused": a 401; "unreachable": no answer at all.
+ */
+export async function checkKey(controlPlane: string, key: string, env: Record<string, string>): Promise<"ok" | "refused" | "unreachable" | { status: number }> {
+  let r: { status: number };
+  try {
+    r = await gatewayGet(`${controlPlane}/policies/usage-limits`, { "x-portkey-api-key": key, accept: "application/json" }, env, TIMEOUT_MS);
+  } catch {
+    return "unreachable";
+  }
+  if (r.status === 401 || r.status === 403) return "refused";
+  return r.status >= 200 && r.status < 300 ? "ok" : { status: r.status };
 }
 
 async function read() {
@@ -153,6 +209,11 @@ async function read() {
 
 function start() {
   if (!reading) reading = read().finally(() => (reading = null));
+}
+
+/** Now: Claude Code's gateway or key changed. */
+export function refreshPortkeyNow() {
+  start();
 }
 
 /** After a turn: spend moved (not more than once a minute). */

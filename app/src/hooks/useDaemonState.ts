@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
-import { setPlanLimits, setPortkeyBudget } from "@/lib/statusLine";
+import { setPlanLimits, setPortkeyBudget, setPortkeyGateways } from "@/lib/statusLine";
 import type { DaemonEvent, Snapshot } from "@/types";
 
 export type Connection = "connecting" | "connected" | "error";
@@ -28,6 +28,7 @@ export function useDaemonState() {
           setSnapshot(s);
           setPlanLimits(s.planLimits ?? null);
           setPortkeyBudget(s.portkey ?? null);
+          setPortkeyGateways(s.portkeyGateways ?? [], s.gatewayToAdd ?? null);
           setConnection("connected");
           setError(null);
         })
@@ -44,6 +45,7 @@ export function useDaemonState() {
         setSnapshot(payload.snapshot);
         setPlanLimits(payload.snapshot.planLimits ?? null);
         setPortkeyBudget(payload.snapshot.portkey ?? null);
+        setPortkeyGateways(payload.snapshot.portkeyGateways ?? [], payload.snapshot.gatewayToAdd ?? null);
       }
       if (payload.event === "disconnected") {
         setConnection("connecting");

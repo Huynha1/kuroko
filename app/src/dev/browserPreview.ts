@@ -5,7 +5,7 @@
 
 import { mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
-import type { AgentSettings, ApprovalRequest, Chat, ChatEntry, Project, Repo, SkillInfo, Snapshot, Task } from "@/types";
+import type { AgentSettings, ApprovalRequest, Chat, ChatEntry, PortkeyGateway, Project, Repo, SkillInfo, Snapshot, Task } from "@/types";
 
 /** When the preview loaded: the sample background tasks' start times count from here. */
 const PREVIEW_START = Date.now();
@@ -221,6 +221,8 @@ const snapshot = (): Snapshot => ({
   account: { method: "Claude Pro", email: "you@example.com", organization: null, plan: "pro", at: new Date().toISOString() },
   planLimits: { plan: "pro", fiveHour: { percent: 41, resetsAt: inHours(3.2) }, weekly: { percent: 72, resetsAt: inHours(110) }, at: new Date().toISOString() },
   portkey: previewPortkey(),
+  portkeyGateways: previewGatewayList(),
+  gatewayToAdd: new URLSearchParams(location.search).get("portkey") === "new" && !previewGateways.length ? "https://llm.example.com" : null,
 });
 
 /**
@@ -231,13 +233,42 @@ function previewPortkey(): Snapshot["portkey"] {
   const flag = new URLSearchParams(location.search).get("portkey");
   if (flag === null) return null;
   const at = new Date().toISOString();
-  if (flag === "expired") return { status: "expired", limit: null, used: null, resetsAt: null, weekStart: null, points: [], at };
+  if (flag === "expired") return { status: "expired", period: null, limit: null, used: null, resetsAt: null, periodStart: null, points: [], at };
   const resetsAt = inHours(5 * 24);
   const weekStart = new Date(Date.parse(resetsAt) - 7 * 24 * 3600_000).toISOString();
   // Hourly-ish points over the two days so far: $139.64 in all.
   const costs = [12.5, 18.25, 9.4, 0, 22.1, 31.6, 14.79, 31];
   const points = costs.map((cost, i) => ({ at: new Date(Date.parse(weekStart) + (i + 1) * 5.5 * 3600_000).toISOString(), cost }));
-  return { status: "ok", limit: 346, used: 139.64, resetsAt, weekStart, points, at };
+  return { status: "ok", period: "weekly", limit: 346, used: 139.64, resetsAt, periodStart: weekStart, points, at };
+}
+
+/**
+ * ?portkey: two gateways of the person's own, Legacy in use (its key 26 days old, so nearly
+ * due) and Main with a key and a monthly budget. Set key, Use this gateway, Forget key and Add
+ * gateway work on these; a key with "bad" in it is refused. ?portkey=new: no gateways yet, with
+ * Claude Code pointed at one (Settings offers to add it).
+ */
+const DAY = 86_400_000;
+const previewGateways: PortkeyGateway[] = new URLSearchParams(location.search).has("portkey") && new URLSearchParams(location.search).get("portkey") !== "new"
+  ? [
+      {
+        id: "main", name: "Main", note: "The new gateway", keysUrl: "https://keys.example.com/api-keys", baseUrl: "https://llm.example.com",
+        active: false, key: { last4: "Q7x2", savedAt: new Date(Date.now() - 3 * DAY).toISOString() }, canImport: false,
+        budget: (() => {
+          const now = new Date();
+          const start = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
+          const points = Array.from({ length: now.getUTCDate() }, (_, i) => ({ at: new Date(start.getTime() + i * DAY + 6 * 3600_000).toISOString(), cost: [4.2, 11.8, 0, 7.5, 19.1, 2.4, 9.9][i % 7] }));
+          return { status: "ok" as const, period: "monthly" as const, limit: 2000, used: points.reduce((a, p) => a + p.cost, 0), resetsAt: new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString(), periodStart: start.toISOString(), points, at: now.toISOString() };
+        })(),
+      },
+      {
+        id: "legacy", name: "Legacy", note: "The old gateway, being retired", keysUrl: "https://old-keys.example.com", baseUrl: "https://llm-old.example.com",
+        active: true, key: { last4: "k9Lm", savedAt: new Date(Date.now() - 26 * DAY).toISOString() }, canImport: false, budget: null,
+      },
+    ]
+  : [];
+function previewGatewayList(): PortkeyGateway[] {
+  return previewGateways.map((g) => ({ ...g, budget: g.active ? (previewPortkey() ?? null) : g.budget }));
 }
 const changed = () => void emit("daemon-event", { event: "state", snapshot: snapshot() });
 
@@ -361,6 +392,50 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       }
       return c;
     }
+    case "gateways.saveKey":
+      return (async () => {
+        const g = previewGateways.find((x) => x.id === p.id)!;
+        const key = String(p.key ?? "").trim();
+        await new Promise((r) => setTimeout(r, 700));
+        if (!/^[A-Za-z0-9._~+/=-]{8,512}$/.test(key)) throw new Error("That doesn't look like a Portkey key: paste the whole key, with nothing around it.");
+        if (/bad/.test(key)) throw new Error(`This key was refused by ${g.name}: it may have expired, or be a key for another gateway.`);
+        g.key = { last4: key.slice(-4), savedAt: new Date().toISOString() };
+        g.canImport = false;
+        changed();
+        return null;
+      })();
+    case "gateways.use":
+      return (async () => {
+        await new Promise((r) => setTimeout(r, 500));
+        const g = previewGateways.find((x) => x.id === p.id)!;
+        if (!g.key) throw new Error(`Set a key for ${g.name} first.`);
+        for (const x of previewGateways) x.active = x === g;
+        changed();
+        return null;
+      })();
+    case "gateways.add": {
+      const g = p.gateway as Record<string, string>;
+      if (!/^[a-z0-9][a-z0-9-]{0,31}$/.test(g.id ?? "")) throw new Error("The id is lower-case letters, digits and dashes (e.g. main).");
+      const i = previewGateways.findIndex((x) => x.id === g.id);
+      const next: PortkeyGateway = { id: g.id, name: g.name, note: g.note ?? "", keysUrl: g.keysUrl, baseUrl: g.baseUrl, active: g.baseUrl === "https://llm.example.com" && !previewGateways.some((x) => x.active), key: null, canImport: false, budget: null };
+      if (i >= 0) previewGateways[i] = { ...previewGateways[i], ...next, key: previewGateways[i].key };
+      else previewGateways.push(next);
+      changed();
+      return null;
+    }
+    case "gateways.remove": {
+      const i = previewGateways.findIndex((x) => x.id === p.id);
+      if (i >= 0) previewGateways.splice(i, 1);
+      changed();
+      return null;
+    }
+    case "gateways.importActive":
+    case "gateways.removeKey": {
+      const g = previewGateways.find((x) => (method === "gateways.importActive" ? x.active : x.id === p.id))!;
+      g.key = method === "gateways.removeKey" ? null : { last4: "Zz09", savedAt: new Date().toISOString() };
+      changed();
+      return null;
+    }
     case "settings.set":
       Object.assign(previewSettings, p);
       changed();
@@ -375,7 +450,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       // ?mdm: as on a Mac with the organisation's Claude Code profile (Default given as "sonnet").
       if (new URLSearchParams(location.search).has("mdm"))
         return {
-          gateway: "portkey.aipe.cba",
+          gateway: "portkey.example.com",
           models: [{ id: "@bedrock-eus2/us.anthropic.claude-opus-5-5[1m]", name: null }],
           mapping: {
             ANTHROPIC_MODEL: "@bedrock-eus1/us.anthropic.claude-sonnet-5-5",

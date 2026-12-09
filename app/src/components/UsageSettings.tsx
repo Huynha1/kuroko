@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
-import { budgetColor, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
+import { budgetColor, periodWord, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
 import { smoothArea, smoothPath } from "@/lib/smoothPath";
 import { spendByDay, spendDayLabel } from "@/lib/portkeyDays";
 import { cn } from "@/lib/utils";
@@ -471,13 +471,13 @@ function Limits({ stats }: { stats: UsageStats }) {
 const WEEK_MS = 7 * 86_400_000;
 
 
-/** Portkey's weekly budget (Claude Code through Portkey): spent of the cap, when it resets, and each day's spend. */
+/** Portkey's budget (Claude Code through Portkey; weekly or monthly): spent of the cap, when it resets, and each day's spend. */
 function PortkeyCard({ b }: { b: PortkeyBudget }) {
   if (b.status === "expired") {
     return (
       <div className="rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2.5 text-xs">
-        <div className="mb-1 font-medium">Portkey weekly budget</div>
-        <p className="text-red-400">Portkey refused your key: it has expired or been revoked. Renew it, and your budget shows here again.</p>
+        <div className="mb-1 font-medium">Portkey budget</div>
+        <p className="text-red-400">Portkey refused your key: it has expired or been revoked. Replace it in Settings → Claude & chats → Gateway, and your budget shows here again.</p>
       </div>
     );
   }
@@ -488,13 +488,16 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
   const reset = b.resetsAt
     ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : null;
-  const pace = paceOf(shown, b.resetsAt, WEEK_MS);
-  const days = b.weekStart ? spendByDay(b.points, b.weekStart, b.resetsAt) : [];
+  const span = b.periodStart && b.resetsAt ? Date.parse(b.resetsAt) - Date.parse(b.periodStart) : WEEK_MS;
+  const pace = paceOf(shown, b.resetsAt, span > 0 ? span : WEEK_MS);
+  const days = b.periodStart ? spendByDay(b.points, b.periodStart, b.resetsAt) : [];
+  const monthly = b.period === "monthly";
   const top = Math.max(...days.map((d) => d.cost), 0);
   return (
     <div className="rounded-lg border px-3 py-2.5 text-xs">
       <div className="mb-2 flex items-baseline">
-        <span className="font-medium">Portkey weekly budget</span>
+        <span className="font-medium">Portkey budget</span>
+        <span className="ml-1.5 text-muted-foreground">{periodWord(b)}</span>
         <span className="ml-auto text-muted-foreground">This key's spend, as Portkey counts it</span>
       </div>
       <div className="mb-1 flex items-baseline gap-2">
@@ -505,7 +508,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         {pace && (
           <span
             className={cn("flex items-center gap-1", pace.pace === "ahead" ? "text-amber-400" : "text-muted-foreground")}
-            title={`${Math.round(pace.elapsed * 100)}% of the week has gone by`}
+            title={`${Math.round(pace.elapsed * 100)}% of the ${monthly ? "month" : "week"} has gone by`}
           >
             {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
             {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}
@@ -519,7 +522,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         <div className={cn("h-full rounded-full", color.bar)} style={{ width: `${shown}%` }} />
         {pace && <div className="absolute -top-0.5 h-2.5 w-px bg-foreground/60" style={{ left: `${pace.elapsed * 100}%` }} />}
       </div>
-      {days.length > 0 && top > 0 && <DailySpend days={days} top={top} />}
+      {days.length > 0 && top > 0 && <DailySpend days={days} top={top} monthly={monthly} />}
     </div>
   );
 }
@@ -528,7 +531,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
  * The week's spend each day, as a smooth line over the days gone by (days to come: just their
  * labels, dimmed). Pointing at a day shows its spend; leaving clears it.
  */
-function DailySpend({ days, top }: { days: { day: Date; cost: number; future: boolean }[]; top: number }) {
+function DailySpend({ days, top, monthly }: { days: { day: Date; cost: number; future: boolean }[]; top: number; monthly: boolean }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 640;
   const H = 64;
@@ -578,9 +581,10 @@ function DailySpend({ days, top }: { days: { day: Date; cost: number; future: bo
         )}
       </div>
       <div className="mt-1 flex">
+        {/* A week: each day's name. A month: its dates, every fifth (and the one pointed at). */}
         {days.map((d, i) => (
           <span key={d.day.toISOString()} className={cn("flex-1 text-center text-[10px] text-muted-foreground transition-colors", d.future && "opacity-50", hover === i && "text-foreground")}>
-            {d.day.toLocaleDateString(undefined, { weekday: "short" })}
+            {!monthly ? d.day.toLocaleDateString(undefined, { weekday: "short" }) : i % 5 === 0 || hover === i ? d.day.getDate() : ""}
           </span>
         ))}
       </div>

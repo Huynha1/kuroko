@@ -40,6 +40,7 @@ const exec = await import("./exec.ts");
 const agentSettings = await import("./settings.ts");
 const limits = await import("./limits.ts");
 const portkey = await import("./portkey.ts");
+const gateways = await import("./portkeyGateways.ts");
 const { errorMessage } = await import("./exec.ts");
 
 await tasks.reconcile();
@@ -68,6 +69,7 @@ side.setSideListener((e) => broadcast(e));
 // The plan's 5-hour and weekly limits, for the status line.
 limits.startPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0, openQuery: chats.anyOpenQuery });
 portkey.startPortkeyPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0 });
+gateways.startGatewayPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0 });
 
 // Worktrees start without a branch: give them one as soon as they have changes.
 setInterval(() => {
@@ -482,6 +484,30 @@ async function handle(req: Request): Promise<unknown> {
       return updated;
     }
 
+    // Portkey gateways (Settings → Claude & chats → Gateway). A key comes in only to be checked
+    // and saved; it never goes back to the app.
+    case "gateways.saveKey": {
+      const { settingsChanged } = await gateways.saveKey(String(p.id), String(p.key ?? ""));
+      if (settingsChanged) afterGatewayChange();
+      return null;
+    }
+    case "gateways.use":
+      await gateways.useGateway(String(p.id));
+      afterGatewayChange();
+      return null;
+    case "gateways.importActive":
+      await gateways.importActiveKey();
+      return null;
+    case "gateways.removeKey":
+      await gateways.removeKey(String(p.id));
+      return null;
+    case "gateways.add":
+      await gateways.addGateway(p.gateway);
+      return null;
+    case "gateways.remove":
+      await gateways.removeGateway(String(p.id));
+      return null;
+
     case "chats.openInTerminal": {
       // Continue the chat's session in the Claude Code CLI, in a new terminal tab.
       const chatId = str(p, "chatId");
@@ -584,6 +610,17 @@ async function mutate<T>(fn: () => Promise<T>): Promise<T> {
   return result;
 }
 
+/**
+ * Claude Code's gateway (or its key) changed: chats move onto it (idle ones restart now,
+ * working ones once their reply ends, as when "Compact chats at" changes), and the budget is
+ * read again from the new gateway.
+ */
+function afterGatewayChange() {
+  chats.applySettings();
+  portkey.refreshPortkeyNow();
+  scheduleState();
+}
+
 function snapshot(): Snapshot {
   return {
     projects: db.listProjects(),
@@ -600,6 +637,8 @@ function snapshot(): Snapshot {
     naming: chats.naming(),
     planLimits: limits.planLimits(),
     portkey: portkey.portkeyBudget(),
+    portkeyGateways: gateways.portkeyGateways(),
+    gatewayToAdd: gateways.gatewayToAdd(),
     account: limits.account(),
     settings: agentSettings.getSettings(),
   };

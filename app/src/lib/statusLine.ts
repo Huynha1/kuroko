@@ -3,7 +3,7 @@
 // app's other view preferences; every chat updates when it changes.
 
 import { useSyncExternalStore } from "react";
-import type { PlanLimits, PortkeyBudget } from "@/types";
+import type { PlanLimits, PortkeyBudget, PortkeyGateway } from "@/types";
 
 export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "portkey" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
 /** A built-in figure, or one of your commands ("cmd:" and its id). */
@@ -250,7 +250,35 @@ export function levelColor(percent: number): { text: string; bar: string } {
   return { text: "text-emerald-400", bar: "bg-emerald-400" };
 }
 
-// ── Portkey's weekly budget (fed from the daemon's snapshots) ────────────────
+// ── The Portkey gateways (Settings → Claude & chats), from the daemon's snapshots ──
+
+/** The gateways, and Claude Code's gateway address when it isn't one of them yet. */
+let gateways: { list: PortkeyGateway[]; toAdd: string | null } = { list: [], toAdd: null };
+const gatewayListeners = new Set<() => void>();
+
+export function setPortkeyGateways(list: PortkeyGateway[], toAdd: string | null) {
+  const next = { list, toAdd };
+  if (JSON.stringify(next) === JSON.stringify(gateways)) return;
+  gateways = next;
+  for (const l of gatewayListeners) l();
+}
+
+export function usePortkeyGateways(): { list: PortkeyGateway[]; toAdd: string | null } {
+  return useSyncExternalStore(
+    (l) => {
+      gatewayListeners.add(l);
+      return () => gatewayListeners.delete(l);
+    },
+    () => gateways,
+  );
+}
+
+/** "this week" / "this month". */
+export function periodWord(b: PortkeyBudget): string {
+  return b.period === "monthly" ? "this month" : "this week";
+}
+
+// ── Portkey's budget (fed from the daemon's snapshots) ─────────────────────────
 
 let portkey: PortkeyBudget | null = null;
 const portkeyListeners = new Set<() => void>();

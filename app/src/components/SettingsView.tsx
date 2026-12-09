@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { GatewaySection } from "@/components/GatewaySettings";
 import { ChoiceRow, Toggle } from "@/components/SettingsList";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
@@ -863,6 +864,8 @@ function ClaudeSection({ agentSettings, account }: { agentSettings: AgentSetting
           <code>/login</code>.
         </p>
       </div>
+
+      <GatewaySection />
 
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">New chats start with</h3>
       <div className="mb-6 divide-y rounded-lg border text-sm">

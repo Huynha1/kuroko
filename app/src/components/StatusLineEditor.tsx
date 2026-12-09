@@ -58,7 +58,7 @@ const SAMPLE_CHAT = {
 const inMinutes = (m: number) => new Date(Date.now() + m * 60_000).toISOString();
 const samplePreview = (): StatusLinePreview => ({
   limits: { plan: "pro", fiveHour: { percent: 64, resetsAt: inMinutes(83) }, weekly: { percent: 31, resetsAt: inMinutes(4 * 24 * 60) }, at: new Date().toISOString() },
-  portkey: { status: "ok", limit: 346, used: 139.64, resetsAt: inMinutes(5 * 24 * 60), weekStart: inMinutes(-2 * 24 * 60), points: [], at: new Date().toISOString() },
+  portkey: { status: "ok", period: "weekly", limit: 346, used: 139.64, resetsAt: inMinutes(5 * 24 * 60), periodStart: inMinutes(-2 * 24 * 60), points: [], at: new Date().toISOString() },
   mcp: [
     { name: "github", status: "connected", error: null, scope: "user", target: null, tools: 12 },
     { name: "context7", status: "connected", error: null, scope: "user", target: null, tools: 2 },

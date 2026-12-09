@@ -152,8 +152,12 @@ export interface Snapshot {
   naming: string[];
   /** The Claude plan's 5-hour and weekly limits; null when unknown. */
   planLimits: PlanLimits | null;
-  /** Portkey's weekly budget (Claude Code through a Portkey gateway); null when unknown. */
+  /** Portkey's budget for the gateway Claude Code uses (through Portkey); null when unknown. */
   portkey?: PortkeyBudget | null;
+  /** The Portkey gateways in ~/.agent-orchestrator/gateways.json (none built in). */
+  portkeyGateways?: PortkeyGateway[];
+  /** Claude Code's gateway address when it isn't one of those yet: Settings offers to add it. */
+  gatewayToAdd?: string | null;
   /** Who agents run as; null until Claude Code has been asked. */
   account: ClaudeAccount | null;
   /** App-wide agent settings (Settings → Claude). */
@@ -167,17 +171,45 @@ export interface LimitWindow {
   resetsAt: string | null;
 }
 
-/** Portkey's weekly spend limit (daemon/src/portkey.ts). */
+/** Portkey's spend limit (daemon/src/portkey.ts): weekly or monthly. */
 export interface PortkeyBudget {
   /** "expired": Portkey refused the key (expired or revoked); the figures are then null. */
   status: "ok" | "expired";
+  period: "weekly" | "monthly" | null;
   /** Dollars. */
   limit: number | null;
   used: number | null;
   resetsAt: string | null;
-  weekStart: string | null;
+  periodStart: string | null;
   points: { at: string; cost: number }[];
   at: string;
+}
+
+/** A gateway as Add gateway sends it (daemon/src/gatewayProfiles.ts checks it). */
+export interface GatewayInput {
+  id: string;
+  name: string;
+  note: string;
+  keysUrl: string;
+  baseUrl: string;
+  controlPlane: string;
+  keychainService: string;
+}
+
+/** A Portkey gateway of the person's own (gateways.json; daemon/src/portkeyGateways.ts). Its key never comes to the app. */
+export interface PortkeyGateway {
+  id: string;
+  name: string;
+  note: string;
+  keysUrl: string;
+  baseUrl: string;
+  /** Claude Code is set to use it. */
+  active: boolean;
+  /** Its saved key: the last 4 characters, and when it was saved. */
+  key: { last4: string; savedAt: string | null } | null;
+  /** Claude Code uses a key for it that isn't saved yet: it can be saved from there. */
+  canImport: boolean;
+  budget: PortkeyBudget | null;
 }
 
 export interface PlanLimits {

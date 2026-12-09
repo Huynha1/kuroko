@@ -1,4 +1,5 @@
-// The Portkey budget week's spend, one column per day of the week Portkey counts.
+// The Portkey budget period's spend, one column per day of the period Portkey counts (a
+// week: 7; a month: 28 to 31).
 
 const DAY_MS = 86_400_000;
 
@@ -11,8 +12,8 @@ export interface SpendDay {
 }
 
 /**
- * Each day of the budget week: 24 hours at a time from when the week started, so always 7
- * and every dollar falls in one. The week runs Monday 00:00 UTC to the next, so in Sydney a
+ * Each day of the budget period: 24 hours at a time from when it started, so every dollar
+ * falls in one (a week: always 7). The week runs Monday 00:00 UTC to the next, so in Sydney a
  * "day" runs 11am to 11am, labelled by the weekday it starts on (Mon to Sun). Days by the
  * local calendar instead would need 8 columns (the reset Monday's morning is still this
  * week), or would drop that morning's spend.
@@ -21,7 +22,7 @@ export function spendByDay(points: { at: string; cost: number }[], weekStart: st
   const start = Date.parse(weekStart);
   if (Number.isNaN(start)) return [];
   const end = resetsAt ? Date.parse(resetsAt) : NaN;
-  const count = Number.isNaN(end) ? 7 : Math.max(1, Math.min(7, Math.round((end - start) / DAY_MS)));
+  const count = Number.isNaN(end) ? 7 : Math.max(1, Math.min(31, Math.round((end - start) / DAY_MS)));
   const days: SpendDay[] = Array.from({ length: count }, (_, i) => {
     const at = start + i * DAY_MS;
     return { day: new Date(at), cost: 0, future: at > now };

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -145,6 +145,17 @@ export const daemon = {
   /** The models Claude Code offers, for the default in Settings. */
   claudeModels: () => request<ChatModel[]>("claude.models"),
   gatewayModels: () => request<GatewayModels>("claude.gatewayModels"),
+  /** Checks a Portkey key against its gateway, then saves it to the Keychain (the active gateway's: Claude Code's settings too). */
+  saveGatewayKey: (id: string, key: string) => request<null>("gateways.saveKey", { id, key }),
+  /** Points Claude Code at a gateway, with its saved key. */
+  useGateway: (id: string) => request<null>("gateways.use", { id }),
+  /** Saves the key Claude Code uses now to the active gateway's Keychain entry. */
+  importGatewayKey: () => request<null>("gateways.importActive"),
+  removeGatewayKey: (id: string) => request<null>("gateways.removeKey", { id }),
+  /** Adds a gateway to ~/.agent-orchestrator/gateways.json (or replaces the one with its id). */
+  addGateway: (gateway: GatewayInput) => request<null>("gateways.add", { gateway }),
+  /** Removes a gateway from gateways.json (its key stays in the Keychain). */
+  removeGateway: (id: string) => request<null>("gateways.remove", { id }),
   /** Google's search suggestions for what's typed in a browser tab's address bar. */
   searchSuggestions: (q: string) => request<string[]>("browser.suggest", { q }),
   /** A site's own icon, as a data: URL (null if it has none). */

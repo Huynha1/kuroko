@@ -10,6 +10,7 @@ import {
   textColor,
   usePlanLimits,
   usePortkeyBudget,
+  periodWord,
   budgetColor,
   useStatusLine,
   type CustomCommand,
@@ -638,7 +639,7 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
   if (!b) return null;
   if (b.status === "expired")
     return (
-      <span className="text-red-400" data-tip="Portkey refused your key: it has expired or been revoked. Renew it to see your weekly budget again.">
+      <span className="text-red-400" data-tip="Portkey refused your key: it has expired or been revoked. Replace it in Settings → Claude & chats → Gateway.">
         Portkey key expired
       </span>
     );
@@ -648,7 +649,7 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
     ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : null;
   const tip = [
-    `Portkey weekly budget: $${b.used.toFixed(2)} of $${b.limit.toLocaleString()} (${Math.round(pct)}%)`,
+    `Portkey budget ${periodWord(b)}: $${b.used.toFixed(2)} of $${b.limit.toLocaleString()} (${Math.round(pct)}%)`,
     resets ? `Resets ${resets}` : null,
     "This key's spend only.",
   ]

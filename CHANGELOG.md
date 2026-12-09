@@ -7,6 +7,17 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.33 (2026-12-09)
+
+### Added
+- Portkey gateways in Settings → Claude & chats → Gateway. Add your gateways (API base URL, control plane, key page, Keychain entry); they're kept only on this Mac, in `~/.agent-orchestrator/gateways.json`, and none are built in. Claude Code's current gateway is offered to add.
+- Set or replace a gateway's key: it's checked with the gateway (no model call; a refused or unreachable gateway says so), kept in the macOS Keychain, and never shown again (only its last 4 characters and when it was saved). A key Claude Code already uses can be saved from there. A warning from day 25 (keys last 30 days), and "expired" when the gateway refuses it.
+- Use this gateway: points Claude Code at it (its address and key in `~/.claude/settings.json`, everything else kept, written whole with one backup), so Claude Code everywhere on the Mac uses it. Open chats move to it: idle ones restart at once, working ones after their reply. The status line's key-age files follow the active key.
+- Each gateway's budget side by side, read with its own key.
+
+### Changed
+- The Portkey budget can be monthly as well as weekly ("this month"; the Each day chart then has the month's days), and is read for any gateway in gateways.json.
+
 ## v0.1.32 (2026-12-09)
 
 ### Added

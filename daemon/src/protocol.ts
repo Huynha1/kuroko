@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 56;
+export const PROTOCOL_VERSION = 57;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -304,8 +304,12 @@ export interface Snapshot {
   naming: string[];
   /** The Claude plan's usage limits; null when unknown or not on a plan (e.g. an API key). */
   planLimits: PlanLimits | null;
-  /** Portkey's weekly budget (a Mac whose Claude Code goes through Portkey); null when unknown. */
+  /** Portkey's budget for the gateway Claude Code uses (a Mac that goes through Portkey); null when unknown. */
   portkey: PortkeyBudget | null;
+  /** The Portkey gateways in ~/.agent-orchestrator/gateways.json (none built in). */
+  portkeyGateways: PortkeyGateway[];
+  /** Claude Code's gateway address (ANTHROPIC_BASE_URL) when it isn't one of those yet: Settings offers to add it. */
+  gatewayToAdd: string | null;
   /** Who agents run as; null until Claude Code has been asked (shortly after start). */
   account: ClaudeAccount | null;
   settings: AgentSettings;
@@ -330,22 +334,42 @@ export interface PlanLimits {
   at: string;
 }
 
-/** Portkey's weekly spend limit, when Claude Code goes through a Portkey gateway. */
+/** Portkey's spend limit, when Claude Code goes through a Portkey gateway. */
 export interface PortkeyBudget {
   /** "expired": Portkey refused the key (expired or revoked); the figures are then null. */
   status: "ok" | "expired";
-  /** The week's cap, in dollars. */
+  /** How often it resets (null when expired). */
+  period: "weekly" | "monthly" | null;
+  /** The period's cap, in dollars. */
   limit: number | null;
-  /** Spent this week, in dollars. */
+  /** Spent this period, in dollars. */
   used: number | null;
-  /** When the week resets (ISO time). */
+  /** When it resets (ISO time). */
   resetsAt: string | null;
-  /** When it began (7 days before the reset). */
-  weekStart: string | null;
-  /** The week's spend as Portkey's points (each its time and dollars), for a daily breakdown. */
+  /** When the period began (a week, or a calendar month, before the reset). */
+  periodStart: string | null;
+  /** The period's spend as Portkey's points (each its time and dollars), for a daily breakdown. */
   points: { at: string; cost: number }[];
   /** When it was read. */
   at: string;
+}
+
+/** A Portkey gateway of the person's own (gateways.json; Settings → Claude & chats → Gateway). The key itself never comes to the app. */
+export interface PortkeyGateway {
+  id: string;
+  name: string;
+  note: string;
+  /** Where its keys are made. */
+  keysUrl: string;
+  baseUrl: string;
+  /** Claude Code is set to use it (its ANTHROPIC_BASE_URL). */
+  active: boolean;
+  /** Its key in the Keychain: the last 4 characters, and when it was saved (null: not known). */
+  key: { last4: string; savedAt: string | null } | null;
+  /** Active, with a key in Claude Code's settings that isn't in the Keychain yet: can be saved there. */
+  canImport: boolean;
+  /** Its budget, read with its own key; null when not read (no key) or unreadable. */
+  budget: PortkeyBudget | null;
 }
 
 export const CHAT_MODES = ["auto", "default", "acceptEdits", "plan"] as const;
