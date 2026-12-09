@@ -34,9 +34,9 @@ export function openStatusLineSettings() {
   window.dispatchEvent(new CustomEvent("ao:settings", { detail: "statusline" }));
 }
 
-/** The figures about usage: double-clicking one opens Settings → Usage. */
+/** The figures about usage: clicking one opens Settings → Usage. */
 const USAGE_SEGMENTS = new Set<string>(["cost", "tokens", "cache", "fiveHour", "weekly", "portkey"]);
-const USAGE_HINT = "\nDouble-click for Settings → Usage.";
+const USAGE_HINT = "\nClick for Settings → Usage.";
 
 /**
  * The line under the message box: context used, the plan's 5-hour and weekly
@@ -95,8 +95,8 @@ export function StatusLine({
     })
     .filter((s): s is { id: SegmentId; node: ReactNode } => s.node != null);
 
-  // Each figure's details: on hover (after a moment), or kept open by a click for
-  // those that don't already act on click (MCP, a command to run).
+  // Each figure's details: on hover only (after a moment). A click does the figure's own thing:
+  // a usage figure opens Settings → Usage; MCP and a command to run act on their own.
   const tipOf = (e: React.MouseEvent) => {
     const el = (e.target as Element).closest("[data-tip]");
     return el && el !== e.currentTarget && e.currentTarget.contains(el) ? el : null;
@@ -125,25 +125,19 @@ export function StatusLine({
     if (details && !details.pinned && !(to instanceof Element && to.closest("[data-tip]"))) setDetails(null);
   };
   const onClickTip = (e: React.MouseEvent) => {
-    const el = tipOf(e);
-    if (!el) return;
     clearHover();
-    if ((e.target as Element).closest("button, [role=button]")) return setDetails(null);
-    if (details?.pinned && details.el === el) return setDetails(null);
-    open(el, true);
+    setDetails(null);
+    // A figure that acts on click itself (MCP, a command to run) does just that.
+    if ((e.target as Element).closest("button, [role=button]")) return;
+    const id = (e.target as Element).closest("[data-seg]")?.getAttribute("data-seg");
+    if (!id || !USAGE_SEGMENTS.has(id) || preview) return;
+    window.dispatchEvent(new CustomEvent("ao:settings", { detail: "usage" }));
   };
 
   return (
     <div
       ref={line}
       onClick={onClickTip}
-      onDoubleClick={(e) => {
-        const id = (e.target as Element).closest("[data-seg]")?.getAttribute("data-seg");
-        if (!id || !USAGE_SEGMENTS.has(id) || preview) return;
-        clearHover();
-        setDetails(null);
-        window.dispatchEvent(new CustomEvent("ao:settings", { detail: "usage" }));
-      }}
       onMouseOver={onOver}
       onMouseOut={onOut}
       onContextMenu={(e) => {
@@ -157,8 +151,10 @@ export function StatusLine({
       className={cn(
         "flex min-w-0 flex-wrap items-center gap-x-1 gap-y-0.5 text-[11px] whitespace-nowrap text-muted-foreground tabular-nums",
         // Each figure is a little button: a hover fill, a press, and stays lit while its details are open.
-        "[&_[data-tip]]:cursor-pointer [&_[data-tip]]:rounded-md [&_[data-tip]]:px-1.5 [&_[data-tip]]:py-0.5 [&_[data-tip]]:transition-[background-color,color,transform] [&_[data-tip]]:duration-150",
-        "[&_[data-tip]:hover]:bg-muted [&_[data-tip]:hover]:text-foreground [&_[data-tip]:active]:scale-95 [&_[data-open]]:bg-muted [&_[data-open]]:text-foreground",
+        "[&_[data-tip]]:cursor-default [&_[data-tip]]:rounded-md [&_[data-tip]]:px-1.5 [&_[data-tip]]:py-0.5 [&_[data-tip]]:transition-[background-color,color,transform] [&_[data-tip]]:duration-150",
+        "[&_[data-tip]:hover]:bg-muted [&_[data-tip]:hover]:text-foreground [&_[data-open]]:bg-muted [&_[data-open]]:text-foreground",
+        // Only figures a click does something with look pressable: usage ones (Settings → Usage) and buttons.
+        "[&_[data-clicks]_[data-tip]]:cursor-pointer [&_[data-clicks]_[data-tip]:active]:scale-95 [&_button[data-tip]]:cursor-pointer [&_button[data-tip]:active]:scale-95 [&_[role=button][data-tip]]:cursor-pointer [&_[role=button][data-tip]:active]:scale-95",
       )}
     >
       {!shown.length && <span className="text-muted-foreground/60">No usage yet</span>}
@@ -170,7 +166,7 @@ export function StatusLine({
           </span>
         ) : (
           // "contents": no box of its own, so the line lays out as before.
-          <span key={seg.id} data-seg={seg.id} className="contents">
+          <span key={seg.id} data-seg={seg.id} data-clicks={USAGE_SEGMENTS.has(seg.id) ? "" : undefined} className="contents">
             {seg.node}
           </span>
         ),
@@ -220,7 +216,7 @@ function Details({ text, x, y, el, pinned, onClose }: { text: string; x: number;
       className="pointer-events-none fixed z-50 max-w-80 rounded-md border bg-popover px-2.5 py-1.5 text-xs whitespace-pre-line text-popover-foreground shadow-md tabular-nums duration-150 animate-in fade-in-0"
     >
       {text}
-      {pinned && <div className="mt-1 text-[11px] text-muted-foreground">Right-click the line to customise it</div>}
+      <div className="mt-1 text-[11px] text-muted-foreground">Right-click the line to customise it</div>
     </div>,
     document.body,
   );

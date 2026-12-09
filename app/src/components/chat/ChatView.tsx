@@ -46,7 +46,8 @@ import {
 } from "@/components/chat/Attachments";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ChatControls, MODES } from "@/components/chat/ChatControls";
+import { ChatControls, MODES, modelName } from "@/components/chat/ChatControls";
+import { gatewayIdFor, notAllowedModel } from "@/lib/fallbackModel";
 import { StatusLine } from "@/components/chat/StatusLine";
 import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
@@ -114,6 +115,17 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // The last turn ended in "412 Model claude-… is not allowed" (a refusal's fallback model the
+  // gateway won't route): the model it named, to offer the gateway's own name for it.
+  const refusedModel = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "user") return null;
+      const named = it.kind === "turn" ? notAllowedModel(it.error) : it.kind === "text" || it.kind === "notice" ? notAllowedModel(it.text) : null;
+      if (named) return named;
+    }
+    return null;
+  }, [items]);
   // The turn rail: each message you sent, with the last thing Claude wrote after it.
   const turns = useMemo(() => {
     const out: MinimapTurn[] = [];
@@ -504,6 +516,7 @@ export function ChatView({
               {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
                 <Notice tone="error">{current.error}</Notice>
               )}
+              {refusedModel && chat && !readOnly && status !== "running" && <FallbackModelOffer chat={chat} plain={refusedModel} onError={onError} />}
               {/* Where the task's work is (git), in the gap under the last reply. */}
               {!empty && chat && task.repos.length > 0 && !readOnly && (
                 <GitStrip task={task} waiting={waiting.length > 0} working={status === "running" || status === "queued"} onSend={(text) => void daemon.sendMessage(chat.id, text, []).catch((err) => onError(errorText(err)))} />
@@ -1762,4 +1775,51 @@ function stripAnsi(text: string): string {
 
 function clip(text: string, max: number): string {
   return text.length > max ? `${text.slice(0, max)}\n… (${(text.length - max).toLocaleString()} more characters)` : text;
+}
+
+/**
+ * After a safeguards refusal Claude Code fell back to a model by its plain ID, and the gateway
+ * refused it (412): offers the gateway's own name for that model, saved as the chat's model
+ * (so it lasts across restarts).
+ */
+function FallbackModelOffer({ chat, plain, onError }: { chat: Chat; plain: string; onError: (m: string) => void }) {
+  const [id, setId] = useState<string | null | undefined>(undefined);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    daemon
+      .gatewayModels()
+      .then((g) => !cancelled && setId(gatewayIdFor(plain, [...g.models.map((m) => m.id), ...Object.values(g.mapping ?? {})])))
+      .catch(() => !cancelled && setId(null));
+    return () => {
+      cancelled = true;
+    };
+  }, [plain]);
+  if (id === undefined || (id && chat.model === id)) return null;
+  const name = modelName(plain);
+  return (
+    <div className="flex items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs">
+      <span className="min-w-0 flex-1">
+        This chat was flagged and the fallback model isn't on your gateway.{" "}
+        {id ? `Switch to ${name}?` : `Your gateway doesn't list ${name} either: pick another model below.`}
+      </span>
+      {id && (
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={busy}
+          title={id}
+          onClick={() => {
+            setBusy(true);
+            daemon
+              .setChatModel(chat.id, id)
+              .catch((err) => onError(errorText(err)))
+              .finally(() => setBusy(false));
+          }}
+        >
+          Switch to {name}
+        </Button>
+      )}
+    </div>
+  );
 }

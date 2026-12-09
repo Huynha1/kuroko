@@ -7,6 +7,16 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.34 (2026-12-09)
+
+### Changed
+- A chat's `/model <name>` is saved on the chat, so it's still the model after Kuroko restarts the chat (an update, a gateway switch, a compact setting change).
+- The status line's figures show their details on hover only. One click on a usage figure opens Settings → Usage (it took a double-click); a click elsewhere on the line no longer pins a figure's details open. Only figures that do something on click look pressable.
+
+### Fixed
+- A turn that ends in "API Error: 412 Model claude-… is not allowed" (after a safeguards refusal Claude Code falls back to a plain model ID the gateway won't route) offers to switch the chat to the gateway's own name for that model, saved on the chat.
+- Settings → Gateway: the "In use" label stays on one line beside a long note (the note is cut short instead; its full text on hover).
+
 ## v0.1.33 (2026-12-09)
 
 ### Added

@@ -217,6 +217,13 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
     db.setTaskCompleted(task.id, null);
     listener.changed();
   }
+  // "/model <name>" changes the model for this session in Claude Code; saved on the chat too, so
+  // it's still the model when Kuroko restarts the chat (an update, a gateway switch).
+  const picked = /^\/model\s+(\S+)\s*$/.exec(text.trim());
+  if (picked && !files.length) {
+    db.setChatModel(chatId, /^default$/i.test(picked[1]) ? null : picked[1]);
+    listener.changed();
+  }
   const { saved, bytes } = files.length ? saveAttachments(task.folderPath, files) : { saved: [], bytes: [] };
   record(chatId, "user", saved.length ? { text, attachments: saved } : { text });
   lastSent.set(chatId, new Date().toISOString());

@@ -173,9 +173,10 @@ function GatewayRow({
   return (
     <div className="px-3 py-2.5">
       <div className="flex items-center gap-2">
-        <span className="font-medium">{g.name}</span>
-        {g.active && <span className="rounded-full bg-sky-500/15 px-1.5 py-px text-[10px] font-medium text-sky-300">In use</span>}
-        <span className="min-w-0 truncate text-xs text-muted-foreground">{g.note}</span>
+        <span className="shrink-0 font-medium">{g.name}</span>
+        {/* Its own width, on one line: a long note is what gets cut short. */}
+        {g.active && <span className="shrink-0 rounded-full bg-sky-500/15 px-1.5 py-px text-[10px] font-medium whitespace-nowrap text-sky-300">In use</span>}
+        <span className="min-w-0 truncate text-xs text-muted-foreground" title={g.note}>{g.note}</span>
         <span className="flex-1" />
         <Button size="xs" variant={expired ? "default" : "outline"} disabled={!!busy} onClick={onSetKey}>
           <KeyRound />
