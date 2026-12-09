@@ -47,7 +47,7 @@ import {
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChatControls, MODES, modelName } from "@/components/chat/ChatControls";
-import { gatewayIdFor, notAllowedModel } from "@/lib/fallbackModel";
+import { gatewayIdFor, guessGatewayId, notAllowedModel } from "@/lib/fallbackModel";
 import { StatusLine } from "@/components/chat/StatusLine";
 import { ImageTaskContext } from "@/components/chat/ReplyImage";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
@@ -115,6 +115,14 @@ export function ChatView({
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
   const items = useMemo(() => buildTimeline(entries), [entries]);
+  // The last message sent, to send again once the chat is on a model the gateway offers.
+  const lastUserText = useMemo(() => {
+    for (let i = items.length - 1; i >= 0; i--) {
+      const it = items[i];
+      if (it.kind === "user") return it.text.trim() && !it.text.trim().startsWith("/") ? it.text.trim() : null;
+    }
+    return null;
+  }, [items]);
   // The last turn ended in "412 Model claude-… is not allowed" (a refusal's fallback model the
   // gateway won't route): the model it named, to offer the gateway's own name for it.
   const refusedModel = useMemo(() => {
@@ -516,7 +524,7 @@ export function ChatView({
               {status === "error" && current?.error && !items.some((i) => i.kind === "turn" && i.error) && (
                 <Notice tone="error">{current.error}</Notice>
               )}
-              {refusedModel && chat && !readOnly && status !== "running" && <FallbackModelOffer chat={chat} plain={refusedModel} onError={onError} />}
+              {refusedModel && chat && !readOnly && status !== "running" && <FallbackModelOffer chat={chat} plain={refusedModel} resend={lastUserText} onError={onError} />}
               {/* Where the task's work is (git), in the gap under the last reply. */}
               {!empty && chat && task.repos.length > 0 && !readOnly && (
                 <GitStrip task={task} waiting={waiting.length > 0} working={status === "running" || status === "queued"} onSend={(text) => void daemon.sendMessage(chat.id, text, []).catch((err) => onError(errorText(err)))} />
@@ -1782,26 +1790,51 @@ function clip(text: string, max: number): string {
  * refused it (412): offers the gateway's own name for that model, saved as the chat's model
  * (so it lasts across restarts).
  */
-function FallbackModelOffer({ chat, plain, onError }: { chat: Chat; plain: string; onError: (m: string) => void }) {
-  const [id, setId] = useState<string | null | undefined>(undefined);
+function FallbackModelOffer({ chat, plain, resend, onError }: { chat: Chat; plain: string; resend: string | null; onError: (m: string) => void }) {
+  // The gateway's name for it: from its list (or gateways.json's, or Claude Code's settings);
+  // else built from the chat's own model's prefix and checked with a one-token request.
+  const [found, setFound] = useState<{ id: string | null; guessed: boolean; refused?: string } | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     let cancelled = false;
-    daemon
-      .gatewayModels()
-      .then((g) => !cancelled && setId(gatewayIdFor(plain, [...g.models.map((m) => m.id), ...Object.values(g.mapping ?? {})])))
-      .catch(() => !cancelled && setId(null));
+    void (async () => {
+      let ids: string[] = [];
+      try {
+        const g = await daemon.gatewayModels();
+        ids = [...g.models.map((m) => m.id), ...Object.values(g.mapping ?? {})];
+      } catch {
+        // no list: the chat's own model can still give the prefix
+      }
+      const id = gatewayIdFor(plain, ids);
+      if (id) return !cancelled && setFound({ id, guessed: false });
+      const guess = guessGatewayId(plain, ids, chat.model);
+      if (!guess) return !cancelled && setFound({ id: null, guessed: false });
+      const r = await daemon.checkModel(guess).catch(() => ({ ok: null as boolean | null }));
+      if (cancelled) return;
+      // Refused: say so (offering it would only fail the same way). Couldn't tell: offer it anyway.
+      setFound(r.ok === false ? { id: null, guessed: true, refused: guess } : { id: guess, guessed: r.ok !== true });
+    })();
     return () => {
       cancelled = true;
     };
+    // The chat's model only matters for the first guess: not re-asked when it changes to the switch's result.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [plain]);
-  if (id === undefined || (id && chat.model === id)) return null;
+  if (!found || (found.id && chat.model === found.id)) return null;
+  const { id, guessed, refused } = found;
   const name = modelName(plain);
   return (
     <div className="flex items-center gap-3 rounded-lg border border-amber-500/40 bg-amber-500/5 px-3 py-2.5 text-xs">
       <span className="min-w-0 flex-1">
-        This chat was flagged and the fallback model isn't on your gateway.{" "}
-        {id ? `Switch to ${name}?` : `Your gateway doesn't list ${name} either: pick another model below.`}
+        This chat was flagged, and its fallback model ({name}) isn't on your gateway under that name.{" "}
+        {id
+          ? guessed
+            ? `Switch this chat to ${id}? That's ${name} under your gateway's naming (Kuroko couldn't check it's offered).`
+            : `Switch this chat to ${name}?`
+          : refused
+            ? `Your gateway doesn't offer it as ${refused} either: pick another model below.`
+            : `Your gateway doesn't list ${name} (${plain}) either: pick another model below.`}
+        {id && resend ? " Your last message is sent again." : ""}
       </span>
       {id && (
         <Button
@@ -1813,11 +1846,14 @@ function FallbackModelOffer({ chat, plain, onError }: { chat: Chat; plain: strin
             setBusy(true);
             daemon
               .setChatModel(chat.id, id)
+              .then(() => (resend ? daemon.sendMessage(chat.id, resend, []) : undefined))
               .catch((err) => onError(errorText(err)))
               .finally(() => setBusy(false));
           }}
         >
+          {busy ? <Loader2 className="animate-spin" /> : null}
           Switch to {name}
+          {resend ? " and resend" : ""}
         </Button>
       )}
     </div>

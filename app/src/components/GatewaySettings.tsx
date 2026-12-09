@@ -4,8 +4,8 @@
 // them to ~/.agent-orchestrator/gateways.json, on this Mac only. Shown once there's a gateway,
 // or Claude Code goes through one.
 
-import { useState } from "react";
-import { ArrowRightLeft, Check, ExternalLink, KeyRound, Loader2, Plus, TriangleAlert } from "lucide-react";
+import { useEffect, useState } from "react";
+import { ArrowRightLeft, Check, ExternalLink, KeyRound, Loader2, Plus, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -23,7 +23,8 @@ import { daemon, errorText } from "@/lib/daemon";
 import { openExternally } from "@/lib/links";
 import { budgetColor, periodWord, usePortkeyGateways } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
-import type { GatewayInput, PortkeyGateway } from "@/types";
+import type { GatewayInput, ModelSettingCheck, ModelSettingsCheck, PortkeyGateway } from "@/types";
+import { modelName } from "@/components/chat/ChatControls";
 import { keyAge } from "@/lib/keyAge";
 
 export function GatewaySection() {
@@ -90,6 +91,7 @@ export function GatewaySection() {
             />
           ))}
         </div>
+        {active && <ModelSettingsWarnings gatewayKey={`${active.id}:${active.key?.last4 ?? ""}`} />}
         {(error || switched) && (
           <p className={cn("border-t px-3 py-2.5 text-xs leading-relaxed", error ? "text-red-400" : "text-emerald-400")}>
             {error ??
@@ -381,5 +383,106 @@ function AddDialog({ start, onClose }: { start: Partial<GatewayInput> | null; on
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+/** What each model setting is for, in words. */
+function settingUse(setting: string): string {
+  if (setting === "CLAUDE_CODE_SUBAGENT_MODEL") return "Subagents use";
+  if (setting === "ANTHROPIC_SMALL_FAST_MODEL") return "Background jobs (titles, summaries) use";
+  if (setting === "ANTHROPIC_MODEL") return "Default uses";
+  const m = /^ANTHROPIC_DEFAULT_([A-Z0-9]+)_MODEL$/.exec(setting);
+  return m ? `${m[1].charAt(0)}${m[1].slice(1).toLowerCase()} uses` : `${setting} names`;
+}
+
+/**
+ * Claude Code's model settings the gateway in use doesn't offer: whatever uses one fails with
+ * 412 and nothing says why. Each model is asked of the gateway (by the daemon; answers kept 6
+ * hours). Only reported: the settings are the user's (or their organisation's) to change.
+ */
+function ModelSettingsWarnings({ gatewayKey }: { gatewayKey: string }) {
+  const [result, setResult] = useState<ModelSettingsCheck | null>(null);
+  const [checking, setChecking] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const check = (force: boolean) => {
+    setChecking(true);
+    setError(null);
+    return daemon
+      .checkModelSettings(force)
+      .then(setResult)
+      .catch((err) => setError(errorText(err)))
+      .finally(() => setChecking(false));
+  };
+  useEffect(() => {
+    setResult(null);
+    void check(false);
+  }, [gatewayKey]);
+
+  const refused = result?.checks.filter((c) => c.ok === false) ?? [];
+  const unknown = result?.checks.filter((c) => c.ok === null) ?? [];
+  const gateway = result?.gateway ?? "the gateway";
+  const again = (
+    <Button size="xs" variant="ghost" className="shrink-0 text-muted-foreground" disabled={checking} onClick={() => void check(true)} title="Ask the gateway again">
+      {checking ? <Loader2 className="animate-spin" /> : <RefreshCw />}
+      Check again
+    </Button>
+  );
+  if (!result && !error)
+    return (
+      <p className="flex items-center gap-2 border-t px-3 py-2.5 text-xs text-muted-foreground">
+        <Loader2 className="size-3.5 animate-spin" />
+        Checking Claude Code's model settings with the gateway…
+      </p>
+    );
+  if (error)
+    return (
+      <div className="flex items-center gap-3 border-t px-3 py-2.5 text-xs">
+        <span className="min-w-0 flex-1 text-muted-foreground">Couldn't check Claude Code's model settings: {error}</span>
+        {again}
+      </div>
+    );
+  if (!result?.checks.length) return null;
+  return (
+    <div className="border-t text-xs">
+      {refused.map((c) => (
+        <SettingWarning key={c.setting} c={c} gateway={gateway} />
+      ))}
+      <div className="flex items-center gap-3 px-3 py-2">
+        <span className="min-w-0 flex-1 leading-relaxed text-muted-foreground">
+          {refused.length
+            ? `Claude Code's other model settings are offered by ${gateway}. Kuroko doesn't change these settings.`
+            : unknown.length === result.checks.length
+              ? `Couldn't ask ${gateway} about Claude Code's model settings${unknown[0]?.detail ? ` (${unknown[0].detail})` : ""}.`
+              : `${gateway} offers every model Claude Code's settings name (${result.checks.length - unknown.length} checked${unknown.length ? `, ${unknown.length} couldn't be` : ""}).`}
+        </span>
+        {again}
+      </div>
+    </div>
+  );
+}
+
+function SettingWarning({ c, gateway }: { c: ModelSettingCheck; gateway: string }) {
+  return (
+    <div className="flex items-start gap-2.5 border-b bg-amber-500/5 px-3 py-2.5">
+      <TriangleAlert className="mt-0.5 size-3.5 shrink-0 text-amber-400" />
+      <div className="min-w-0 flex-1 leading-relaxed">
+        <p>
+          {settingUse(c.setting)} <span className="font-mono" title={modelName(c.model)}>{c.model}</span>, which {gateway} doesn't offer.
+        </p>
+        <p className="text-muted-foreground">
+          {c.managed ? (
+            <>
+              Set by your organisation's profile (<span className="font-mono">{c.setting}</span>), which wins over your own settings, so
+              only IT can change it.
+            </>
+          ) : (
+            <>
+              Set by <span className="font-mono">{c.setting}</span> in ~/.claude/settings.json. Change it to a model {gateway} offers.
+            </>
+          )}
+          {c.detail ? <span className="block truncate opacity-70" title={c.detail}>{c.detail}</span> : null}
+        </p>
+      </div>
+    </div>
   );
 }

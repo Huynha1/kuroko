@@ -22,3 +22,19 @@ export function gatewayIdFor(plain: string, ids: string[]): string | null {
   hits.sort((a, b) => Number(/\[1m\]/i.test(a)) - Number(/\[1m\]/i.test(b)) || a.length - b.length);
   return hits[0] ?? null;
 }
+
+/**
+ * When the gateway's own name for a model isn't known (Portkey can't list Bedrock's models):
+ * the plain ID under the prefix a known full name has, everything before "claude-", e.g.
+ * "claude-opus-4-8" with "@bedrock-x/us.anthropic.claude-opus-5-5[1m]" → "@bedrock-x/us.anthropic.claude-opus-4-8".
+ * The chat's own model first (`preferred`), then a name of the same family (Opus), then any.
+ */
+export function guessGatewayId(plain: string, ids: string[], preferred?: string | null): string | null {
+  const prefix = (id: string) => /^(.+[./])claude-([a-z]+)-/i.exec(id.trim().replace(/\[1m\]$/i, ""));
+  const own = preferred ? prefix(preferred) : null;
+  if (own) return own[1] + plain;
+  const family = /^claude-([a-z]+)/i.exec(plain)?.[1]?.toLowerCase();
+  const named = ids.map(prefix).filter((m): m is RegExpExecArray => !!m);
+  named.sort((a, b) => Number(b[2].toLowerCase() === family) - Number(a[2].toLowerCase() === family));
+  return named[0] ? named[0][1] + plain : null;
+}

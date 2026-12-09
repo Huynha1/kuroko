@@ -445,6 +445,20 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><circle cx="8" cy="8" r="7" fill="${/youtube/.test(String(p.url)) ? "#f00" : "#ddd"}"/></svg>`)}`;
     case "browser.suggest":
       return [`${p.q}`, `${p.q} tutorial`, `${p.q} vs`, `${p.q} github`].map(String);
+    case "claude.checkModel":
+      // The sample gateway offers Opus 4.8 under its own naming, not Haiku 4.5.
+      return /haiku-4-5/.test(String(p.model)) ? { ok: false, detail: "412: Model is not allowed for this integration" } : { ok: true };
+    case "claude.checkModelSettings":
+      // Two settings the in-use sample gateway refuses, one of them the organisation's.
+      return {
+        gateway: "Main",
+        checks: [
+          { setting: "ANTHROPIC_MODEL", value: "sonnet", model: "@provider-a/us.anthropic.claude-sonnet-5-5", managed: false, ok: true },
+          { setting: "CLAUDE_CODE_SUBAGENT_MODEL", value: "claude-sonnet-4-6", model: "claude-sonnet-4-6", managed: false, ok: false, detail: "412: Model claude-sonnet-4-6 is not allowed for this integration" },
+          { setting: "ANTHROPIC_SMALL_FAST_MODEL", value: "@provider-a/us.anthropic.claude-haiku-4-5", model: "@provider-a/us.anthropic.claude-haiku-4-5", managed: true, ok: false, detail: "412: Model is not allowed for this integration" },
+          { setting: "ANTHROPIC_DEFAULT_OPUS_MODEL", value: "@provider-a/us.anthropic.claude-opus-5-5", model: "@provider-a/us.anthropic.claude-opus-5-5", managed: false, ok: true },
+        ],
+      };
     case "claude.gatewayModels":
       // As Portkey lists Bedrock models on the work Mac (localhost:1420/?empty has none).
       // ?mdm: as on a Mac with the organisation's Claude Code profile (Default given as "sonnet").

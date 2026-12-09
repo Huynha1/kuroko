@@ -15,6 +15,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { homedir, userInfo } from "node:os";
 import { join } from "node:path";
 import type { GatewayModels } from "./protocol.ts";
+import { loadProfiles, profileForBaseUrl } from "./gatewayProfiles.ts";
 
 const CLAUDE_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
 
@@ -116,7 +117,9 @@ export function parseHeaders(raw: string | undefined): Record<string, string> {
 const FETCH = `
 const [url, ms] = [process.argv[1], Number(process.argv[2])];
 const headers = JSON.parse(process.env.KUROKO_FETCH_HEADERS || "{}");
-fetch(url, { headers, signal: AbortSignal.timeout(ms) })
+const method = process.env.KUROKO_FETCH_METHOD || "GET";
+const body = process.env.KUROKO_FETCH_BODY;
+fetch(url, { method, headers, body: body || undefined, signal: AbortSignal.timeout(ms) })
   .then(async (r) => process.stdout.write(JSON.stringify({ status: r.status, body: await r.text() })))
   .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
 `;
@@ -127,11 +130,25 @@ fetch(url, { headers, signal: AbortSignal.timeout(ms) })
  * network or certificate error (with what would fix it).
  */
 export function gatewayGet(url: string, headers: Record<string, string>, env: Record<string, string>, timeoutMs = 15_000): Promise<{ status: number; body: string }> {
+  return gatewayFetch(url, "GET", headers, undefined, env, timeoutMs);
+}
+
+/** gatewayGet, for any method, with a body (sent in the environment too). */
+export function gatewayFetch(
+  url: string,
+  method: string,
+  headers: Record<string, string>,
+  body: string | undefined,
+  env: Record<string, string>,
+  timeoutMs = 15_000,
+): Promise<{ status: number; body: string }> {
+  const fetchEnv: Record<string, string> = { ...env, NODE_USE_SYSTEM_CA: "1", KUROKO_FETCH_HEADERS: JSON.stringify(headers), KUROKO_FETCH_METHOD: method };
+  if (body !== undefined) fetchEnv.KUROKO_FETCH_BODY = body;
   return new Promise((resolve, reject) =>
     execFile(
       process.execPath,
       [...SYSTEM_CA, "-e", FETCH, url, String(timeoutMs)],
-      { env: { ...env, NODE_USE_SYSTEM_CA: "1", KUROKO_FETCH_HEADERS: JSON.stringify(headers) }, timeout: timeoutMs + 5_000, maxBuffer: 8 << 20 },
+      { env: fetchEnv, timeout: timeoutMs + 5_000, maxBuffer: 8 << 20 },
       (err, stdout, stderr) => {
         if (err) return reject(new Error(certHint(stderr.trim() || err.message, env)));
         try {
@@ -230,8 +247,13 @@ export async function gatewayModels(): Promise<GatewayModels> {
     if (r.status < 200 || r.status >= 300) throw new Error(`The gateway answered ${r.status}: ${r.body.slice(0, 200)}`);
     body = r.body;
   } catch (err) {
-    // The gateway won't list its models: still offer the ones the settings name.
-    if (mapped.length) return { gateway: host, models: mapped, mapping, ...extra, error: err instanceof Error ? err.message : String(err) };
+    // The gateway won't list its models: offer the ones the settings name, and those its entry
+    // in gateways.json lists (written by hand for a gateway like this).
+    const listed = (profileForBaseUrl(base, loadProfiles())?.models ?? [])
+      .filter((id) => !mapped.some((m) => m.id === id))
+      .map((id) => ({ id, name: null }));
+    const known = [...mapped, ...listed];
+    if (known.length) return { gateway: host, models: known, mapping, ...extra, error: err instanceof Error ? err.message : String(err) };
     throw err;
   }
   let json: unknown;

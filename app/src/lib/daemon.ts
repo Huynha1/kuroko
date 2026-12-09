@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -145,6 +145,10 @@ export const daemon = {
   /** The models Claude Code offers, for the default in Settings. */
   claudeModels: () => request<ChatModel[]>("claude.models"),
   gatewayModels: () => request<GatewayModels>("claude.gatewayModels"),
+  /** Claude Code's model settings, each asked of the gateway in use (answers kept 6 hours unless forced). */
+  /** Whether the gateway in use offers a model (a one-token request; null: couldn't tell). */
+  checkModel: (model: string) => request<{ ok: boolean | null; detail?: string }>("claude.checkModel", { model }),
+  checkModelSettings: (force = false) => request<ModelSettingsCheck>("claude.checkModelSettings", { force }),
   /** Checks a Portkey key against its gateway, then saves it to the Keychain (the active gateway's: Claude Code's settings too). */
   saveGatewayKey: (id: string, key: string) => request<null>("gateways.saveKey", { id, key }),
   /** Points Claude Code at a gateway, with its saved key. */

@@ -246,6 +246,23 @@ export type ChatMode = "auto" | "default" | "acceptEdits" | "plan";
 export type Effort = "low" | "medium" | "high" | "xhigh" | "max";
 
 /** A model the chat can use, as Claude Code lists them (the first is its default). */
+/** One of Claude Code's model settings, checked against the gateway in use. */
+export interface ModelSettingCheck {
+  setting: string;
+  value: string;
+  model: string;
+  /** Set by the organisation (managed settings or MDM profile): the user can't change it. */
+  managed: boolean;
+  /** The gateway offers it (true), refuses it (false), or couldn't be asked (null). */
+  ok: boolean | null;
+  detail?: string;
+}
+
+export interface ModelSettingsCheck {
+  gateway: string | null;
+  checks: ModelSettingCheck[];
+}
+
 /** The models the gateway Claude Code goes through offers (mirrors daemon/src/protocol.ts). */
 export interface GatewayModels {
   /** The gateway's host, or null when Claude Code talks to Anthropic directly. */

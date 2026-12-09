@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 57;
+export const PROTOCOL_VERSION = 58;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -399,6 +399,28 @@ export interface Attachment {
   size: number;
   /** Its tag in the message text, e.g. "Image 1". */
   label?: string;
+}
+
+/** One of Claude Code's model settings, checked against the gateway in use (claude.checkModelSettings). */
+export interface ModelSettingCheck {
+  /** The env setting, e.g. "CLAUDE_CODE_SUBAGENT_MODEL". */
+  setting: string;
+  /** As written ("sonnet", "…[1m]"). */
+  value: string;
+  /** The model it sends to the gateway. */
+  model: string;
+  /** Set by the organisation (managed settings or MDM profile), which the user can't change. */
+  managed: boolean;
+  /** The gateway offers it (true), refuses it (false), or couldn't be asked (null). */
+  ok: boolean | null;
+  /** The gateway's answer, when not offered or not known. */
+  detail?: string;
+}
+
+export interface ModelSettingsCheck {
+  /** The gateway's name (from gateways.json) or host; null when Claude Code talks to Anthropic directly. */
+  gateway: string | null;
+  checks: ModelSettingCheck[];
 }
 
 /** A model the chat can use, as Claude Code lists them. */

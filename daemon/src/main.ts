@@ -7,6 +7,7 @@
 //          through canUseTool, history and live output pushed to the app.
 
 import { gatewayModels } from "./gateway.ts";
+import { checkModel, checkModelSettings, forgetModelChecks } from "./modelCheck.ts";
 import { searchSuggestions, siteIcon } from "./suggest.ts";
 import { createServer, createConnection, type Socket } from "node:net";
 import { mkdirSync, rmSync, writeFileSync, existsSync } from "node:fs";
@@ -354,6 +355,10 @@ async function handle(req: Request): Promise<unknown> {
 
     case "claude.gatewayModels":
       return gatewayModels();
+    case "claude.checkModelSettings":
+      return checkModelSettings(p.force === true);
+    case "claude.checkModel":
+      return checkModel(str(p, "model"));
 
     case "mcp.list":
       return mcp.list();
@@ -616,6 +621,7 @@ async function mutate<T>(fn: () => Promise<T>): Promise<T> {
  * read again from the new gateway.
  */
 function afterGatewayChange() {
+  forgetModelChecks();
   chats.applySettings();
   portkey.refreshPortkeyNow();
   scheduleState();

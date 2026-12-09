@@ -7,7 +7,11 @@
 // Claude & chats → Gateway → Add gateway (or by hand):
 //
 //   [{ "id": "main", "name": "Main", "note": "…", "keysUrl": "https://…", "baseUrl": "https://…",
-//      "controlPlane": "https://…/v1", "keychainService": "portkey-main" }]
+//      "controlPlane": "https://…/v1", "keychainService": "portkey-main",
+//      "models": ["@provider/us.anthropic.claude-…"] }]
+//
+// "models" (optional) are the gateway's full model names, for when it won't list them itself
+// (Portkey can't list Bedrock's): the model pickers and a flagged chat's fallback use them.
 
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -26,6 +30,8 @@ export interface GatewayProfile {
   controlPlane: string;
   /** The Keychain entry (a generic password, account: the Mac user) holding its key. */
   keychainService: string;
+  /** Its full model names, written by hand, for when the gateway won't list its own. */
+  models?: string[];
 }
 
 const FILE = join(STATE_DIR, "gateways.json");
@@ -55,6 +61,11 @@ export function checkProfile(raw: unknown): { profile: GatewayProfile | null; pr
   }
   const service = str("keychainService") || `portkey-${id}`;
   if (!/^[A-Za-z0-9._-]{1,64}$/.test(service)) return { profile: null, problem: "The Keychain name is letters, digits, dots, dashes and underscores." };
+  let models: string[] | undefined;
+  if (o.models !== undefined) {
+    if (!Array.isArray(o.models) || o.models.some((m) => typeof m !== "string")) return { profile: null, problem: "models is a list of model names." };
+    models = [...new Set((o.models as string[]).map((m) => m.trim()).filter(Boolean))];
+  }
   return {
     profile: {
       id,
@@ -64,6 +75,7 @@ export function checkProfile(raw: unknown): { profile: GatewayProfile | null; pr
       baseUrl: str("baseUrl").replace(/\/+$/, ""),
       controlPlane: str("controlPlane").replace(/\/+$/, ""),
       keychainService: service,
+      ...(models ? { models } : {}),
     },
     problem: null,
   };
@@ -90,6 +102,9 @@ export function loadProfiles(file = FILE): GatewayProfile[] {
 export function saveProfile(raw: unknown, file = FILE): GatewayProfile {
   const { profile, problem } = checkProfile(raw);
   if (!profile) throw new Error(problem ?? "Not a gateway.");
+  const old = loadProfiles(file).find((p) => p.id === profile.id);
+  // Settings' form has no models field: replacing a gateway keeps the ones written by hand.
+  if (!profile.models && old?.models) profile.models = old.models;
   const list = loadProfiles(file).filter((p) => p.id !== profile.id);
   if (list.some((p) => hostOf(p.baseUrl) === hostOf(profile.baseUrl))) throw new Error("Another gateway already has that API base URL.");
   writeFileSync(file, `${JSON.stringify([...list, profile], null, 2)}\n`);

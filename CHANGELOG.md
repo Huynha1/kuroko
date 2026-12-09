@@ -7,6 +7,17 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.35 (2026-12-09)
+
+### Added
+
+- Settings → Gateway checks Claude Code's model settings (ANTHROPIC_MODEL, ANTHROPIC_DEFAULT_*_MODEL, ANTHROPIC_SMALL_FAST_MODEL, CLAUDE_CODE_SUBAGENT_MODEL) against the gateway in use, after switching gateway too, and warns about any it doesn't offer (e.g. "Subagents use claude-sonnet-4-6, which Main doesn't offer"), saying when a value comes from the organisation's profile. Each model is asked with a one-token request (answers kept 6 hours, Check again to re-ask); settings are never changed.
+
+### Fixed
+
+- A flagged chat whose fallback model the gateway refuses: when the gateway's name for that model isn't known (Portkey can't list Bedrock models), Kuroko builds it from the chat's own model's prefix (e.g. `@provider/us.anthropic.` + `claude-opus-4-8`), checks it with a one-token request, and offers it only if the gateway accepts it (or says it couldn't check); the button now resends your last message.
+- gateways.json entries can list the gateway's full model names (`"models": [...]`), used when the gateway won't list its own, for the model pickers and the flagged-chat fix. Saving the gateway from Settings keeps the list.
+
 ## v0.1.34 (2026-12-09)
 
 ### Changed

@@ -169,6 +169,13 @@ test("gateways.json: the person's own gateways, checked; none built in", async (
   assert.match(checkProfile({ ...main, id: "Has Spaces" }).problem ?? "", /lower-case/);
   assert.match(checkProfile({ ...main, controlPlane: "cp.example.com" }).problem ?? "", /control plane URL/);
   assert.match(checkProfile({ ...main, keychainService: "bad name!" }).problem ?? "", /Keychain/);
+  // An optional list of the gateway's full model names: trimmed, blanks and repeats dropped.
+  saveProfile({ ...main, models: [" @provider-a/us.anthropic.claude-opus-4-8 ", "", "@provider-a/us.anthropic.claude-opus-4-8"] }, file);
+  assert.deepEqual(loadProfiles(file).find((p) => p.id === "main")?.models, ["@provider-a/us.anthropic.claude-opus-4-8"]);
+  // Settings' form has no models field: saving from it keeps the hand-written list.
+  saveProfile({ ...main, name: "Main again" }, file);
+  assert.deepEqual(loadProfiles(file).find((p) => p.id === "main")?.models, ["@provider-a/us.anthropic.claude-opus-4-8"]);
+  assert.match(checkProfile({ ...main, models: "claude-opus-4-8" }).problem ?? "", /list of model names/);
   removeProfile("old", file);
   assert.deepEqual(loadProfiles(file).map((p) => p.id), ["main"]);
   // A hand-edited file with a bad entry: the good ones still load.
