@@ -12,6 +12,7 @@ import { ScrollArea } from "@/components/ui/scroll-area";
 import { OffscreenGlow } from "@/components/OffscreenGlow";
 import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
+import { useLastSent } from "@/lib/recent";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
@@ -299,11 +300,22 @@ export function Sidebar({
   if (held.current.open !== openTaskId) held.current = { open: openTaskId, top: !!openTaskId && unreadTasks.has(openTaskId) };
   const notified = (t: Task) => unreadTasks.has(t.id) || (held.current.top && held.current.open === t.id);
 
-  // Then urgent tasks, then by what needs attention.
+  // When you last sent each task a message (any of its chats; never: when it was made).
+  const lastSent = useLastSent();
+  const recency = new Map<string, number>();
+  for (const t of tasks) recency.set(t.id, Date.parse(t.createdAt) || 0);
+  for (const c of chats) {
+    const at = lastSent[c.id];
+    if (at && at > (recency.get(c.taskId) ?? 0)) recency.set(c.taskId, at);
+  }
+  // Then urgent tasks, then ones waiting on you or stopped with an error, then the ones
+  // you've worked with most recently.
+  const pressing = (t: Task) => t.status === "needs_approval" || t.status === "error";
   const byStatus = (a: Task, b: Task) =>
     Number(notified(b)) - Number(notified(a)) ||
     Number(b.urgent) - Number(a.urgent) ||
-    STATUS_ORDER.indexOf(a.status) - STATUS_ORDER.indexOf(b.status);
+    Number(pressing(b)) - Number(pressing(a)) ||
+    (recency.get(b.id) ?? 0) - (recency.get(a.id) ?? 0);
 
   // Several projects shown: one group per project (then tasks without one), most
   // urgent first. Just one project, or only "No project": grouped by status.
@@ -365,7 +377,7 @@ export function Sidebar({
       >
         <button
           onClick={() => onSelect({ kind: "task", id: task.id })}
-          title={[wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null].filter(Boolean).join("\n")}
+          title={[wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null, task.repos.length && task.branch ? `Branch: ${task.branch}` : null].filter(Boolean).join("\n")}
           className={cn(
             // On hover the title makes room for the label button instead of running under it.
             done ? "group-hover/task:pr-10 group-focus-within/task:pr-10" : "group-hover/task:pr-8",

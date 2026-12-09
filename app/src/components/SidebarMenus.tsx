@@ -62,10 +62,6 @@ export function TaskMenu({
         <ContextMenuItem onSelect={onAppearance}>
           <Palette /> Icon and colour…
         </ContextMenuItem>
-        <ContextMenuItem onSelect={() => (task.completedAt ? daemon.setTaskCompleted(task.id, false).catch(fail) : completeTask(task, fail))}>
-          {task.completedAt ? <RotateCcw /> : <CircleCheck className="text-emerald-500" />}
-          {task.completedAt ? "Reopen" : "Mark as completed"}
-        </ContextMenuItem>
         <ContextMenuItem onSelect={() => daemon.setTaskUrgent(task.id, !task.urgent).catch(fail)}>
           <CircleAlert className={task.urgent ? undefined : "text-red-500"} />
           {task.urgent ? "Unmark urgent" : "Mark as urgent"}
@@ -120,6 +116,11 @@ export function TaskMenu({
           <AppWindow /> Open terminal in Terminal app
         </ContextMenuItem>
         <ContextMenuSeparator />
+        {/* Finishing with a task, together at the end: complete it (or reopen), or delete it. */}
+        <ContextMenuItem onSelect={() => (task.completedAt ? daemon.setTaskCompleted(task.id, false).catch(fail) : completeTask(task, fail))}>
+          {task.completedAt ? <RotateCcw /> : <CircleCheck className="text-emerald-500" />}
+          {task.completedAt ? "Reopen" : "Mark as completed"}
+        </ContextMenuItem>
         <ContextMenuItem variant="destructive" onSelect={onRemove}>
           <Trash2 /> Delete task…
         </ContextMenuItem>

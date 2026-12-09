@@ -7,6 +7,18 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.32 (2026-12-09)
+
+### Added
+- A task's header shows its own branch (dimmed until the first change creates it; click copies the name), and its sidebar row's tooltip names it too, so tasks in one project can be told apart.
+
+### Changed
+- The sidebar lists tasks you've sent a message to most recently first, in each project or group (after ones with an unseen reply, urgent ones, and ones waiting on you or stopped with an error). Opening a task to look doesn't move it.
+- A task's right-click menu has Mark as completed (or Reopen) at the bottom, next to Delete task, where finishing with a task goes.
+
+### Fixed
+- The Portkey budget's Each day chart has the budget week's 7 days (Mon to Sun), not 8: each is 24 hours from when the week starts (Monday 00:00 UTC, so 11 am to 11 am in Sydney, as the hover box says), so every dollar lands in one day.
+
 ## v0.1.31 (2026-12-09)
 
 ### Added

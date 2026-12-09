@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import { noteSent } from "@/lib/recent";
 import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayModels, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
@@ -82,8 +83,11 @@ export const daemon = {
   /** The chat behind a tab ("main" for the task's first chat), created on first use. */
   openChat: (taskId: string, tabKey: string) => request<Chat>("chats.open", { taskId, tabKey }),
   chatHistory: (chatId: string, afterSeq = 0) => request<ChatEntry[]>("chats.history", { chatId, afterSeq }),
-  sendMessage: (chatId: string, text: string, attachments: AttachmentInput[] = []) =>
-    request<void>("chats.send", { chatId, text, attachments }),
+  sendMessage: (chatId: string, text: string, attachments: AttachmentInput[] = []) => {
+    // The sidebar lists the tasks you've been working with first (lib/recent.ts).
+    noteSent(chatId);
+    return request<void>("chats.send", { chatId, text, attachments });
+  },
   /** An attached file's bytes (base64), by its path inside the task folder. */
   chatAttachment: (chatId: string, relPath: string) =>
     request<{ mediaType: string; data: string }>("chats.attachment", { chatId, relPath }),

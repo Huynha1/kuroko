@@ -10,6 +10,8 @@ import {
   Tag,
   Trash2,
   PanelRight,
+  Check,
+  GitBranch,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
@@ -207,6 +209,7 @@ export function TaskHeader({
       </Select>
       )}
       {repos && <ReposButton task={task} repos={repos} />}
+      <BranchChip task={task} />
       {/* Disk work after completing or reopening (it runs on after the task is marked). */}
       {task.copyWork && (
         <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground duration-200 animate-in fade-in-0">
@@ -283,6 +286,37 @@ export function TaskHeader({
  * The repos this task works on, shown in the header once it has any (agents add
  * them as they need them): their names; opens the list of the task's copies.
  */
+/**
+ * The task's own branch (each task works in its own copy of the repos, on its own branch), so
+ * two tasks in one project can be told apart at a glance. Dimmed until it exists: a copy goes
+ * on its branch with its first change. Click copies the name.
+ */
+function BranchChip({ task }: { task: Task }) {
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    if (!copied) return;
+    const t = setTimeout(() => setCopied(false), 1200);
+    return () => clearTimeout(t);
+  }, [copied]);
+  const live = task.repos.filter((r) => !r.freed);
+  if (!task.branch || !live.length) return null;
+  const made = live.some((r) => r.branched);
+  const base = [...new Set(live.map((r) => r.baseBranch))].join(", ");
+  return (
+    <button
+      onClick={() => void navigator.clipboard.writeText(task.branch).then(() => setCopied(true))}
+      title={`${made ? `Working on ${task.branch}` : `Will work on ${task.branch} (made with the first change)`}, from ${base}\nClick to copy the branch name`}
+      className={cn(
+        "flex h-7 min-w-0 shrink items-center gap-1 rounded-md px-1.5 font-mono text-[11px] transition-colors hover:bg-muted hover:text-foreground",
+        made ? "text-muted-foreground" : "text-muted-foreground/50",
+      )}
+    >
+      {copied ? <Check className="size-3.5 shrink-0 text-emerald-400" /> : <GitBranch className="size-3.5 shrink-0" />}
+      <span className="max-w-56 truncate">{copied ? "Copied" : task.branch}</span>
+    </button>
+  );
+}
+
 function ReposButton({ task, repos }: { task: Task; repos: Repo[] }) {
   const names = task.repos.map((tr) => repos.find((r) => r.id === tr.repoId)?.name ?? "?");
   if (!names.length) return null;

@@ -3,6 +3,7 @@ import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { budgetColor, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
 import { smoothArea, smoothPath } from "@/lib/smoothPath";
+import { spendByDay, spendDayLabel } from "@/lib/portkeyDays";
 import { cn } from "@/lib/utils";
 import type { ModelPrice, PortkeyBudget, UsageRange, UsageStats, UsageTotals } from "@/types";
 
@@ -469,26 +470,6 @@ function Limits({ stats }: { stats: UsageStats }) {
 
 const WEEK_MS = 7 * 86_400_000;
 
-/**
- * The week's spend by local day, every day the week touches (a week starting mid-morning
- * touches 8); days still to come are marked, with nothing at $0.
- */
-export function spendByDay(points: { at: string; cost: number }[], weekStart: string, resetsAt: string | null, now = Date.now()): { day: Date; cost: number; future: boolean }[] {
-  const start = new Date(weekStart);
-  if (Number.isNaN(start.getTime())) return [];
-  const end = resetsAt ? Date.parse(resetsAt) : start.getTime() + WEEK_MS;
-  const first = new Date(start.getFullYear(), start.getMonth(), start.getDate());
-  const days: { day: Date; cost: number; future: boolean }[] = [];
-  for (let d = new Date(first); d.getTime() < end && days.length < 8; d = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1)) {
-    days.push({ day: d, cost: 0, future: d.getTime() > now });
-  }
-  for (const p of points) {
-    const at = new Date(p.at);
-    const i = days.findIndex((d) => d.day.getFullYear() === at.getFullYear() && d.day.getMonth() === at.getMonth() && d.day.getDate() === at.getDate());
-    if (i >= 0) days[i].cost += p.cost;
-  }
-  return days;
-}
 
 /** Portkey's weekly budget (Claude Code through Portkey): spent of the cap, when it resets, and each day's spend. */
 function PortkeyCard({ b }: { b: PortkeyBudget }) {
@@ -584,10 +565,14 @@ function DailySpend({ days, top }: { days: { day: Date; cost: number; future: bo
         </svg>
         {h && hover !== null && (
           <div
-            className="pointer-events-none absolute -top-7 z-10 -translate-x-1/2 rounded-md border bg-popover px-2 py-1 text-[11px] whitespace-nowrap shadow-md"
+            // Centred over its day; the first and last day's keep inside the card.
+            className={cn(
+              "pointer-events-none absolute -top-7 z-10 rounded-md border bg-popover px-2 py-1 text-[11px] whitespace-nowrap shadow-md",
+              hover === 0 ? "-translate-x-2" : hover === days.length - 1 ? "-translate-x-[calc(100%-0.5rem)]" : "-translate-x-1/2",
+            )}
             style={{ left: `${(cx(hover) / W) * 100}%` }}
           >
-            <span className="text-muted-foreground">{h.day.toLocaleDateString(undefined, { weekday: "short", day: "numeric", month: "short" })}</span>{" "}
+            <span className="text-muted-foreground">{spendDayLabel(h.day)}</span>{" "}
             <span className="tabular-nums">{h.future ? "still to come" : `$${h.cost.toFixed(2)}`}</span>
           </div>
         )}
