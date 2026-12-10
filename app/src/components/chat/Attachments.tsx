@@ -3,6 +3,8 @@ import { createPortal } from "react-dom";
 import { File, FileText, ImageIcon, X } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { daemon } from "@/lib/daemon";
+import { splitUrls } from "@/lib/urls";
+import { Link } from "@/components/chat/Markdown";
 import { cn } from "@/lib/utils";
 import type { Attachment, AttachmentInput } from "@/types";
 
@@ -194,14 +196,26 @@ function ImageThumb({ chatId, file }: { chatId: string; file: Attachment }) {
  */
 export function TextWithRefs({ chatId, text, files }: { chatId: string; text: string; files: Attachment[] }) {
   const byLabel = new Map(files.filter((f) => f.label).map((f) => [f.label!, f]));
-  if (!byLabel.size) return <>{text}</>;
+  if (!byLabel.size) return <Linked text={text} />;
   const parts = text.split(/(\[(?:Image|File) \d+\])/g);
   return (
     <>
       {parts.map((part, i) => {
         const file = byLabel.get(part.slice(1, -1));
-        return file ? <InlineRef key={i} chatId={chatId} file={file} /> : <span key={i}>{part}</span>;
+        return file ? <InlineRef key={i} chatId={chatId} file={file} /> : <Linked key={i} text={part} />;
       })}
+    </>
+  );
+}
+
+/**
+ * Plain text with its web links clickable, as in Claude's replies: a click opens the
+ * link (⌘-click in the background), right-click to open it in your browser or copy it.
+ */
+function Linked({ text }: { text: string }) {
+  return (
+    <>
+      {splitUrls(text).map((p, i) => (p.url ? <Link key={i} href={p.url}>{p.text}</Link> : <span key={i}>{p.text}</span>))}
     </>
   );
 }

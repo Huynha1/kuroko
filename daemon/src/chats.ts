@@ -228,7 +228,7 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
   record(chatId, "user", saved.length ? { text, attachments: saved } : { text });
   lastSent.set(chatId, new Date().toISOString());
   if (!chat.title && !chat.titleByUser && !chat.sessionId) {
-    void autoTitle(chat, text.trim() || `(sent ${files.length} file${files.length === 1 ? "" : "s"})`);
+    void autoTitle(chat, `User: ${text.trim() || `(sent ${files.length} file${files.length === 1 ? "" : "s"})`}`);
   }
   const content = saved.length ? messageContent(text, saved, bytes) : text;
   // Over the cap on running agents (Settings → Claude): wait for a free slot.
@@ -430,15 +430,18 @@ export function respond(chatId: string, requestId: string, decision: ApprovalDec
   refreshStatus(chatId);
 }
 
-/** Names a chat after its first message (in the background; a failure just leaves "Chat"). */
-async function autoTitle(chat: Chat, firstMessage: string) {
+/**
+ * Names a chat after its first message, or its conversation so far (in the background).
+ * A failure leaves it untitled; retryTitle tries again later.
+ */
+async function autoTitle(chat: Chat, conversation: string) {
   const task = db.getTask(chat.taskId);
   if (!task) return;
   // One chat per task: whichever chat an untitled task starts with names it.
   const namesTask = task.title === NEW_CHAT_TITLE;
   try {
     const title = await whileNaming(namesTask ? [chat.id, task.id] : [chat.id], () =>
-      generateTitle(`User: ${firstMessage}`, task.folderPath, chat.model ?? getSettings().defaultModel),
+      generateTitle(conversation, task.folderPath, chat.model ?? getSettings().defaultModel),
     );
     const now = db.getChat(chat.id);
     if (!title || !now || now.titleByUser) return;
@@ -448,6 +451,27 @@ async function autoTitle(chat: Chat, firstMessage: string) {
   } catch (err) {
     console.error("[titles]", errorMessage(err));
   }
+}
+
+/** Chats whose title was retried, and when: a failing gateway isn't asked again for 10 minutes. */
+const titleRetried = new Map<string, number>();
+const RETRY_TITLE_MS = 10 * 60_000;
+
+/**
+ * Names a chat that has a conversation but no title: the title asked for with its first
+ * message failed (a gateway refused every model, the key was briefly refused, the daemon
+ * restarted meanwhile), so it would show as "Untitled chat" for good. Tried after each
+ * turn and at start-up, at most every 10 minutes per chat.
+ */
+async function retryTitle(chatId: string): Promise<void> {
+  const chat = db.getChat(chatId);
+  if (!chat || chat.title || chat.titleByUser || namingNow.has(chatId)) return;
+  const last = titleRetried.get(chatId);
+  if (last && Date.now() - last < RETRY_TITLE_MS) return;
+  const summary = conversationSummary(chatId);
+  if (!summary) return;
+  titleRetried.set(chatId, Date.now());
+  await autoTitle(chat, summary);
 }
 
 /** A fresh title from the conversation so far (the user's messages and Claude's latest reply). */
@@ -683,6 +707,10 @@ export function recover() {
     }
   }
   for (const task of db.listTasks()) syncTaskStatus(task);
+  // Chats left untitled by a failed title request: name them, one at a time, once started up.
+  setTimeout(async () => {
+    for (const chat of db.listChats()) if (chat.sessionId && !chat.title && !chat.titleByUser) await retryTitle(chat.id);
+  }, 5000);
 }
 
 /** Any open chat process (for reading the plan's limits without starting one). */
@@ -779,6 +807,13 @@ async function pump(chatId: string, session: Live) {
   } finally {
     if (live.get(chatId) === session) live.delete(chatId);
     clearIdle(session);
+    // Its background subagents went with it: the task stops showing them as working.
+    if (session.background.size) {
+      const chat = db.getChat(chatId);
+      const task = chat && db.getTask(chat.taskId);
+      if (task) syncTaskStatus(task);
+      listener.changed();
+    }
     denyPending(chatId, "The agent stopped.");
   }
 }
@@ -788,6 +823,15 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
   if (sessionId && db.getChat(chatId)?.sessionId !== sessionId) {
     db.setChatSession(chatId, sessionId);
     listener.changed();
+  }
+  // Claude carrying on by itself (a background subagent finished and it's replying): working
+  // again, so the task shows it and the reply's end is noticed (unread, chime) like any other.
+  if ((msg.type === "assistant" || msg.type === "stream_event") && msg.parent_tool_use_id === null && !session.closing) {
+    const status = db.getChat(chatId)?.status;
+    if (status === "idle" || status === "error") {
+      clearIdle(session);
+      setStatus(chatId, "running");
+    }
   }
 
   // Claude can change mode itself (e.g. leaving plan mode once the plan is approved).
@@ -836,7 +880,13 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
     const before = session.background.size;
     const changed = now.size !== before || [...now.keys()].some((id) => !session.background.has(id));
     session.background = now;
-    if (changed) listener.changed();
+    if (changed) {
+      // The task shows as working while they run, though the chat itself is free.
+      const chat = db.getChat(chatId);
+      const task = chat && db.getTask(chat.taskId);
+      if (task) syncTaskStatus(task);
+      listener.changed();
+    }
     // Not closed for being idle while they work; once they've finished, the usual timer.
     if (now.size) clearIdle(session);
     else if (before && db.getChat(chatId)?.status === "idle") armIdle(chatId, session);
@@ -864,6 +914,7 @@ function handle(chatId: string, session: Live, msg: SDKMessage) {
       setStatus(chatId, "error", message);
     } else refreshStatus(chatId, "idle");
     armIdle(chatId, session);
+    if (!msg.is_error) void retryTitle(chatId);
     if (session.restartWhenIdle && !session.inbox.waitingItems() && !hasPending(chatId) && !session.background.size) close(chatId);
   }
 }
@@ -993,13 +1044,17 @@ function setStatus(chatId: string, status: ChatStatus, error: string | null = nu
   if (isActive(chat.status) && !isActive(status) && queued.size) startQueued();
 }
 
-/** A task shows its busiest chat: needs approval, then running, then waiting for a slot, then error. */
+/**
+ * A task shows its busiest chat: needs approval, then running (or background subagents
+ * still working after the turn), then waiting for a slot, then error.
+ */
 function syncTaskStatus(task: Task) {
-  const statuses = new Set(db.chatsOfTask(task.id).map((c) => c.status));
+  const chats = db.chatsOfTask(task.id);
+  const statuses = new Set(chats.map((c) => c.status));
   let status: TaskStatus;
   if (!existsSync(task.folderPath)) status = "error";
   else if (statuses.has("needs_approval")) status = "needs_approval";
-  else if (statuses.has("running")) status = "running";
+  else if (statuses.has("running") || chats.some((c) => backgroundCount(c.id) > 0)) status = "running";
   else if (statuses.has("queued")) status = "queued";
   else if (statuses.has("error")) status = "error";
   else status = task.status === "done" ? "done" : "idle";

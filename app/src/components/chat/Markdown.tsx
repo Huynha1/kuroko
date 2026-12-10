@@ -21,7 +21,7 @@ import { FileMenu } from "@/components/chat/FileMenu";
  * setting: beside the chat by default). ⌘-click: a background tab. Right-click:
  * Open in Kuroko / Open in default browser / Copy link. Never navigates the app itself.
  */
-function Link({ href, children }: { href?: string; children?: ReactNode }) {
+export function Link({ href, children }: { href?: string; children?: ReactNode }) {
   const openLink = useOpenLink();
   const web = !!href && isWebUrl(href);
   const anchor = (

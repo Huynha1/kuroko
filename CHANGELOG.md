@@ -7,6 +7,13 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.37 (2026-12-10)
+
+- Links in your own messages are now clickable, like those in Claude's replies: click to open, ⌘-click to open in the background, right-click to open in your browser or copy the link.
+- A task with subagents still running in the background now shows as working in the sidebar, instead of looking finished once Claude's turn ends.
+- When a background subagent finishes and Claude replies on its own, that reply now marks the chat unread and plays the chime if you're looking at another task, like any other reply.
+- A chat whose title couldn't be written when it started (the gateway refused every model, or the key was briefly refused) no longer stays "Untitled chat": Kuroko tries again after its next reply, and when it starts up.
+
 ## v0.1.36 (2026-12-09)
 
 ### Added
