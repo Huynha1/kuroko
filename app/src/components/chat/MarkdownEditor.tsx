@@ -4,7 +4,9 @@
 // links, headings, lists and quotes. The text itself stays plain Markdown: that's what's
 // sent, and what the "/" menu, file tags and formatting buttons work on.
 
-import { forwardRef, useEffect, useImperativeHandle, useRef, type CSSProperties } from "react";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from "react";
+import { createPortal } from "react-dom";
+import { splitUrls } from "@/lib/urls";
 import { Compartment, EditorSelection, EditorState, Prec, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, placeholder as cmPlaceholder, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
@@ -148,6 +150,82 @@ const livePreview = ViewPlugin.fromClass(
   { decorations: (v) => v.decorations },
 );
 
+// ── Links ───────────────────────────────────────────────────────────────────
+
+/** Web links typed or pasted in the box: shown as links (a click opens one; see below). */
+function decorateUrls(view: EditorView): DecorationSet {
+  const out: Range<Decoration>[] = [];
+  for (const { from, to } of view.visibleRanges) {
+    let at = from;
+    for (const part of splitUrls(view.state.doc.sliceString(from, to))) {
+      if (part.url) out.push(Decoration.mark({ class: "cm-url", attributes: { "data-url": part.url, title: `${part.url}\nClick to open · right-click for more` } }).range(at, at + part.text.length));
+      at += part.text.length;
+    }
+  }
+  return Decoration.set(out, true);
+}
+
+const urlMarks = ViewPlugin.fromClass(
+  class {
+    decorations: DecorationSet;
+    constructor(view: EditorView) {
+      this.decorations = decorateUrls(view);
+    }
+    update(u: ViewUpdate) {
+      if (u.docChanged || u.viewportChanged) this.decorations = decorateUrls(u.view);
+    }
+  },
+  { decorations: (v) => v.decorations },
+);
+
+const urlAt = (e: MouseEvent) => (e.target as Element | null)?.closest?.("[data-url]")?.getAttribute("data-url") ?? null;
+
+/** How a link in the box is opened: as links open elsewhere (the task's side panel, by default). */
+export type OpenEditorLink = (url: string, opts?: { background?: boolean; external?: boolean }) => void;
+
+/** Right-click on a link in the box: open it here or in your browser, or copy it. */
+function LinkMenu({ x, y, url, onOpen, onClose }: { x: number; y: number; url: string; onOpen: OpenEditorLink; onClose: () => void }) {
+  const menu = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const away = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node)) onClose();
+    };
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", onClose);
+    window.addEventListener("resize", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", onClose);
+      window.removeEventListener("resize", onClose);
+    };
+  }, [onClose]);
+  const item = (label: string, act: () => void) => (
+    <button
+      onClick={() => {
+        act();
+        onClose();
+      }}
+      className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-sm outline-none hover:bg-accent hover:text-accent-foreground"
+    >
+      {label}
+    </button>
+  );
+  // Kept on screen: opened near the bottom (where the box is), it goes up from the pointer.
+  const style: CSSProperties = { left: Math.min(x, window.innerWidth - 220), ...(y > window.innerHeight - 140 ? { bottom: window.innerHeight - y } : { top: y }) };
+  return createPortal(
+    <div ref={menu} role="menu" style={style} className="fixed z-50 min-w-[12rem] rounded-md border bg-popover p-1 text-popover-foreground shadow-md duration-100 animate-in fade-in-0 zoom-in-95">
+      {item("Open in Kuroko", () => onOpen(url))}
+      {item("Open in default browser", () => onOpen(url, { external: true }))}
+      <div className="-mx-1 my-1 h-px bg-border" />
+      {item("Copy link", () => void navigator.clipboard.writeText(url))}
+    </div>,
+    document.body,
+  );
+}
+
 // ── The component ───────────────────────────────────────────────────────────
 
 const theme = EditorView.theme({
@@ -174,13 +252,16 @@ export const MarkdownEditor = forwardRef<
     focusKey?: string | null;
     className?: string;
     style?: CSSProperties;
+    /** Links in the text are clickable when given: a click opens one (⌘-click in the background). */
+    onOpenLink?: OpenEditorLink;
   }
->(function MarkdownEditor({ value, onChange, onKeyDown, onPasteFiles, placeholder, disabled, focusKey, className, style }, ref) {
+>(function MarkdownEditor({ value, onChange, onKeyDown, onPasteFiles, placeholder, disabled, focusKey, className, style, onOpenLink }, ref) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
+  const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; url: string } | null>(null);
   // Latest callbacks, read by the editor's handlers (set up once).
-  const cb = useRef({ onChange, onKeyDown, onPasteFiles });
-  cb.current = { onChange, onKeyDown, onPasteFiles };
+  const cb = useRef({ onChange, onKeyDown, onPasteFiles, onOpenLink });
+  cb.current = { onChange, onKeyDown, onPasteFiles, onOpenLink };
   const placeholderSlot = useRef(new Compartment());
   const editableSlot = useRef(new Compartment());
 
@@ -210,6 +291,22 @@ export const MarkdownEditor = forwardRef<
           Prec.highest(
             EditorView.domEventHandlers({
               keydown: (e, v) => cb.current.onKeyDown(e, targetOf(v)),
+              // A click on a link opens it, unless it ended a selection (a drag across it).
+              click: (e) => {
+                const url = urlAt(e);
+                if (!url || !cb.current.onOpenLink || e.button !== 0 || e.shiftKey || e.altKey) return false;
+                if (!(window.getSelection()?.isCollapsed ?? true)) return false;
+                e.preventDefault();
+                cb.current.onOpenLink(url, { background: e.metaKey });
+                return true;
+              },
+              contextmenu: (e) => {
+                const url = urlAt(e);
+                if (!url || !cb.current.onOpenLink) return false;
+                e.preventDefault();
+                setLinkMenu({ x: e.clientX, y: e.clientY, url });
+                return true;
+              },
               paste: (e, v) => {
                 if (!e.clipboardData?.files.length) return false;
                 e.preventDefault();
@@ -223,6 +320,7 @@ export const MarkdownEditor = forwardRef<
           keymap.of([...historyKeymap, ...defaultKeymap]),
           markdown({ base: markdownLanguage }),
           livePreview,
+          urlMarks,
           EditorView.lineWrapping,
           theme,
           placeholderSlot.current.of(cmPlaceholder(placeholder)),
@@ -274,5 +372,10 @@ export const MarkdownEditor = forwardRef<
     target: () => (view.current ? targetOf(view.current) : null),
   }));
 
-  return <div ref={host} data-find-skip className={cn("md-input min-w-0", className)} style={style} />;
+  return (
+    <>
+      <div ref={host} data-find-skip className={cn("md-input min-w-0", className, onOpenLink && "md-input-links")} style={style} />
+      {linkMenu && onOpenLink && <LinkMenu {...linkMenu} onOpen={onOpenLink} onClose={() => setLinkMenu(null)} />}
+    </>
+  );
 });

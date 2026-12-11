@@ -60,6 +60,8 @@ export interface Task {
   copyError?: string | null;
   /** What's left to do in git, for the sidebar (read in the background). */
   git?: TaskGitSummary | null;
+  /** Programs listening on a local port from inside the task's folder. */
+  devServers?: DevServer[];
   icon: string | null;
   color: string | null;
   createdAt: string;
@@ -365,6 +367,7 @@ export type DaemonEvent =
   | { event: "state"; snapshot: Snapshot }
   | { event: "chat"; chatId: string; entry: ChatEntry }
   | { event: "chatStream"; chatId: string; stream: unknown }
+  | { event: "terminalRan"; taskId: string; session: string; command: string }
   | { event: "side"; sideId: string; kind: "stream"; stream: unknown }
   | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
   | { event: "side"; sideId: string; kind: "done"; error: string | null }
@@ -374,6 +377,16 @@ export type DaemonEvent =
 // ── Repos' git state and pull requests (mirrors daemon/src/protocol.ts) ──
 
 export type GhState = "ready" | "missing" | "logged-out";
+/** A dev server: a program listening on a local port, run from inside a task's folder. */
+export interface DevServer {
+  pid: number;
+  ports: number[];
+  command: string;
+  /** The terminal it runs in, if one of the task's; else it runs in the background. */
+  terminal: { session: string; name: string } | null;
+  since: string;
+}
+
 /** A task's repos at a glance: files not committed, commits not pushed, commits behind its base. */
 export interface TaskGitSummary {
   uncommitted: number;

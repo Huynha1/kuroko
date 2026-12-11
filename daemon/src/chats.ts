@@ -196,7 +196,18 @@ export function openChat(taskId: string, tabKey: string): Chat {
 
 export function history(chatId: string, afterSeq = 0): ChatEntry[] {
   requireChat(chatId);
-  return db.chatHistory(chatId, afterSeq);
+  return db.chatHistory(chatId, afterSeq).map(slimEntry);
+}
+
+/**
+ * What the app needs of a stored entry. Claude Code's start-up message ("init", one each
+ * time its process starts) lists every tool, command, skill and server, ~13 KB each and
+ * often the biggest part of a long chat's history; the app only reads its model.
+ */
+function slimEntry(e: ChatEntry): ChatEntry {
+  const d = e.data as { type?: string; subtype?: string; model?: string; session_id?: string; permissionMode?: string };
+  if (e.kind !== "sdk" || d?.type !== "system" || d.subtype !== "init") return e;
+  return { ...e, data: { type: "system", subtype: "init", model: d.model, session_id: d.session_id, permissionMode: d.permissionMode } };
 }
 
 /** Sends a message: starts (or resumes) the agent, or queues it as a follow-up if it's busy. */
@@ -997,6 +1008,16 @@ export function taskOutput(chatId: string, taskId: string, bytes = 64_000): { te
   }
 }
 
+/**
+ * How many background subagents a chat has running: work that ends with a reply. Background
+ * commands (a dev server, a watcher) and monitors can run for hours, so they don't count.
+ */
+export function backgroundAgentCount(chatId: string): number {
+  let n = 0;
+  for (const t of live.get(chatId)?.background.values() ?? []) if (/^(local_agent|local_workflow|remote_agent)$/.test(t.type ?? "")) n++;
+  return n;
+}
+
 /** The chat's background work still running, as Claude Code last listed it. */
 export function backgroundTasks(chatId: string): BackgroundTask[] {
   return [...(live.get(chatId)?.background.values() ?? [])];
@@ -1046,7 +1067,8 @@ function setStatus(chatId: string, status: ChatStatus, error: string | null = nu
 
 /**
  * A task shows its busiest chat: needs approval, then running (or background subagents
- * still working after the turn), then waiting for a slot, then error.
+ * still working after the turn; not background commands, which the sidebar lists on
+ * their own line), then waiting for a slot, then error.
  */
 function syncTaskStatus(task: Task) {
   const chats = db.chatsOfTask(task.id);
@@ -1054,7 +1076,7 @@ function syncTaskStatus(task: Task) {
   let status: TaskStatus;
   if (!existsSync(task.folderPath)) status = "error";
   else if (statuses.has("needs_approval")) status = "needs_approval";
-  else if (statuses.has("running") || chats.some((c) => backgroundCount(c.id) > 0)) status = "running";
+  else if (statuses.has("running") || chats.some((c) => backgroundAgentCount(c.id) > 0)) status = "running";
   else if (statuses.has("queued")) status = "queued";
   else if (statuses.has("error")) status = "error";
   else status = task.status === "done" ? "done" : "idle";

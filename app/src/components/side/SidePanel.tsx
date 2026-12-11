@@ -23,6 +23,7 @@ import { parseFileLink } from "@/lib/docLinks";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { VaultView } from "@/components/side/VaultView";
+import { ranTip, setVisibleTerminals, useTerminalRan } from "@/lib/terminalActivity";
 
 export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; keys?: string; hint: string }[] = [
   { kind: "chat", label: "Side chat", icon: MessagesSquare, keys: "⌘⇧;", hint: "Ask about the task without interrupting its chats" },
@@ -114,6 +115,12 @@ export function SidePanel({
   chatNeedsYou: boolean;
 }) {
   const panel = usePanel(task.id);
+  // The side panel's terminal on screen: a command Claude runs there needs no dot.
+  const shownSession = panel.open ? panel.tabs.find((t) => t.id === panel.active && t.kind === "terminal")?.session : undefined;
+  useEffect(() => {
+    setVisibleTerminals("side", new Set(shownSession ? [shownSession] : []));
+    return () => setVisibleTerminals("side", new Set());
+  }, [shownSession]);
   hasPrevious = previousCount > 0;
   // ⌘F in a side chat, Changes, Files, Notes, Agents or a previous chat: find in the tab
   // showing (terminals and browsers here have their own find).
@@ -375,6 +382,7 @@ function Tab({
 }) {
   const item = itemOf(tab.kind);
   const chat = useSideChat(tab.id);
+  const ran = useTerminalRan().get(tab.kind === "terminal" ? (tab.session ?? "") : "");
   const busy = tab.kind === "chat" && chat.busy;
   const el = (
     <div
@@ -399,6 +407,7 @@ function Tab({
       style={{ touchAction: "none" }}
     >
       {tab.kind === "browser" ? <TabSiteIcon url={tab.url ?? ""} /> : <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />}
+      {ran && <span title={ranTip(ran)} className="-ml-1 size-1.5 shrink-0 -translate-y-1 rounded-full bg-sky-400 duration-200 animate-in zoom-in-50" />}
       {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>}
       <button
         title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : tab.kind === "terminal" ? "Close (ends this terminal)" : "Close"}

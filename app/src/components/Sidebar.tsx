@@ -18,6 +18,7 @@ import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
 import { kindOf } from "@/lib/background";
 import { openSideTab } from "@/lib/sidePanel";
+import { devUrl, openDevServer, upFor, whereRuns } from "@/lib/devServers";
 import { leaveAnimation, useLeaving } from "@/lib/leaving";
 import { chatWorkingSince, formatShort, useElapsed } from "@/lib/duration";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
@@ -346,10 +347,17 @@ export function Sidebar({
     // A chat of this task replied while you were elsewhere (lib/unread.ts).
     const unreadChats = chats.filter((c) => c.taskId === task.id && unread.has(c.id));
     const isUnread = unreadChats.length > 0;
-    // Replied and not seen yet (not while it's working or waiting on you, which show themselves).
-    const replied = isUnread && !wait && task.status !== "running" && task.status !== "queued";
+    // Replied and not seen yet (not while a chat is working or waiting on you, which show
+    // themselves). Subagents still running in the background don't hide a reply.
+    const chatBusy = chats.some((c) => c.taskId === task.id && (c.status === "running" || c.status === "queued"));
+    const replied = isUnread && !wait && !chatBusy;
     // Commands Claude left running (a dev server, a build): shown so you know something's going on.
-    const commands = chats.filter((c) => c.taskId === task.id).flatMap((c) => (c.background ?? []).filter((b) => kindOf(b) !== "subagent"));
+    const allCommands = chats.filter((c) => c.taskId === task.id).flatMap((c) => (c.background ?? []).filter((b) => kindOf(b) !== "subagent"));
+    // Dev servers (anything listening on a port from the task's folder): their own line. A
+    // background command that is one of them isn't listed again as a command.
+    const servers = done ? [] : (task.devServers ?? []);
+    const backgroundServers = servers.filter((s) => !s.terminal).length;
+    const commands = backgroundServers && allCommands.length <= backgroundServers ? [] : allCommands;
     // What it wants from you, for the list's edge glow when it's scrolled out of sight.
     const attn = wait ? "needs" : isUnread && task.status === "error" ? "error" : replied ? "replied" : undefined;
     return (
@@ -422,6 +430,23 @@ export function Sidebar({
                 <SquareTerminal className="size-3 shrink-0" />
                 <span className="truncate font-mono">{commands[0].description}</span>
                 {commands.length > 1 && <span className="shrink-0">+{commands.length - 1}</span>}
+              </span>
+            )}
+            {servers.length > 0 && (
+              <span
+                role="button"
+                tabIndex={-1}
+                title={`${servers.map((s) => `${s.ports.map((p) => devUrl(p)).join(", ")}: ${s.command}, ${whereRuns(s)}, up ${upFor(s)}`).join("\n")}\n\nClick to open it in the side panel`}
+                onClick={(e) => {
+                  // Opens the task with the page in its side panel.
+                  e.stopPropagation();
+                  onSelect({ kind: "task", id: task.id });
+                  openDevServer(task.id, servers[0].ports[0]);
+                }}
+                className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-emerald-400/90 hover:text-emerald-300"
+              >
+                <span className="size-1.5 shrink-0 rounded-full bg-emerald-400" />
+                <span className="truncate font-mono">{servers.flatMap((s) => s.ports).map((p) => `localhost:${p}`).join(" ")}</span>
               </span>
             )}
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}

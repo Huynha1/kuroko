@@ -436,6 +436,9 @@
   padding: 0.05em 0.25em;
 }
 .md-input .cm-md-link { color: rgb(56 189 248); text-decoration: underline; text-underline-offset: 2px; }
+/* Web links typed or pasted in the message box: clickable (MarkdownEditor). */
+.md-input-links .cm-url { color: rgb(56 189 248); text-decoration: underline; text-decoration-color: rgb(56 189 248 / 0.4); text-underline-offset: 2px; cursor: pointer; }
+.md-input-links .cm-url:hover { text-decoration-color: rgb(56 189 248); }
 .md-input .cm-md-h1 { font-size: 1.3em; font-weight: 600; }
 .md-input .cm-md-h2 { font-size: 1.15em; font-weight: 600; }
 .md-input .cm-md-h3 { font-weight: 600; }

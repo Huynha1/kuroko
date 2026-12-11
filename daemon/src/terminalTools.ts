@@ -15,6 +15,12 @@ export const TERMINAL_SERVER = "terminals";
 /** Tools that run without approval. */
 export const TERMINAL_READ_TOOLS = [`mcp__${TERMINAL_SERVER}__list`, `mcp__${TERMINAL_SERVER}__read`];
 
+/** Told when Claude runs a command in a terminal (the app marks the tab if it's out of sight). */
+let onRan: (taskId: string, session: string, command: string) => void = () => {};
+export function setTerminalRanListener(fn: typeof onRan) {
+  onRan = fn;
+}
+
 /** "Terminal", "Terminal 2"…: the names the app shows on the tabs. */
 function terminalName(task: Task, session: string): string {
   return session === task.tmuxSession ? "Terminal" : `Terminal ${session.slice(task.tmuxSession.length + EXTRA_SEPARATOR.length)}`;
@@ -86,6 +92,7 @@ export function terminalServer(taskId: string) {
           const { session } = await resolve(taskId, terminal);
           await tmux("send-keys", "-t", `=${session}:`, "-l", "--", command);
           await tmux("send-keys", "-t", `=${session}:`, "Enter");
+          onRan(taskId, session, command);
           await wait((waitSeconds ?? 2) * 1000);
           return text(await capture(session, 80));
         },

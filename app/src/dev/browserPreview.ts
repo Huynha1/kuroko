@@ -101,6 +101,11 @@ tasks[2].label = "in-review";
 // What's left to do in git, shown under the task in the sidebar.
 tasks[2].git = { uncommitted: 0, unpushed: 2, behind: 1, base: "main" };
 tasks[3].git = { uncommitted: 3, unpushed: 0, behind: 0, base: "main" };
+// Dev servers: one in a terminal, one Claude started in the background.
+tasks[2].devServers = [
+  { pid: 4101, ports: [5173], command: "node", terminal: { session: tasks[2].tmuxSession, name: "Terminal" }, since: new Date(Date.now() - 12 * 60_000).toISOString() },
+  { pid: 4102, ports: [8080], command: "dotnet", terminal: null, since: new Date(Date.now() - 3 * 60_000).toISOString() },
+];
 tasks[3].label = "done";
 
 // Chats: the first task's main chat has a sample conversation, ending on an approval.
@@ -329,6 +334,13 @@ let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" | "noP
     changed();
     return `started ${c.id}`;
   },
+  // Claude typing a command into a task's first terminal: __preview.ran("PAY-377", "npm run dev")
+  ran(titleStart: string, command: string) {
+    const t = tasks.find((x) => x.title.startsWith(titleStart));
+    if (!t) return "no task";
+    void emit("daemon-event", { event: "terminalRan", taskId: t.id, session: t.tmuxSession, command });
+    return `ran in ${t.tmuxSession}`;
+  },
 };
 const taskNotes = new Map<string, string>();
 const SAMPLE_DIFF = [
@@ -433,6 +445,11 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "gateways.remove": {
       const i = previewGateways.findIndex((x) => x.id === p.id);
       if (i >= 0) previewGateways.splice(i, 1);
+      changed();
+      return null;
+    }
+    case "dev.stop": {
+      for (const t of tasks) t.devServers = t.devServers?.filter((d) => d.pid !== Number(p.pid));
       changed();
       return null;
     }

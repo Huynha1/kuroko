@@ -34,6 +34,7 @@ import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView } from "@/components/BrowserView";
 import { closeBrowserTab } from "@/lib/browserPark";
+import { ranTip, setVisibleTerminals, useTerminalRan } from "@/lib/terminalActivity";
 import { daemon, errorText } from "@/lib/daemon";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
@@ -422,14 +423,25 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     const model = ws.getModel();
     const sets = allTabsets(model.root).filter((t) => !isHidden(t) && (!model.maximizedTabsetId || t.id === model.maximizedTabsetId));
     const ids = new Set<string>();
+    const terms = new Set<string>();
     for (const t of sets) {
       const tab = t.tabs.find((x) => x.id === t.selectedId) ?? t.tabs[0];
       const chat = tab && chatOf(tab);
       if (chat) ids.add(chat.id);
+      if (tab?.data.kind === "terminal") terms.add(tab.data.session);
     }
     setViewing(ids);
+    // Terminals on screen: a command Claude runs there needs no dot.
+    setVisibleTerminals("workspace", terms);
   }, [active, layoutTick, taskChats, panel.open, panel.full]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => () => setViewing(new Set()), []);
+  useEffect(
+    () => () => {
+      setViewing(new Set());
+      setVisibleTerminals("workspace", new Set());
+    },
+    [],
+  );
+  const terminalRan = useTerminalRan();
   /** The chats with a tab open: what a side chat is told about. */
   const openChats = useMemo(() => taskChats.filter((c) => openChatKeys.has(c.tabKey)), [taskChats, openChatKeys]);
   useEffect(() => setOpenChatKeys(chatKeys(initialModel as Model)), [initialModel]);
@@ -1457,6 +1469,10 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                 ) : (
                   <SquareTerminal className="size-3.5 shrink-0" />
                 )}
+                {tab.data.kind === "terminal" && terminalRan.has(tab.data.session) && (
+                  // Claude ran something here while it was out of sight.
+                  <span title={ranTip(terminalRan.get(tab.data.session)!)} className="-ml-1 size-1.5 shrink-0 -translate-y-1 rounded-full bg-sky-400 duration-200 animate-in zoom-in-50" />
+                )}
                 {tab.data.kind === "chat" ? (
                   <ChatTabTitle
                     chat={chatOf(tab)}
@@ -1617,10 +1633,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
               )}
               {terminalsOnly && (
                 <ToolbarButton
-                  title={`${terminalsHidden ? "Show" : "Hide"} terminals (⌘J)`}
+                  title={`${terminalsHidden ? "Show" : "Hide"} terminals (⌘J)${terminalsHidden && tabset.tabs.some((t) => t.data.kind === "terminal" && terminalRan.has(t.data.session)) ? "\nClaude ran a command in one while they were hidden" : ""}`}
                   onClick={toggleTerminals}
                 >
-                  {terminalsHidden ? <PanelBottomOpen className="size-3.5" /> : <PanelBottomClose className="size-3.5" />}
+                  <span className="relative flex">
+                    {terminalsHidden ? <PanelBottomOpen className="size-3.5" /> : <PanelBottomClose className="size-3.5" />}
+                    {terminalsHidden && tabset.tabs.some((t) => t.data.kind === "terminal" && terminalRan.has(t.data.session)) && (
+                      <span className="absolute -top-0.5 -right-0.5 size-1.5 rounded-full bg-sky-400" />
+                    )}
+                  </span>
                 </ToolbarButton>
               )}
               {focusMode?.id === tabset.id && (

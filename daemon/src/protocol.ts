@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 60;
+export const PROTOCOL_VERSION = 61;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -131,6 +131,8 @@ export interface Task {
   copyError?: string | null;
   /** What's left to do in git, for the sidebar (snapshot only; read in the background). */
   git?: TaskGitSummary | null;
+  /** Programs listening on a local port from inside the task's folder (snapshot only). */
+  devServers?: DevServer[];
   icon: string | null;
   color: string | null;
   createdAt: string;
@@ -516,6 +518,8 @@ export type Event =
   | { event: "chat"; chatId: string; entry: ChatEntry }
   /** Streaming output (not stored): an Anthropic stream event, e.g. a text delta. */
   | { event: "chatStream"; chatId: string; stream: unknown }
+  /** Claude typed a command into one of a task's terminals (its terminal tool). */
+  | { event: "terminalRan"; taskId: string; session: string; command: string }
   /** A side chat (side.ts): its streaming output, each finished message, the end of an answer, or of the chat. */
   | { event: "side"; sideId: string; kind: "stream"; stream: unknown }
   | { event: "side"; sideId: string; kind: "assistant"; content: unknown[] }
@@ -568,6 +572,18 @@ export interface ShipRepo {
   /** The pull requests of every branch the task has worked on in this repo (the current one too). */
   prs: PullRequest[];
   error: string | null;
+}
+
+/** A dev server: a program listening on a local port, run from inside a task's folder. */
+export interface DevServer {
+  pid: number;
+  ports: number[];
+  /** The program, as macOS names it ("node", "dotnet"…). */
+  command: string;
+  /** The terminal it runs in, if one of the task's; else Claude started it in the background (or something else did). */
+  terminal: { session: string; name: string } | null;
+  /** When Kuroko first saw it listening. */
+  since: string;
 }
 
 /** A task's repos at a glance: files not committed, commits not pushed, commits behind its base. */

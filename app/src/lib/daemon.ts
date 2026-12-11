@@ -24,6 +24,8 @@ export const daemon = {
   readImage: (taskId: string | null, path: string) => request<{ mediaType: string; data: string }>("files.image", { taskId, path }),
   /** Each repo's branch, what isn't pushed, and its pull request (for the header). */
   shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
+  /** Stops a dev server running in the background (not one in a terminal). */
+  stopDevServer: (taskId: string, pid: number) => request<null>("dev.stop", { taskId, pid }),
   /** Commit message and PR title/description per repo, drafted by a small model. */
   /** Commit, push and open (or update) the pull requests; steps arrive as `ship` events. */
   /** Opens a file of the task's folder (at a line) or a folder in VS Code. */

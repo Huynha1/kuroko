@@ -23,6 +23,8 @@ import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
 import * as gitSummary from "./gitSummary.ts";
+import * as devServers from "./devServers.ts";
+import { setTerminalRanListener } from "./terminalTools.ts";
 import * as storage from "./storage.ts";
 import * as usageStats from "./usageStats.ts";
 import { setUseRepo } from "./repoTools.ts";
@@ -89,6 +91,17 @@ const refreshGit = () =>
     .catch((err) => console.error("[git summary]", err));
 setTimeout(refreshGit, 20_000);
 setInterval(refreshGit, 60_000);
+
+// Dev servers in each task (anything listening on a port from its folder): every 4 s while the app is open.
+setInterval(() => {
+  if (!clients.size) return;
+  void devServers
+    .refresh()
+    .then((changed) => changed && scheduleState())
+    .catch((err) => console.error("[dev servers]", err));
+}, 4_000);
+// Claude typing a command into a terminal: the app marks that tab if it's out of sight.
+setTerminalRanListener((taskId, session, command) => broadcast({ event: "terminalRan", taskId, session, command }));
 
 // Completed tasks delete themselves after a week (checked hourly, and at start).
 const purge = () =>
@@ -307,6 +320,12 @@ async function handle(req: Request): Promise<unknown> {
       return readImage(task?.folderPath ?? homedir(), str(p, "path"));
     }
     // ── Ship ──
+    case "dev.stop": {
+      devServers.stop(str(p, "taskId"), Number(p.pid));
+      // Gone in a moment: look again soon, so the figure goes.
+      setTimeout(() => void devServers.refresh().then((c) => c && scheduleState()), 800);
+      return null;
+    }
     case "ship.status": {
       // The open task, read often by the app: its sidebar row follows along.
       const taskId = str(p, "taskId");
@@ -652,7 +671,7 @@ function snapshot(): Snapshot {
   return {
     projects: db.listProjects(),
     repos: db.listRepos(),
-    tasks: db.listTasks().map((t) => ({ ...t, ...tasks.copyState(t.id), git: gitSummary.gitSummary(t.id) })),
+    tasks: db.listTasks().map((t) => ({ ...t, ...tasks.copyState(t.id), git: gitSummary.gitSummary(t.id), devServers: devServers.devServers(t.id) })),
     chats: db.listChats().map((c) => {
       const background = chats.backgroundCount(c.id);
       const sent = chats.lastMessageAt(c.id);

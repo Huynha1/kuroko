@@ -65,6 +65,7 @@ const samplePreview = (): StatusLinePreview => ({
     { name: "vercel", status: "connected", error: null, scope: "plugin", target: null, tools: 9 },
   ],
   scripts: {},
+  dev: [{ pid: 1, ports: [5173], command: "node", terminal: { session: "sample", name: "Terminal" }, since: inMinutes(-12) }],
   git: {
     changes: {
       files: 4, additions: 128, deletions: 37,

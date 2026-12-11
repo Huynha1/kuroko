@@ -64,6 +64,7 @@ import { countChanges, editRows, type DiffRow } from "@/lib/diff";
 import { keepDraft, recallDraft } from "@/lib/composerDrafts";
 import { elapsedSince, useNow } from "@/lib/elapsed";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
+import { useOpenLink } from "@/lib/links";
 
 type ToolItem = Extract<Item, { kind: "tool" }>;
 
@@ -198,6 +199,28 @@ export function ChatView({
   // Where you'd scrolled to, when you come back from another task (until Kuroko restarts).
   const scrollKey = `${task.id}:${tabKey}`;
   const atBottom = useRef(SCROLLS.get(scrollKey)?.bottom ?? true);
+  // A long chat opens showing only its latest items (drawing every message of a long chat
+  // took seconds); earlier ones are added as you scroll up, and all of them for ⌘F.
+  const [from, setFrom] = useState(0);
+  const fromRef = useRef(0);
+  fromRef.current = from;
+  const windowedChat = useRef<string | null>(null);
+  if (chat && loaded && windowedChat.current !== chat.id) {
+    windowedChat.current = chat.id;
+    // Back where you'd scrolled up to, with as much shown as then; else the latest.
+    const saved = SCROLLS.get(scrollKey);
+    const start = Math.min(items.length, saved && !saved.bottom ? saved.from : Math.max(0, items.length - CHAT_WINDOW));
+    if (start !== from) setFrom(start);
+  }
+  /** Where the view was before earlier items were added above it: kept in place. */
+  const keepView = useRef<{ height: number; top: number } | null>(null);
+  const showEarlier = (all = false) => {
+    const el = scroller.current;
+    if (!fromRef.current) return;
+    if (el) keepView.current = { height: el.scrollHeight, top: el.scrollTop };
+    setFrom((f) => (all ? 0 : Math.max(0, f - CHAT_WINDOW)));
+  };
+  const shown = from > 0 ? items.slice(from) : items;
   const restored = useRef(false);
   const [showJump, setShowJump] = useState(false);
   // The message box floats over the bottom of the timeline (which scrolls under it,
@@ -283,7 +306,7 @@ export function ChatView({
     if (bottom || byUser) atBottom.current = bottom;
     else if (atBottom.current) el.scrollTop = el.scrollHeight; // moved by a resize: back down
     setShowJump(!atBottom.current);
-    if (restored.current) SCROLLS.set(scrollKey, { top: el.scrollTop, bottom: atBottom.current });
+    if (restored.current) SCROLLS.set(scrollKey, { top: el.scrollTop, bottom: atBottom.current, from: fromRef.current });
   };
   const jumpDown = () => {
     const el = scroller.current;
@@ -420,6 +443,28 @@ export function ChatView({
 
   // ⌘F: find in the conversation (a read-only one in the side panel is found from there).
   const [findOpen, closeFind, findNonce] = useFindRequest(readOnly ? null : `chat:${task.id}:${tabKey}`);
+  // Finding searches what's drawn: the whole conversation, then.
+  useEffect(() => {
+    if (findOpen) showEarlier(true);
+  }, [findOpen]); // eslint-disable-line react-hooks/exhaustive-deps
+  // Earlier items added above: the view stays on what it showed.
+  useLayoutEffect(() => {
+    const el = scroller.current;
+    const kept = keepView.current;
+    if (!el || !kept) return;
+    keepView.current = null;
+    el.scrollTop = kept.top + (el.scrollHeight - kept.height);
+  }, [from]);
+  // Scrolled near the top: the next earlier items come in.
+  const earlier = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const el = earlier.current;
+    const root = scroller.current;
+    if (!el || !root) return;
+    const io = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && showEarlier(), { root, rootMargin: "600px 0px 0px 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, [from > 0, loaded]); // eslint-disable-line react-hooks/exhaustive-deps
   // Jumping to a match is like scrolling up yourself: the chat stops following the bottom.
   const find = useDomFind(scroller, findOpen, () => {
     atBottom.current = false;
@@ -460,6 +505,13 @@ export function ChatView({
             atBottom.current = false;
             userScrolledAt.current = Date.now();
           }}
+          onReveal={(key) => {
+            const at = items.findIndex((i) => i.key === key);
+            const el = scroller.current;
+            if (at < 0 || at >= from) return;
+            if (el) keepView.current = { height: el.scrollHeight, top: el.scrollTop };
+            setFrom(at);
+          }}
         />
         <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]">
           {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
@@ -481,7 +533,16 @@ export function ChatView({
             <TaskPaths.Provider value={paths}>
             <SubagentContext.Provider value={subagents}>
             <div className="chat-items space-y-3">
-              {items.map((item) => (
+              {from > 0 && (
+                <button
+                  ref={earlier}
+                  onClick={() => showEarlier()}
+                  className="mx-auto block rounded-full px-3 py-1 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                >
+                  Show earlier messages
+                </button>
+              )}
+              {shown.map((item) => (
                 <TimelineItem
                   key={item.key}
                   chatId={chat?.id ?? ""}
@@ -1047,7 +1108,10 @@ function ToolCard({
 
 /** What a subagent's card needs from its chat: approvals waiting, and whether background work runs. */
 /** Each chat's scroll position (by task and chat tab), kept while Kuroko is open. */
-const SCROLLS = new Map<string, { top: number; bottom: boolean }>();
+const SCROLLS = new Map<string, { top: number; bottom: boolean; from: number }>();
+
+/** How many timeline items a chat shows at first, and adds each time you scroll to the top. */
+const CHAT_WINDOW = 60;
 
 export const SubagentContext = createContext<{
   waiting: ApprovalRequest[];
@@ -1483,6 +1547,8 @@ function Composer({
   onStop: () => void;
 }) {
   const ref = useRef<MarkdownEditorHandle>(null);
+  // Links in the box open as links do elsewhere: in the task's side panel (Settings → Browser).
+  const openLink = useOpenLink();
   // ↑ / ↓ through what you've sent, as in a terminal. `at`: how far back (null: your own draft,
   // kept in `saved` while you look back). Typing makes the recalled text your draft.
   const recall = useRef<{ at: number | null; saved: string; shown: string | null }>({ at: null, saved: "", shown: null });
@@ -1595,6 +1661,7 @@ function Composer({
           placeholder={placeholder}
           disabled={disabled}
           focusKey={autoFocus ? (chatId ?? null) : null}
+          onOpenLink={openLink}
           className="flex-1 [overflow-wrap:anywhere]"
           style={{ ...typing, zoom: 1 / zoom, maxHeight: 240 * zoom }}
           onKeyDown={(e, t) => {

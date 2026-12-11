@@ -5,7 +5,7 @@
 import { useSyncExternalStore } from "react";
 import type { PlanLimits, PortkeyBudget, PortkeyGateway } from "@/types";
 
-export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "portkey" | "portkeyKey" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp";
+export type BuiltinSegment = "context" | "fiveHour" | "weekly" | "portkey" | "portkeyKey" | "cost" | "tokens" | "cache" | "time" | "turns" | "branch" | "changes" | "prs" | "mcp" | "dev";
 /** A built-in figure, or one of your commands ("cmd:" and its id). */
 export type SegmentId = BuiltinSegment | `cmd:${string}`;
 
@@ -29,6 +29,7 @@ export const SEGMENTS: { id: BuiltinSegment; label: string; description: string 
   { id: "branch", label: "Branch", description: "The branch being worked on now, in each of the task's repos" },
   { id: "prs", label: "Pull requests", description: "The current branch's pull request and any others still open; click one to open it" },
   { id: "changes", label: "Changes", description: "Files changed in the task's repos, with lines added and removed" },
+  { id: "dev", label: "Dev server", description: "The task's dev servers (anything listening on a local port from its folder, in a terminal or the background): click to open one in the side panel, show its terminal, or stop it" },
   { id: "mcp", label: "MCP servers", description: "Whether this chat's MCP servers are working: names the one that's down or needs a login; click for /mcp" },
 ];
 
@@ -120,7 +121,7 @@ export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   visible: true,
   // The task's git state lives in the strip under the chat; Changes, Branch and Pull
   // requests can still be switched on here.
-  segments: ["context", "fiveHour", "weekly", "portkey", "portkeyKey", "cost", "tokens", "time", "mcp"],
+  segments: ["context", "dev", "fiveHour", "weekly", "portkey", "portkeyKey", "cost", "tokens", "time", "mcp"],
   contextFormat: "both",
   costFormat: "session",
   costWarn: 5,

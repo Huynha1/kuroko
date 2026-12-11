@@ -30,6 +30,9 @@ import { useTaskGit, type TaskChanges, type TaskGit } from "@/lib/taskChanges";
 import { useOpenLink } from "@/lib/links";
 import { usageWithPickedWindow } from "@/lib/contextWindows";
 import { GitBranch, GitPullRequest } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { devUrl, openDevServer, upFor, whereRuns } from "@/lib/devServers";
+import type { DevServer } from "@/types";
 import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PortkeyBudget, PullRequest, Task } from "@/types";
 
 /** Opens Settings at the status line section (handled in App.tsx). */
@@ -93,6 +96,8 @@ export function StatusLine({
           <Portkey sample={preview ? (preview.portkey ?? null) : undefined} />
         ) : id === "portkeyKey" ? (
           <PortkeyKey now={now} preview={!!preview} />
+        ) : id === "dev" ? (
+          <DevServers task={task} servers={preview ? (preview.dev ?? []) : (task.devServers ?? [])} onShowTerminal={onShowTerminal} preview={!!preview} />
         ) : (
           segment(id, usageWithPickedWindow(chat) ?? freshUsage(chat.model), limits, task, settings, now, git)
         ),
@@ -670,6 +675,68 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
 }
 
 /** The Portkey key badge: the gateway in use and its key's days left (lib/keyBadge.ts); a click opens Settings → Gateway. */
+/**
+ * The task's dev servers ("● Dev :7936"): a click lists them, each to open in the side panel,
+ * and to show its terminal or (one Claude started in the background) stop it.
+ */
+function DevServers({ task, servers, onShowTerminal, preview }: { task: Task; servers: DevServer[]; onShowTerminal?: (session: string) => void; preview: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!servers.length) return null;
+  const ports = servers.flatMap((s) => s.ports);
+  const label = (
+    <span className="flex items-center gap-1.5 text-emerald-400">
+      <span className="size-1.5 rounded-full bg-emerald-400" />
+      Dev {ports.map((p) => `:${p}`).join(" ")}
+    </span>
+  );
+  if (preview) return <span data-tip="A dev server running in this task: click to open it, show its terminal or stop it.">{label}</span>;
+  return (
+    <Popover open={open} onOpenChange={(o) => (setOpen(o), setError(null))}>
+      <PopoverTrigger asChild>
+        <span role="button" data-tip={`${servers.map((s) => `${s.ports.map(devUrl).join(", ")}: ${s.command}, ${whereRuns(s)}, up ${upFor(s)}`).join("\n")}\n\nClick to open, show its terminal or stop it.`}>
+          {label}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-80 p-1.5 text-xs">
+        {servers.map((s) => (
+          <div key={s.pid} className="flex items-center gap-2 rounded-md px-2 py-1.5">
+            <span className="size-1.5 shrink-0 rounded-full bg-emerald-400" />
+            <div className="min-w-0 flex-1">
+              <div className="flex flex-wrap gap-x-2 font-mono">
+                {s.ports.map((p) => (
+                  <button key={p} onClick={() => (openDevServer(task.id, p), setOpen(false))} className="text-sky-400 hover:underline" title="Open it in the side panel">
+                    localhost:{p}
+                  </button>
+                ))}
+              </div>
+              <div className="truncate text-muted-foreground">
+                {s.command} · {s.terminal ? s.terminal.name : "background"} · up {upFor(s)}
+              </div>
+            </div>
+            {s.terminal ? (
+              onShowTerminal && (
+                <button onClick={() => (onShowTerminal(s.terminal!.session), setOpen(false))} className="shrink-0 rounded px-2 py-1 text-muted-foreground hover:bg-muted hover:text-foreground">
+                  Show terminal
+                </button>
+              )
+            ) : (
+              <button
+                onClick={() => void daemon.stopDevServer(task.id, s.pid).then(() => setOpen(false), (err) => setError(errorText(err)))}
+                className="shrink-0 rounded px-2 py-1 text-muted-foreground hover:bg-red-500/15 hover:text-red-400"
+                title="Stop it (as Ctrl-C would)"
+              >
+                Stop
+              </button>
+            )}
+          </div>
+        ))}
+        {error && <p className="px-2 py-1 text-red-400">{error}</p>}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
 function PortkeyKey({ now, preview }: { now: number; preview: boolean }) {
   const { list } = usePortkeyGateways();
   const budget = usePortkeyBudget();
@@ -748,11 +815,14 @@ export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; cha
   if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
   if (id === "portkey") return preview.portkey ? <Portkey sample={preview.portkey} /> : null;
   if (id === "portkeyKey") return <PortkeyKey now={now} preview />;
+  if (id === "dev") return <DevServers task={task} servers={preview.dev ?? []} preview />;
   return <>{segment(id, chat.usage, preview.limits, task, settings, now, preview.git)}</>;
 }
 
 export interface StatusLinePreview {
   limits: PlanLimits;
+  /** Sample dev servers. */
+  dev?: DevServer[];
   /** A sample Portkey budget (shown in Settings even without Portkey). */
   portkey?: PortkeyBudget | null;
   mcp: McpServer[];

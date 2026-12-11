@@ -40,8 +40,11 @@ export function ChatMinimap({
   turns,
   scroller,
   onUserScroll,
+  onReveal,
 }: {
   turns: MinimapTurn[];
+  /** A turn not drawn yet (a long chat shows its latest part first): draw it, to go to it. */
+  onReveal?: (key: string) => void;
   scroller: RefObject<HTMLDivElement | null>;
   /** The rail moved the chat as the user asked (so it doesn't snap back to the bottom). */
   onUserScroll?: () => void;
@@ -121,9 +124,15 @@ export function ChatMinimap({
     if (!r || r.height <= 0) return null;
     return Math.max(0, Math.min(n - 1, Math.round(((clientY - r.top) / r.height) * (n - 1))));
   };
-  const go = (i: number) => {
+  const go = (i: number, again = true) => {
     const el = scroller.current;
     const target = turns[i] && elementOf(turns[i].key);
+    if (el && turns[i] && !target && again && onReveal) {
+      onReveal(turns[i].key);
+      // Once it's drawn (and the view kept in place), go to it.
+      requestAnimationFrame(() => requestAnimationFrame(() => go(i, false)));
+      return;
+    }
     if (!el || !target) return;
     const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - LAND_OFFSET;
     onUserScroll?.();

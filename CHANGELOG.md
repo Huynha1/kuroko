@@ -7,6 +7,17 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.39 (2026-12-11)
+
+- Dev servers are shown wherever they run: Kuroko spots anything listening on a local port from a task's folder, whether Claude started it in the background or in a terminal, or you did. The sidebar shows a green "● localhost:5173" line under the task (click to open it in the side panel), and the status line a "● Dev :5173" figure: click it to open the page, show the terminal it runs in, or stop one running in the background.
+- When Claude types a command into a terminal you can't see (another tab, or the terminals hidden), its tab gets a blue dot until you look, and so does the Show terminals button.
+
+- A task with a background command still running (a dev server, a watcher) no longer shows as working for good once Claude has replied, which also hid the unread mark. Only background subagents keep a task working; commands keep their own line under the task. A reply is now marked unread in the sidebar even while subagents carry on.
+
+- Links you type or paste in the message box are clickable: a click opens the link in the task's side panel (⌘-click in the background), and right-click offers Open in Kuroko, Open in default browser and Copy link. Dragging across one still selects text.
+
+- Long chats open faster: only the latest part is drawn at first, and earlier messages come in as you scroll up (or all at once for ⌘F; the turn rail jumps to older turns too). Claude Code's large start-up messages are also no longer sent to the app in full, so there's less to load.
+
 ## v0.1.38 (2026-12-11)
 
 - Each task in the sidebar shows what it still has to do in git, in amber under its name: files to commit, commits to push, or commits behind its base branch (rebase). Kept up to date in the background for every task (local git each minute, GitHub every 15 minutes), and hidden while Claude is working on it.
