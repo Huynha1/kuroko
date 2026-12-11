@@ -76,18 +76,24 @@ async function ghState(): Promise<GhState> {
 }
 
 async function pullRequest(cwd: string, branch: string): Promise<PullRequest | null> {
+  return (await pullRequestWithHead(cwd, branch))?.pr ?? null;
+}
+
+/** A branch's pull request, and the commit it was last at (its head when merged). */
+async function pullRequestWithHead(cwd: string, branch: string): Promise<{ pr: PullRequest; head: string } | null> {
   try {
-    const list = JSON.parse(await gh(cwd, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,isDraft,title")) as {
+    const list = JSON.parse(await gh(cwd, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,isDraft,title,headRefOid")) as {
       number: number;
       url: string;
       state: string;
       isDraft: boolean;
       title: string;
+      headRefOid?: string;
     }[];
     const pr = list[0];
     if (!pr) return null;
     const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
-    return { number: pr.number, url: pr.url, state, title: pr.title, branch };
+    return { pr: { number: pr.number, url: pr.url, state, title: pr.title, branch }, head: pr.headRefOid ?? "" };
   } catch {
     return null; // not a GitHub repo, offline, …: no PR shown
   }
@@ -103,6 +109,13 @@ async function fetchBase(cwd: string, base: string) {
 }
 
 // ── Status ──────────────────────────────────────────────────────────────────
+
+/**
+ * Per working copy, the commit whose pull request was merged (from the last full read).
+ * While the branch is still at it, the base's new commits are that merge (a merge commit,
+ * or the squashed copy of this work), not something to rebase onto: "behind" stays 0.
+ */
+const mergedAt = new Map<string, string>();
 
 /**
  * Each repo of the task: its branch, changes, what's pushed, and its PR. Without
@@ -157,6 +170,16 @@ async function repoStatus(task: Task, r: TaskRepo, withPr: boolean): Promise<Shi
     const base = await baseRef(wt, r.baseBranch);
     const from = await git(wt, "merge-base", "HEAD", base).catch(() => "");
     if (base.startsWith("origin/")) out.behind = Number(await git(wt, "rev-list", "--count", `HEAD..${base}`).catch(() => "0")) || 0;
+    // Already merged: nothing to catch up on. Either the base contains this very commit (a
+    // merge commit; only for a branch pushed to its own branch, as a fresh branch with no
+    // commits yet is in the base too and should catch up), or its pull request was merged
+    // from it (a squash or rebase merge).
+    const headSha = out.behind ? await git(wt, "rev-parse", "HEAD").catch(() => "") : "";
+    if (out.behind && headSha) {
+      const ownBranch = !!out.upstream && out.upstream !== base;
+      const contained = ownBranch && (await git(wt, "merge-base", "--is-ancestor", "HEAD", base).then(() => true, () => false));
+      if (contained || mergedAt.get(wt) === headSha) out.behind = 0;
+    }
     if (from) {
       out.commits = Number(await git(wt, "rev-list", "--count", `${from}..HEAD`)) || 0;
       const stat = await git(wt, "diff", "--shortstat", from);
@@ -168,8 +191,14 @@ async function repoStatus(task: Task, r: TaskRepo, withPr: boolean): Promise<Shi
     out.remote = (await git(wt, "remote", "get-url", "origin").catch(() => "")) || null;
     // Commits on no remote branch: pushed to the task's branch or straight to main both count.
     out.unpushed = Number(await git(wt, "rev-list", "--count", "HEAD", "--not", "--remotes").catch(() => "0")) || 0;
-    if (out.branch) {
-      if (withPr && out.remote) out.pr = await pullRequest(wt, out.branch);
+    if (out.branch && withPr && out.remote) {
+      const found = await pullRequestWithHead(wt, out.branch);
+      out.pr = found?.pr ?? null;
+      const sha = headSha || (await git(wt, "rev-parse", "HEAD").catch(() => ""));
+      if (found?.pr.state === "merged" && sha && found.head === sha) {
+        mergedAt.set(wt, sha);
+        out.behind = 0;
+      } else mergedAt.delete(wt);
     }
     // Earlier branches' pull requests too (a chat may have opened several in turn).
     if (withPr && out.remote) {

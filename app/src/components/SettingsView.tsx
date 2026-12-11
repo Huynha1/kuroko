@@ -12,6 +12,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { setStatusLine, useStatusLine } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
 import { LINK_TARGETS, setLinkTarget, useLinkTarget, type LinkTarget } from "@/lib/links";
+import { BROWSER_SLEEPS, setBrowserSleep, useBrowserSleep, type BrowserSleep } from "@/lib/browserPark";
 import { usePickerModels } from "@/lib/modelList";
 import { ModelSettings, gatewayIdOf } from "@/components/ModelSettings";
 import { daemon, errorText } from "@/lib/daemon";
@@ -90,6 +91,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
       ["⌘J", "Hide or show terminals (opens one at the bottom if there's none)"],
       ["⌘;", "Open or close the side panel (in it, ⌘T opens another of the tab showing, ⌘W closes one (with none left, the panel), ⌘⇧[ ⌘⇧] move between them, ⌘⇧↩ full screen)"],
       ["⌘⇧;", "Side chat in the side panel (again: close it)"],
+      ["Double-click", "On the side panel's tab bar, away from the tabs: close the panel"],
       ["⌘⇧G", "Changes in the side panel (again: close it)"],
       ["⌘⇧F", "Files in the side panel (again: close it)"],
       ["⌘⇧N", "Notes in the side panel (again: close it)"],
@@ -596,6 +598,7 @@ function NotificationsSection() {
 
 function BrowserSection() {
   const target = useLinkTarget();
+  const sleep = useBrowserSleep();
   return (
     <>
       <SectionTitle title="Browser" description="The browser tabs inside a task." />
@@ -609,6 +612,18 @@ function BrowserSection() {
           A page that's already open in the task is switched to rather than opened twice. ⌘-click opens it in the background.
           In a terminal, links need ⌘-click (hold ⌘ to see them), so a plain click can still select text. Right-click a link
           in a chat to open it in your default browser or copy it.
+        </p>
+      </div>
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Other tasks' pages</h3>
+      <div className="mb-6 divide-y rounded-lg border text-sm">
+        <ChoiceRow<BrowserSleep> label="Sleep after" value={sleep} options={BROWSER_SLEEPS} onChange={setBrowserSleep} />
+        <p className="px-3 py-2.5 text-xs leading-relaxed text-muted-foreground">
+          When you switch to another task, its browser tabs stay loaded in the background, so coming back finds each page as
+          you left it.{" "}
+          {sleep === "never"
+            ? "They're kept until Kuroko quits, which uses more memory with many tabs open."
+            : "One you haven't come back to in that time sleeps to free memory, and loads again when you return."}{" "}
+          Closing a tab or deleting its task closes its page at once.
         </p>
       </div>
       <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Favourites</h3>

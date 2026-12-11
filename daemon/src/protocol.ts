@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 59;
+export const PROTOCOL_VERSION = 60;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -129,6 +129,8 @@ export interface Task {
   copyWork?: "freeing" | "restoring" | null;
   /** Why the last of that failed, if it did (snapshot only). */
   copyError?: string | null;
+  /** What's left to do in git, for the sidebar (snapshot only; read in the background). */
+  git?: TaskGitSummary | null;
   icon: string | null;
   color: string | null;
   createdAt: string;
@@ -566,6 +568,14 @@ export interface ShipRepo {
   /** The pull requests of every branch the task has worked on in this repo (the current one too). */
   prs: PullRequest[];
   error: string | null;
+}
+
+/** A task's repos at a glance: files not committed, commits not pushed, commits behind its base. */
+export interface TaskGitSummary {
+  uncommitted: number;
+  unpushed: number;
+  behind: number;
+  base: string;
 }
 
 export interface ShipStatus {

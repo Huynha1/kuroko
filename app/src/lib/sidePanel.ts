@@ -7,6 +7,7 @@
 import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
+import { closeBrowserTab } from "@/lib/browserPark";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
@@ -240,6 +241,7 @@ export function closeSideTab(taskId: string, id: string) {
   const i = p.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
   if (p.tabs[i].kind === "chat") endSideChat(id);
+  if (p.tabs[i].kind === "browser") closeBrowserTab(`${taskId}:${id}`);
   const tabs = p.tabs.filter((t) => t.id !== id);
   const active = p.active === id ? (tabs[Math.min(i, tabs.length - 1)]?.id ?? null) : p.active;
   // The last one closed: the panel stays, showing what it can open.

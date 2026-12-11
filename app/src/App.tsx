@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { closeTaskBrowsers } from "@/lib/browserPark";
 import { usePanelRef } from "react-resizable-panels";
 import { MessageSquarePlus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -76,6 +77,14 @@ export default function App() {
   const projects = useOrderedProjects(unordered);
   // A chat that replies while you're elsewhere is marked unread, with a chime.
   useUnreadWatcher(chats);
+  // A deleted task's browser pages (kept hidden while you're elsewhere) close at once.
+  const knownTasks = useRef<Set<string> | null>(null);
+  useEffect(() => {
+    if (connection !== "connected") return;
+    const now = new Set(tasks.map((t) => t.id));
+    for (const id of knownTasks.current ?? []) if (!now.has(id)) closeTaskBrowsers(id);
+    knownTasks.current = now;
+  }, [tasks, connection]);
   // What's open survives reloading the interface (⌘⇧R) and restarting the app.
   const [selection, setSelection] = useState<Selection>(loadSelection);
   useEffect(() => {

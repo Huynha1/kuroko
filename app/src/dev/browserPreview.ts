@@ -98,6 +98,9 @@ tasks[0].label = "blocked";
 tasks[0].urgent = true;
 tasks[1].label = "in-progress";
 tasks[2].label = "in-review";
+// What's left to do in git, shown under the task in the sidebar.
+tasks[2].git = { uncommitted: 0, unpushed: 2, behind: 1, base: "main" };
+tasks[3].git = { uncommitted: 3, unpushed: 0, behind: 0, base: "main" };
 tasks[3].label = "done";
 
 // Chats: the first task's main chat has a sample conversation, ending on an approval.

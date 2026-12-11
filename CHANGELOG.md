@@ -7,6 +7,13 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.38 (2026-12-11)
+
+- Each task in the sidebar shows what it still has to do in git, in amber under its name: files to commit, commits to push, or commits behind its base branch (rebase). Kept up to date in the background for every task (local git each minute, GitHub every 15 minutes), and hidden while Claude is working on it.
+- Double-click the empty part of the side panel's tab bar to close the panel.
+- Browser tabs no longer reload when you switch to another task and back: the page is kept, hidden, as you left it (scroll, form input, logins mid-flow). One you haven't come back to for 15 minutes sleeps to free memory and loads again when you return; Settings → Browser → "Sleep after" changes the time (5 minutes to 4 hours, or never). Closing a tab, or deleting its task, still closes its page at once.
+- A branch whose pull request was merged no longer shows "1 commit behind" with a Rebase button: the base's new commit is the merge itself (a merge commit or the squashed copy of your work), so there's nothing to catch up on.
+
 ## v0.1.37 (2026-12-10)
 
 - Links in your own messages are now clickable, like those in Claude's replies: click to open, ⌘-click to open in the background, right-click to open in your browser or copy the link.

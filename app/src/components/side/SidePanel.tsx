@@ -219,7 +219,15 @@ export function SidePanel({
       )}>
       {/* The tab bar, like a pane's. */}
       {/* With no tabs (the list showing), the bar carries the selected line itself (index.css). */}
-      <div ref={bar} className={cn("relative flex h-8 shrink-0 items-stretch border-b bg-sidebar", panel.tabs.length === 0 && "side-bar-empty")}>
+      <div
+        ref={bar}
+        className={cn("relative flex h-8 shrink-0 items-stretch border-b bg-sidebar", panel.tabs.length === 0 && "side-bar-empty")}
+        // Double-click the bar's empty part (not a tab or a button): closes the panel.
+        onDoubleClick={(e) => {
+          if ((e.target as Element).closest("[data-side-tab], button, a, input")) return;
+          setPanelOpen(task.id, false);
+        }}
+      >
         <div ref={strip} className="relative flex min-w-0 flex-initial items-stretch overflow-hidden">
           {/* Where a dragged tab would go. */}
           {reorder && <span className="pointer-events-none absolute inset-y-1 z-10 w-0.5 -translate-x-1/2 rounded-full bg-sky-500" style={{ left: Math.max(1, reorder.x) }} />}
@@ -260,7 +268,7 @@ export function SidePanel({
               <Maximize2 className="size-3.5" />
             </button>
           )}
-          <button className={TOOLBAR_BUTTON} title="Close the side panel (⌘;)" onClick={() => setPanelOpen(task.id, false)}>
+          <button className={TOOLBAR_BUTTON} title="Close the side panel (⌘;, or double-click the tab bar's empty part)" onClick={() => setPanelOpen(task.id, false)}>
             <PanelRightClose className="size-3.5" />
           </button>
         </div>

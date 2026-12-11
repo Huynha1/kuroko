@@ -22,6 +22,7 @@ import * as docs from "./docs.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
+import * as gitSummary from "./gitSummary.ts";
 import * as storage from "./storage.ts";
 import * as usageStats from "./usageStats.ts";
 import { setUseRepo } from "./repoTools.ts";
@@ -79,6 +80,15 @@ setInterval(() => {
     .then((changed) => changed && broadcast({ event: "state", snapshot: snapshot() }))
     .catch((err) => console.error("[branches]", err));
 }, 10_000);
+
+// Every task's git state for its sidebar row (pushed, behind…): a minute after start, then each minute.
+const refreshGit = () =>
+  void gitSummary
+    .refreshAll()
+    .then((changed) => changed && scheduleState())
+    .catch((err) => console.error("[git summary]", err));
+setTimeout(refreshGit, 20_000);
+setInterval(refreshGit, 60_000);
 
 // Completed tasks delete themselves after a week (checked hourly, and at start).
 const purge = () =>
@@ -297,8 +307,14 @@ async function handle(req: Request): Promise<unknown> {
       return readImage(task?.folderPath ?? homedir(), str(p, "path"));
     }
     // ── Ship ──
-    case "ship.status":
-      return ship.status(str(p, "taskId"), p.prs !== false);
+    case "ship.status": {
+      // The open task, read often by the app: its sidebar row follows along.
+      const taskId = str(p, "taskId");
+      const full = p.prs !== false;
+      const status = await ship.status(taskId, full);
+      if (gitSummary.record(taskId, status, full)) scheduleState();
+      return status;
+    }
     case "editor.open":
       await workspace.openInEditor(
         typeof p.repoId === "string" && p.repoId
@@ -636,7 +652,7 @@ function snapshot(): Snapshot {
   return {
     projects: db.listProjects(),
     repos: db.listRepos(),
-    tasks: db.listTasks().map((t) => ({ ...t, ...tasks.copyState(t.id) })),
+    tasks: db.listTasks().map((t) => ({ ...t, ...tasks.copyState(t.id), git: gitSummary.gitSummary(t.id) })),
     chats: db.listChats().map((c) => {
       const background = chats.backgroundCount(c.id);
       const sent = chats.lastMessageAt(c.id);

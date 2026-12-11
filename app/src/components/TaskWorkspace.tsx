@@ -33,6 +33,7 @@ import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView } from "@/components/BrowserView";
+import { closeBrowserTab } from "@/lib/browserPark";
 import { daemon, errorText } from "@/lib/daemon";
 import { invoke } from "@tauri-apps/api/core";
 import { cn } from "@/lib/utils";
@@ -442,6 +443,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     [taskChats, openChatKeys],
   );
   const knownSessions = useRef<Set<string> | null>(null);
+  const knownBrowsers = useRef<{ task: string; tabs: Set<string> } | null>(null);
   const [terminalsHidden, setTerminalsHidden] = useState(() => areTerminalsHidden(initialModel as Model));
   /** The pane given the whole workspace (double-click a tab, ⌘⇧↩), and how many panes it hides. */
   const [focusMode, setFocusMode] = useState<{ id: string; hidden: number } | null>(() => {
@@ -963,6 +965,10 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         if (c.sessionId) void daemon.closeChat(c.id).catch(() => {});
         else void daemon.removeChat(c.id).catch(() => {});
       }
+      // A closed browser tab's page closes now (one only off screen is kept a while).
+      const browsers = browserTabs(model, task.id);
+      if (knownBrowsers.current?.task === task.id) for (const b of knownBrowsers.current.tabs) if (!browsers.has(b)) closeBrowserTab(b);
+      knownBrowsers.current = { task: task.id, tabs: browsers };
       const now = terminalSessions(model);
       const side = sideSessions(task.id);
       for (const s of knownSessions.current ?? []) if (!now.has(s) && !side.has(s)) releaseTerminal(s);
@@ -1000,6 +1006,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     knownSessions.current = null;
     const ws = workspaceRef.current;
     if (ws) knownSessions.current = terminalSessions(ws.getModel());
+    knownBrowsers.current = ws ? { task: task.id, tabs: browserTabs(ws.getModel(), task.id) } : null;
     // Saved layouts can have an open pane still marked collapsible (see onModelChanged).
     if (ws) for (const t of allTabsets(ws.getModel().root)) if (t.collapsible && !t.collapsed) ws.updateTabset(t.id, { collapsible: false });
   }, [task.id, workspaceRef]);
@@ -1847,6 +1854,12 @@ function ChatTabTitle({
       {title}
     </span>
   );
+}
+
+/** Every browser tab in a layout (floating ones too), as its page's tab key (`taskId:tabId`). */
+function browserTabs(model: Model, taskId: string): Set<string> {
+  const tabs = [...allTabs(model.root), ...(model.floating ?? []).flatMap((f) => f.tabs)];
+  return new Set(tabs.filter((t) => t.data.kind === "browser").map((t) => `${taskId}:${t.id}`));
 }
 
 /** The tab keys of every chat tab in a layout ("main" for the first chat). */

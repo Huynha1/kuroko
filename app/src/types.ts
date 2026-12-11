@@ -58,6 +58,8 @@ export interface Task {
   copyWork?: "freeing" | "restoring" | null;
   /** Why the last of that failed, if it did. */
   copyError?: string | null;
+  /** What's left to do in git, for the sidebar (read in the background). */
+  git?: TaskGitSummary | null;
   icon: string | null;
   color: string | null;
   createdAt: string;
@@ -372,6 +374,14 @@ export type DaemonEvent =
 // ── Repos' git state and pull requests (mirrors daemon/src/protocol.ts) ──
 
 export type GhState = "ready" | "missing" | "logged-out";
+/** A task's repos at a glance: files not committed, commits not pushed, commits behind its base. */
+export interface TaskGitSummary {
+  uncommitted: number;
+  unpushed: number;
+  behind: number;
+  base: string;
+}
+
 export interface PullRequest {
   number: number;
   url: string;

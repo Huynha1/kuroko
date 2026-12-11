@@ -427,6 +427,7 @@ export function Sidebar({
             {done && <span className="mt-0.5 block text-[11px] text-muted-foreground">{deletesIn(task.completedAt!)}</span>}
             {task.status === "running" && <WorkingFor chats={chats.filter((c) => c.taskId === task.id)} />}
             {task.status === "queued" && <span className="mt-0.5 block text-[11px] text-muted-foreground">Waiting for a free slot</span>}
+            {!done && task.status !== "running" && task.status !== "queued" && <GitTodo task={task} />}
             {/* The task's repos aren't listed here (long names made every row two or three lines
                 tall): its header has them, and so does this row's tooltip. */}
             {task.label && (
@@ -945,6 +946,31 @@ function RepliedAgo({ chats }: { chats: Chat[] }) {
 }
 
 /** "Working for 3m": since the task's first chat still working started. */
+/**
+ * What the task still has to do in git: files to commit, commits to push, commits behind
+ * its base (rebase). Read in the background for every task; nothing shown once all's done.
+ */
+function GitTodo({ task }: { task: Task }) {
+  const g = task.git;
+  if (!g) return null;
+  const parts = [
+    g.uncommitted > 0 && `${g.uncommitted} file${g.uncommitted === 1 ? "" : "s"} to commit`,
+    g.unpushed > 0 && `↑ ${g.unpushed} to push`,
+    g.behind > 0 && `↓ ${g.behind} behind ${g.base}`,
+  ].filter((p): p is string => !!p);
+  if (!parts.length) return null;
+  const tip = [
+    g.uncommitted > 0 && `${g.uncommitted} changed file${g.uncommitted === 1 ? "" : "s"} not committed yet.`,
+    g.unpushed > 0 && `${g.unpushed} commit${g.unpushed === 1 ? "" : "s"} not pushed to GitHub.`,
+    g.behind > 0 && `${g.base} has ${g.behind} commit${g.behind === 1 ? "" : "s"} this branch doesn't: rebase before the pull request.`,
+  ].filter(Boolean).join("\n");
+  return (
+    <span title={tip} className="mt-0.5 block truncate text-[11px] text-amber-400/90">
+      {parts.join(" · ")}
+    </span>
+  );
+}
+
 function WorkingFor({ chats }: { chats: Chat[] }) {
   const starts = chats.map(chatWorkingSince).filter((t): t is number => t != null);
   const since = starts.length ? Math.min(...starts) : null;

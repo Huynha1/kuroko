@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
 import { bare, inlineCompletion, localSuggestions, recordTitle, recordVisit, type Suggestion } from "@/lib/browserHistory";
 import { daemon } from "@/lib/daemon";
+import { parkBrowser, unparkBrowser } from "@/lib/browserPark";
 import { SiteIcon } from "@/components/SiteIcon";
 import { hostOf, isFavorite, toggleFavorite, useFavorites, type Favorite } from "@/lib/favorites";
 import { cn } from "@/lib/utils";
@@ -288,8 +289,34 @@ export function BrowserView({
   }, [pageZoom]);
 
   // ── Native webview: created once there's a page, closed with the tab ───────
+  // Set while the tab itself goes (another task shown, the side panel closed), as opposed
+  // to the page being re-created (phone view): its page is then kept for a while, hidden.
+  // Declared before the page's effect so its cleanup runs first.
+  const leaving = useRef(false);
+  /** The page was kept from before: already loaded, so the dev-server check doesn't reload it. */
+  const keptPage = useRef(false);
+  useEffect(() => {
+    leaving.current = false;
+    return () => {
+      leaving.current = true;
+    };
+  }, []);
   useEffect(() => {
     if (!isNative() || !hasPage) return;
+    const kept = unparkBrowser(browserId, mobile);
+    if (kept) {
+      instance.current = kept;
+      opened.current = true;
+      keptPage.current = true;
+      liveViews.add(kept);
+      if (zoomRef.current !== 1) void invoke("browser_set_zoom", { id: kept, scale: zoomRef.current }).catch(() => {});
+      return () => {
+        opened.current = false;
+        liveViews.delete(kept);
+        if (leaving.current) parkBrowser(browserId, kept, mobile);
+        else void invoke("browser_close", { id: kept }).catch(() => {});
+      };
+    }
     let closed = false;
     const id = `${browserId}-${Math.random().toString(36).slice(2, 8)}`;
     instance.current = id;
@@ -314,9 +341,12 @@ export function BrowserView({
       })
       .catch((err) => console.error("[browser] open failed", err));
     return () => {
+      const wasOpen = opened.current;
       closed = true;
       opened.current = false;
       liveViews.delete(id);
+      // The tab went off screen: keep the page, hidden, to come back to.
+      if (leaving.current && wasOpen) return parkBrowser(browserId, id, mobile);
       // Close it, and hide anything no mounted tab owns (in case a close failed).
       void invoke("browser_close", { id }).catch(() => {});
       void invoke("browser_keep_only", { ids: [...liveViews] }).catch(() => {});
@@ -465,11 +495,15 @@ export function BrowserView({
       try {
         await fetch(target, { mode: "no-cors", cache: "no-store", signal: ctrl.signal });
         if (cancelled) return;
-        // It just came up: load it (the webview may have shown an error page).
-        if (live.current.reach !== "up" && isNative()) void invoke("browser_navigate", { id: instance.current, url: target }).catch(() => {});
+        // It just came up: load it (the webview may have shown an error page). A page kept
+        // from before is already loaded: left as it was.
+        const kept = keptPage.current;
+        keptPage.current = false;
+        if (live.current.reach !== "up" && isNative() && !kept) void invoke("browser_navigate", { id: instance.current, url: target }).catch(() => {});
         setReach("up");
       } catch {
         if (cancelled) return;
+        keptPage.current = false;
         setReach("down");
         timer = setTimeout(check, 2000);
       } finally {
