@@ -1655,8 +1655,9 @@ function Composer({
             if (t) applyFormat(t, f);
           }} />}
         <PendingFiles files={files} onRemove={onRemoveFile} />
-        {/* The text, full width. */}
-        <div className="flex px-1.5 pt-1.5">
+        {/* The text, full width, with a gap below it: long text scrolls inside the box, and its
+            cut-off edge sat right on the buttons. */}
+        <div className="flex px-1.5 pt-1.5 pb-2">
         {/* Markdown shows formatted as you type (MarkdownEditor). It grows with the text and
             scrolls past about 15 lines. WebKit lays text editing out wrongly under CSS zoom,
             so this part cancels the box's zoom and scales its text and spacing directly. */}

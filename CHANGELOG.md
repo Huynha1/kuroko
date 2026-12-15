@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.46 (2026-12-15)
+
+- The message box keeps a gap between your text and its buttons. Long text, scrolled inside the box, ran right up to the paper clip.
+
+- A task's label pill in the sidebar no longer shows an arrow: it looks as it did before v0.1.45. Clicking it still opens the list of labels, and it still brightens under the pointer.
+
+- For finding a slow task: each terminal logs how long it took to open and how much it received in its first 20 seconds (numbers only). Right-click → Inspect Element now opens Safari's Web Inspector in Kuroko, to record what the window is busy with.
+
 ## v0.1.45 (2026-12-15)
 
 - A task's label is quicker to change: click its pill in the sidebar (In progress, Done…) for the list of labels. The pill shows a small arrow to say so. The right-click menu's Label item now shows the task's current label beside it.

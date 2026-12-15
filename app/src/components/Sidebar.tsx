@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronDown, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -481,11 +481,9 @@ export function Sidebar({
                     title="Change label"
                     onClick={(e) => e.stopPropagation()}
                     onKeyDown={(e) => e.stopPropagation()}
-                    className="group/label inline-flex cursor-pointer rounded transition-[filter] hover:brightness-125"
+                    className="inline-flex cursor-pointer rounded transition-[filter] hover:brightness-125"
                   >
-                    <LabelPill label={task.label} className="gap-0.5">
-                      <ChevronDown className="-mr-0.5 size-2.5 opacity-60 group-hover/label:opacity-100" />
-                    </LabelPill>
+                    <LabelPill label={task.label} />
                   </span>
                 </LabelQuickPicker>
               </span>
