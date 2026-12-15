@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronDown, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -474,7 +474,20 @@ export function Sidebar({
                 tall): its header has them, and so does this row's tooltip. */}
             {task.label && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                <LabelPill label={task.label} />
+                {/* Click the pill to change the label (a span: it sits inside the row's button). */}
+                <LabelQuickPicker task={task} onError={onError}>
+                  <span
+                    role="button"
+                    title="Change label"
+                    onClick={(e) => e.stopPropagation()}
+                    onKeyDown={(e) => e.stopPropagation()}
+                    className="group/label inline-flex cursor-pointer rounded transition-[filter] hover:brightness-125"
+                  >
+                    <LabelPill label={task.label} className="gap-0.5">
+                      <ChevronDown className="-mr-0.5 size-2.5 opacity-60 group-hover/label:opacity-100" />
+                    </LabelPill>
+                  </span>
+                </LabelQuickPicker>
               </span>
             )}
           </span>

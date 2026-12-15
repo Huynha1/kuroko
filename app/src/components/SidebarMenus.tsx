@@ -62,8 +62,19 @@ export function TaskMenu({
           {task.urgent ? "Unmark urgent" : "Mark as urgent"}
         </ContextMenuItem>
         <ContextMenuSub>
-          <ContextMenuSubTrigger>
+          {/* The current label beside it, so it's plain what the task has (and that this changes it). */}
+          <ContextMenuSubTrigger className="[&>svg:last-child]:ml-1">
             <Tag /> Label
+            <span className="ml-auto flex items-center gap-1.5 text-xs text-muted-foreground">
+              {task.label ? (
+                <>
+                  <span className={cn("size-2 rounded-full", LABELS[task.label].dot)} />
+                  {LABELS[task.label].text}
+                </>
+              ) : (
+                "None"
+              )}
+            </span>
           </ContextMenuSubTrigger>
           <ContextMenuSubContent className="w-44">
             <ContextMenuRadioGroup

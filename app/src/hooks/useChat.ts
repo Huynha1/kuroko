@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { perfLog, since } from "@/lib/perfLog";
 import { daemon, errorText } from "@/lib/daemon";
+import { fetchHistory, type HistoryTimings } from "@/lib/chatHistory";
 import type { Chat, ChatEntry, DaemonEvent } from "@/types";
 
 /** Output still being written: one content block of the agent's current message. */
@@ -20,7 +21,6 @@ export interface LiveBlock {
  * reconnect) is fetched again.
  */
 /** About how much of a chat's history comes in one answer from the daemon. */
-const HISTORY_PIECE = 256_000;
 
 export function useChat(taskId: string, tabKey: string) {
   const [chat, setChat] = useState<Chat | null>(null);
@@ -65,36 +65,22 @@ export function useChat(taskId: string, tabKey: string) {
   current.current = chatId;
 
   /**
-   * Fetches everything after what we have, in pieces of about HISTORY_PIECE bytes with the
-   * window free to draw between them, then adds it all at once. One large answer (a long chat,
-   * ~4 MB) froze the window for over a minute while it took it in.
+   * Fetches everything after what we have, in pieces (see lib/chatHistory.ts), then adds it
+   * all at once.
    */
   const catchUp = useCallback(
     async (id: string) => {
       const o = lastSeq.current === 0 ? opening.current : null;
-      const got: ChatEntry[] = [];
-      let after = lastSeq.current;
-      let pieces = 0;
-      let slowest = 0;
-      let slowestSize = "";
+      const timings: HistoryTimings = { pieces: 0, slowest: 0, slowestSize: "" };
+      let fetchedEntries: ChatEntry[] | null;
       try {
-        for (;;) {
-          const t = performance.now();
-          const piece = await daemon.chatHistory(id, after, HISTORY_PIECE);
-          const took = since(t);
-          if (o && took > slowest) slowestSize = `${piece.length} entries, ${JSON.stringify(piece).length} bytes`;
-          slowest = Math.max(slowest, took);
-          pieces++;
-          if (current.current !== id) return;
-          if (!piece.length) break;
-          got.push(...piece);
-          after = piece[piece.length - 1].seq;
-          await new Promise((r) => setTimeout(r, 0));
-        }
+        fetchedEntries = await fetchHistory(id, lastSeq.current, () => current.current === id, o ? timings : undefined);
       } catch (err) {
         setError(errorText(err));
         return;
       }
+      if (!fetchedEntries) return;
+      const got = fetchedEntries;
       const t = performance.now();
       append(got);
       setLoaded(true);
@@ -103,7 +89,7 @@ export function useChat(taskId: string, tabKey: string) {
         const fetched = since(o.t);
         // Drawn: the next frames after React has the history.
         requestAnimationFrame(() =>
-          setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms in ${pieces} pieces (slowest ${slowest} ms for ${slowestSize}; ${got.length} entries), drawn ${since(t)} ms`)),
+          setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms in ${timings.pieces} pieces (slowest ${timings.slowest} ms for ${timings.slowestSize}; ${got.length} entries), drawn ${since(t)} ms`)),
         );
       }
     },

@@ -14,7 +14,7 @@ export const LABELS: Record<TaskLabel, { text: string; className: string; dot: s
 export const LABEL_ORDER: TaskLabel[] = ["in-progress", "in-review", "blocked", "done"];
 
 /** A small coloured pill, e.g. under a task's name in the sidebar. */
-export function LabelPill({ label, className }: { label: TaskLabel; className?: string }) {
+export function LabelPill({ label, className, children }: { label: TaskLabel; className?: string; children?: React.ReactNode }) {
   const l = LABELS[label];
   return (
     <span
@@ -25,6 +25,7 @@ export function LabelPill({ label, className }: { label: TaskLabel; className?: 
       )}
     >
       {l.text}
+      {children}
     </span>
   );
 }

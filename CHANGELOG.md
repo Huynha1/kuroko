@@ -7,6 +7,12 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.45 (2026-12-15)
+
+- A task's label is quicker to change: click its pill in the sidebar (In progress, Done…) for the list of labels. The pill shows a small arrow to say so. The right-click menu's Label item now shows the task's current label beside it.
+
+- Found what froze one long chat for over a minute while it opened: the side panel's Agents tab, even when you weren't looking at it. It fetched every chat's whole history in one large answer each time the task opened, and the window stopped while it took it in (v0.1.44's log showed the page's code busy for 76 seconds, with the chat's own pieces waiting behind it). The Agents tab now fetches nothing until you first open it, and then in pieces, like the chat itself.
+
 ## v0.1.44 (2026-12-15)
 
 - More timings in the log, to find what still freezes one long chat while it opens. Splitting its history into pieces didn't help: each piece still took about 5.5 seconds, while another chat's pieces took milliseconds. A slow answer from the background process is now logged with its size and how long it took to arrive, apart from handing it to the window. Each time the window stops drawing, the log now says whether the page's own code was busy meanwhile, and how many events (and the largest) the background process sent. The chat-opened line now gives the slowest piece's size.

@@ -7,17 +7,20 @@ import { cn } from "@/lib/utils";
 import type { Task, TaskLabel } from "@/types";
 
 /**
- * Tag button at the right of a sidebar task row (shown on hover) for changing
- * its label in one click. Stays visible while its list is open.
+ * Changing a task's label in one click: a list of labels (and urgency). Opened by the tag
+ * button at the right of a sidebar task row (shown on hover, and while its list is open), or
+ * by `children` when given, such as the task's label pill.
  */
 export function LabelQuickPicker({
   task,
   onError,
   className,
+  children,
 }: {
   task: Task;
   onError: (message: string) => void;
   className?: string;
+  children?: React.ReactElement;
 }) {
   const [open, setOpen] = useState(false);
 
@@ -30,6 +33,7 @@ export function LabelQuickPicker({
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
+        {children ?? (
         <button
           title="Label and urgency"
           onClick={(e) => e.stopPropagation()}
@@ -41,6 +45,7 @@ export function LabelQuickPicker({
         >
           <Tag className="size-3.5" />
         </button>
+        )}
       </PopoverTrigger>
       <PopoverContent align="start" side="right" className="w-40 gap-0 p-1" sideOffset={6}>
         <Option selected={!task.label} onClick={() => pick(null)}>

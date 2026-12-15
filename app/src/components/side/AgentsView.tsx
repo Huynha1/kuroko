@@ -7,6 +7,7 @@ import { elapsedSince, useNow } from "@/lib/elapsed";
 import { buildTimeline, type ToolItem } from "@/components/chat/timeline";
 import { kindOf } from "@/lib/background";
 import { daemon, errorText } from "@/lib/daemon";
+import { fetchHistory } from "@/lib/chatHistory";
 import { takePendingAgent } from "@/lib/sidePanel";
 import type { ApprovalDecision, ApprovalRequest, BackgroundTask, Chat, ChatEntry, DaemonEvent, Task } from "@/types";
 
@@ -16,7 +17,13 @@ import type { ApprovalDecision, ApprovalRequest, BackgroundTask, Chat, ChatEntry
  * the chats live, so a subagent can be watched while the chat moves on.
  */
 export function AgentsView({ task, chats, approvals, active }: { task: Task; chats: Chat[]; approvals: ApprovalRequest[]; active: boolean }) {
-  const entries = useChatEntries(chats.map((c) => c.id));
+  // Nothing is loaded until the tab is first shown: a tab left in the background shouldn't fetch
+  // every chat's history each time the task opens.
+  const [shown, setShown] = useState(active);
+  useEffect(() => {
+    if (active) setShown(true);
+  }, [active]);
+  const entries = useChatEntries(shown ? chats.map((c) => c.id) : []);
   const [error, setError] = useState<string | null>(null);
 
   // Each chat's subagents (top level: a subagent's own subagents show inside its card).
@@ -215,11 +222,16 @@ function useChatEntries(chatIds: string[]): Map<string, ChatEntry[]> {
   }, []);
   useEffect(() => {
     const ids = key ? key.split(",") : [];
-    for (const id of ids) void daemon.chatHistory(id, 0).then((h) => add(id, h)).catch(() => {});
+    // In pieces, like the chat's own: one long chat's whole history in a single answer froze the window.
+    let gone = false;
+    for (const id of ids) void fetchHistory(id, 0, () => !gone).then((h) => h && add(id, h)).catch(() => {});
     const un = listen<DaemonEvent>("daemon-event", ({ payload }) => {
       if (payload.event === "chat" && ids.includes(payload.chatId)) add(payload.chatId, [payload.entry]);
     });
-    return () => void un.then((f) => f());
+    return () => {
+      gone = true;
+      void un.then((f) => f());
+    };
   }, [key, add]);
   return byChat;
 }
