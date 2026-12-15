@@ -1,7 +1,8 @@
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Check, Link2, Loader2 } from "lucide-react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
+import { MarkdownEditor } from "@/components/chat/MarkdownEditor";
 import { daemon, errorText } from "@/lib/daemon";
 import { findLinks, useOpenLink } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -19,8 +20,6 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
   const [saved, setSaved] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const box = useRef<HTMLTextAreaElement>(null);
-  const mirror = useRef<HTMLDivElement>(null);
   const openLink = useOpenLink();
   const dirty = text !== null && text !== saved;
 
@@ -77,63 +76,8 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
     [taskId],
   );
 
-  // Every link in the notes, where it is (to underline it and ⌘-click it), and once each for the list.
-  const links = useMemo(() => {
-    const out: { url: string; start: number; end: number }[] = [];
-    let offset = 0;
-    for (const line of (text ?? "").split("\n")) {
-      for (const l of findLinks(line)) out.push({ url: l.url, start: offset + l.start, end: offset + l.end });
-      offset += line.length + 1;
-    }
-    return out;
-  }, [text]);
-  const unique = [...new Set(links.map((l) => l.url))];
-
-  // Holding ⌘ makes the links look clickable: brighter, and the one under the pointer
-  // lit up with a hand cursor (the box is a textarea, so this is worked out by hand).
-  const [cmd, setCmd] = useState(false);
-  const [hover, setHover] = useState<number | null>(null);
-  const pointer = useRef<{ x: number; y: number } | null>(null);
-  const linkAt = useCallback((x: number, y: number): number | null => {
-    for (const el of mirror.current?.querySelectorAll<HTMLElement>("[data-link]") ?? []) {
-      for (const r of el.getClientRects()) {
-        if (x >= r.left && x <= r.right && y >= r.top - 1 && y <= r.bottom + 1) return Number(el.dataset.link);
-      }
-    }
-    return null;
-  }, []);
-  useEffect(() => {
-    const sync = (e: KeyboardEvent | MouseEvent) => setCmd(e.metaKey);
-    const off = () => setCmd(false);
-    window.addEventListener("keydown", sync);
-    window.addEventListener("keyup", sync);
-    window.addEventListener("blur", off);
-    return () => {
-      window.removeEventListener("keydown", sync);
-      window.removeEventListener("keyup", sync);
-      window.removeEventListener("blur", off);
-    };
-  }, []);
-  useEffect(() => {
-    const p = pointer.current;
-    setHover(cmd && p ? linkAt(p.x, p.y) : null);
-  }, [cmd, linkAt, links]);
-  const onMove = (e: React.MouseEvent<HTMLTextAreaElement>) => {
-    pointer.current = { x: e.clientX, y: e.clientY };
-    if (e.metaKey !== cmd) setCmd(e.metaKey);
-    setHover(e.metaKey ? linkAt(e.clientX, e.clientY) : null);
-  };
-
-  /** ⌘-click on a link in the text opens it (a plain click places the cursor, to edit). */
-  const onClick = (e: React.MouseEvent<HTMLTextAreaElement>) => {
-    if (!e.metaKey) return;
-    const at = e.currentTarget.selectionStart;
-    const hit = links.find((l) => at >= l.start && at <= l.end);
-    if (hit) {
-      e.preventDefault();
-      openLink(hit.url);
-    }
-  };
+  // Every link in the notes, once each, for the list under them.
+  const unique = useMemo(() => [...new Set((text ?? "").split("\n").flatMap((line) => findLinks(line).map((l) => l.url)))], [text]);
 
   return (
     <div className="flex h-full min-h-0 flex-col">
@@ -158,53 +102,25 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
       ) : (
         <>
           <div className="relative min-h-0 flex-1">
-            {/* Behind the text: the same text, invisible, with its links underlined. */}
-            <div ref={mirror} aria-hidden className={cn(NOTE_TEXT, "pointer-events-none absolute inset-0 overflow-hidden text-transparent")}>
-              {segments(text ?? "", links).map((seg, i) =>
-                seg.link !== null ? (
-                  <span
-                    key={i}
-                    data-link={seg.link}
-                    className={cn(
-                      "rounded-sm underline underline-offset-2 transition-colors duration-100",
-                      cmd ? "decoration-sky-400 decoration-2" : "decoration-sky-400/70",
-                      hover === seg.link && "bg-sky-500/20",
-                    )}
-                  >
-                    {seg.text}
-                  </span>
-                ) : (
-                  <Fragment key={i}>{seg.text}</Fragment>
-                ),
-              )}
-              {"\n"}
-            </div>
-            <textarea
-              ref={box}
+            {/* Markdown shown as you type it (headings, bold, code, lists), as in the message box;
+                the file stays plain Markdown, which agents read and add to. */}
+            <MarkdownEditor
               value={text}
-              onChange={(e) => setText(e.target.value)}
-              onClick={onClick}
-              onMouseMove={onMove}
-              onMouseLeave={() => {
-                pointer.current = null;
-                setHover(null);
-              }}
-              onScroll={(e) => mirror.current && (mirror.current.scrollTop = e.currentTarget.scrollTop)}
-              title={unique.length ? "⌘-click a link to open it" : undefined}
-              spellCheck={false}
+              onChange={setText}
+              keepCursor
+              openLinksWith="cmd"
+              onOpenLink={openLink}
+              ariaLabel="Notes"
+              spellcheck={false}
               placeholder={
                 "Anything worth keeping for this task:\n\n" +
                 "- Links: the ticket, the staging site, a design\n" +
                 "- Test logins\n" +
                 "- Commands, decisions, things to check later\n\n" +
-                "Agents in this task read these and add to them (ask them to). Saved as plain text in the task's folder, " +
+                "Agents in this task read these and add to them (ask them to). Saved as Markdown in the task's folder, " +
                 "and deleted with the task."
               }
-              className={cn(
-                NOTE_TEXT,
-                "relative h-full w-full resize-none bg-transparent outline-none placeholder:text-muted-foreground/60",
-                hover !== null && "cursor-pointer",
-              )}
+              className="md-input-fill notes-editor h-full text-[13px] leading-relaxed [&_.cm-content]:px-4! [&_.cm-content]:py-3!"
             />
           </div>
           {unique.length > 0 && (
@@ -221,22 +137,6 @@ export function NotesView({ taskId, active }: { taskId: string; active: boolean 
       )}
     </div>
   );
-}
-
-/** The text box and the underline layer behind it must lay text out the same way. */
-const NOTE_TEXT = "px-4 py-3 font-mono text-xs leading-relaxed whitespace-pre-wrap break-words";
-
-/** The text cut into plain runs and links. */
-function segments(text: string, links: { start: number; end: number }[]): { text: string; link: number | null }[] {
-  const out: { text: string; link: number | null }[] = [];
-  let at = 0;
-  links.forEach((l, i) => {
-    if (l.start > at) out.push({ text: text.slice(at, l.start), link: null });
-    out.push({ text: text.slice(l.start, l.end), link: i });
-    at = l.end;
-  });
-  if (at < text.length) out.push({ text: text.slice(at), link: null });
-  return out;
 }
 
 /** A link in the notes: click to open, with a copy button that shows what it took. */

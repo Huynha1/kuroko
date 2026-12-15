@@ -137,6 +137,18 @@ export function GitStrip({
         ? { label: "Pull", text: `Pull the latest ${base}.` }
         : { label: `Rebase on ${base}`, text: `Rebase this branch on the latest ${base}.` }
       : null;
+  // Collapsed, behind and with work to send: one button does both (committing first: a rebase
+  // needs a clean tree), so the push lands on the latest base. Opened, they're separate.
+  const combined =
+    primary && rebase
+      ? uncommitted
+        ? onBase
+          ? { label: "Commit, pull and push", text: `Commit, pull the latest ${base}, then push.` }
+          : { label: "Commit, rebase and push", text: `Commit, rebase this branch on the latest ${base}, then push.` }
+        : onBase
+          ? { label: "Pull and push", text: `Pull the latest ${base}, then push.` }
+          : { label: "Rebase and push", text: `Rebase this branch on the latest ${base}, then push.` }
+      : null;
   // All pushed to the task's own branch on GitHub, not in the base yet, and no pull request: the
   // one state with no next step otherwise. Once one exists its #number shows instead.
   const openPr =
@@ -209,8 +221,8 @@ export function GitStrip({
                   </button>
                 ))}
               <span className="flex-1" />
-              {!open && (primary ?? rebase ?? openPr) && (
-                <ActionButton action={(primary ?? rebase ?? openPr)!} tone={rebase && !primary ? "warn" : "primary"} onSend={send} disabled={waiting} working={working} sent={sent} />
+              {!open && (combined ?? primary ?? rebase ?? openPr) && (
+                <ActionButton action={(combined ?? primary ?? rebase ?? openPr)!} tone={rebase && !primary ? "warn" : "primary"} onSend={send} disabled={waiting} working={working} sent={sent} />
               )}
             </div>
             <button

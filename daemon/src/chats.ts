@@ -199,15 +199,50 @@ export function history(chatId: string, afterSeq = 0): ChatEntry[] {
   return db.chatHistory(chatId, afterSeq).map(slimEntry);
 }
 
+/** The most of one tool result's text the app is sent (it shows 6,000 characters; Copy output takes this much). */
+const RESULT_TEXT_MAX = 100_000;
+
 /**
- * What the app needs of a stored entry. Claude Code's start-up message ("init", one each
- * time its process starts) lists every tool, command, skill and server, ~13 KB each and
- * often the biggest part of a long chat's history; the app only reads its model.
+ * What the app needs of a stored entry (the database keeps it whole). A long chat's history
+ * was sent in full, and the app froze reading it (a black chat, no clicks) when it ran to tens
+ * of MB. Most of it the app never shows:
+ * - Claude Code's start-up message ("init", one each time its process starts) lists every
+ *   tool, command, skill and server, ~13 KB each; the app only reads its model.
+ * - A tool's result: an image read (a screenshot, often MBs) shows as "[image]", so its data
+ *   goes; text past RESULT_TEXT_MAX goes (the app shows 6,000 characters of it).
+ * - `tool_use_result`, the tool's own copy of what it did: a Read's whole file again, an Edit's
+ *   whole file before it. The app only draws an edit's patch from it.
  */
-function slimEntry(e: ChatEntry): ChatEntry {
-  const d = e.data as { type?: string; subtype?: string; model?: string; session_id?: string; permissionMode?: string };
-  if (e.kind !== "sdk" || d?.type !== "system" || d.subtype !== "init") return e;
-  return { ...e, data: { type: "system", subtype: "init", model: d.model, session_id: d.session_id, permissionMode: d.permissionMode } };
+export function slimEntry(e: ChatEntry): ChatEntry {
+  if (e.kind !== "sdk") return e;
+  const d = e.data as {
+    type?: string; subtype?: string; model?: string; session_id?: string; permissionMode?: string;
+    message?: { content?: unknown }; tool_use_result?: unknown;
+  };
+  if (d?.type === "system" && d.subtype === "init") {
+    return { ...e, data: { type: "system", subtype: "init", model: d.model, session_id: d.session_id, permissionMode: d.permissionMode } };
+  }
+  if (d?.type !== "user" || !Array.isArray(d.message?.content)) return e;
+  const content = d.message.content.map((b: unknown) => {
+    const block = b as { type?: string; content?: unknown };
+    if (block?.type !== "tool_result") return b;
+    return { ...block, content: slimResult(block.content) };
+  });
+  const patch = (d.tool_use_result as { structuredPatch?: unknown } | null | undefined)?.structuredPatch;
+  const { tool_use_result: _dropped, ...rest } = d;
+  return { ...e, data: { ...rest, message: { ...d.message, content }, ...(patch ? { tool_use_result: { structuredPatch: patch } } : {}) } };
+}
+
+function slimResult(content: unknown): unknown {
+  const cut = (t: string) => (t.length > RESULT_TEXT_MAX ? t.slice(0, RESULT_TEXT_MAX) : t);
+  if (typeof content === "string") return cut(content);
+  if (!Array.isArray(content)) return content;
+  return content.map((c: unknown) => {
+    const part = c as { type?: string; text?: unknown };
+    if (part?.type === "image") return { type: "image" };
+    if (part?.type === "text" && typeof part.text === "string") return { ...part, text: cut(part.text) };
+    return c;
+  });
 }
 
 /** Sends a message: starts (or resumes) the agent, or queues it as a follow-up if it's busy. */

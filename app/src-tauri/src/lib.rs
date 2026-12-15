@@ -136,6 +136,7 @@ pub fn run() {
             browser::browser_set_bounds,
             browser::browser_set_visible,
             browser::browser_snapshot,
+            browser::browser_icon,
             browser::browser_navigate,
             browser::browser_history,
             browser::browser_focus,

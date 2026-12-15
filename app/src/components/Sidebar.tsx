@@ -25,6 +25,7 @@ import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { openUsage } from "@/components/UsageDialog";
 import { cn } from "@/lib/utils";
+import { GatewaySwitcher } from "@/components/GatewaySwitcher";
 import type { Connection } from "@/hooks/useDaemonState";
 import type { ApprovalRequest, Chat, Project, ProjectFilter, Repo, Selection, Task } from "@/types";
 
@@ -857,8 +858,14 @@ export function Sidebar({
         >
           <BarChart3 className="size-4" />
         </button>
+        {/* Which gateway Claude Code goes through, and a menu to switch (with gateways set up). */}
+        <GatewaySwitcher />
         <span className="flex-1" />
-        <span className="flex min-w-0 items-center gap-1.5" title={connectionError ?? undefined}>
+        {/* Connected: just the dot (room for the gateway); otherwise what's wrong, in words. */}
+        <span
+          className="flex min-w-0 shrink-0 items-center gap-1.5"
+          title={connectionError ?? (connection === "connected" ? "Daemon connected" : undefined)}
+        >
           <span
             className={cn(
               "size-1.5 shrink-0 rounded-full",
@@ -867,9 +874,7 @@ export function Sidebar({
               connection === "error" && "bg-red-500",
             )}
           />
-          <span className="truncate">
-            {connection === "connected" ? "Daemon connected" : connection === "connecting" ? "Connecting…" : "Daemon unreachable"}
-          </span>
+          {connection !== "connected" && <span className="truncate">{connection === "connecting" ? "Connecting…" : "Daemon unreachable"}</span>}
         </span>
       </div>
     </div>

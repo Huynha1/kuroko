@@ -79,7 +79,9 @@ function iconLinks(html: string, base: string): string[] {
   return found.sort((a, b) => b.rank - a.rank).map((f) => f.href);
 }
 
-export async function siteIcon(pageUrl: string): Promise<string | null> {
+/** `hrefs`: the icons the page itself names (read in the page, so right even when the site's
+ *  home page asks to sign in); tried first. */
+export async function siteIcon(pageUrl: string, hrefs: string[] = []): Promise<string | null> {
   let page: URL;
   try {
     page = new URL(pageUrl);
@@ -87,7 +89,7 @@ export async function siteIcon(pageUrl: string): Promise<string | null> {
     return null;
   }
   if (!/^https?:$/.test(page.protocol)) return null;
-  const candidates: string[] = [];
+  const candidates: string[] = hrefs.filter((h) => /^https?:\/\//.test(h));
   try {
     const r = await get(page.origin + "/", 5000);
     if (r.ok && r.type.includes("html")) candidates.push(...iconLinks(r.body.toString("utf8"), r.url));
@@ -96,7 +98,7 @@ export async function siteIcon(pageUrl: string): Promise<string | null> {
   }
   // The standard places: the large touch icon, then the small favicon.
   candidates.push(`${page.origin}/apple-touch-icon.png`, `${page.origin}/favicon.ico`);
-  for (const href of [...new Set(candidates)].slice(0, 5)) {
+  for (const href of [...new Set(candidates)].slice(0, 7)) {
     try {
       const r = await get(href, 5000);
       const type = r.type.split(";")[0].trim();

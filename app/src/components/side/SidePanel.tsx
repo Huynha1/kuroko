@@ -225,7 +225,8 @@ export function SidePanel({
               title={tabTitle(t, task, panel.tabs.filter((x) => x.kind === "chat").indexOf(t), allChats)}
               selected={t.id === panel.active}
               taskId={task.id}
-              iconOnly={iconsOnly}
+              // Squeezed: the others show just icons, the selected tab keeps its name in the room left.
+              iconOnly={iconsOnly && t.id !== panel.active}
               onDoubleClick={() => setPanelFull(task.id, !panel.full)}
               onMoveToRow={t.kind === "terminal" && t.session ? () => onMoveToRow(t.session!) : undefined}
               onDragStart={t.kind === "terminal" && t.session ? (e) => onDragTerminal(e, t.session!) : undefined}
@@ -401,7 +402,12 @@ function Tab({
           e.stopPropagation();
           closeSideTab(taskId, tab.id);
         }}
-        className={cn("ml-1 rounded p-0.5 opacity-0 group-hover:opacity-100 hover:bg-muted", iconOnly && "hidden")}
+        // Over the name's end on hover, not keeping room for itself (the name gets the tab's width).
+        className={cn(
+          "absolute top-1/2 right-1 hidden -translate-y-1/2 rounded p-0.5 group-hover:block hover:bg-muted",
+          selected ? "bg-background" : "bg-sidebar",
+          iconOnly && "group-hover:hidden",
+        )}
       >
         <X className="size-3" />
       </button>

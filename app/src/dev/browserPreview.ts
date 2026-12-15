@@ -113,6 +113,27 @@ const chats: Chat[] = [];
 const histories = new Map<string, ChatEntry[]>();
 const approvals: ApprovalRequest[] = [];
 
+function longHistory(): ChatEntry[] {
+  const at = new Date().toISOString();
+  const sdk = (data: unknown) => ({ kind: "sdk" as const, data });
+  const list: { kind: ChatEntry["kind"]; data: unknown }[] = [];
+  let id = 0;
+  const tools = (count: number) => {
+    for (let k = 0; k < count; k++) {
+      const tu = `lt-${++id}`;
+      list.push(sdk({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: tu, name: "Bash", input: { command: `git grep -n "step ${id}"` } }] } }));
+      list.push(sdk({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: tu, content: `match ${id}` }] } }));
+    }
+  };
+  for (let turn = 1; turn <= 30; turn++) {
+    list.push({ kind: "user", data: { text: `Question number ${turn}: what about part ${turn}?` } });
+    tools(3);
+    list.push(sdk({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: `Answer to question ${turn}. `.repeat(8) }] } }));
+  }
+  tools(150);
+  return list.map((e, i) => ({ seq: i + 1, at, ...e }) as ChatEntry);
+}
+
 function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
   const at = new Date().toISOString();
   const sdk = (data: unknown) => ({ kind: "sdk" as const, data });
@@ -297,7 +318,8 @@ const sideStops = new Set<string>();
 // For trying unread marks: __preview.finish("PAY-398") ends that task's working chat's turn.
 // The first repo's git state in the samples: __preview.git("pushed") then refocus the window.
 // noPr: pushed to its branch, no pull request yet. onMain: working on main itself, which has moved on.
-let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "inMain" | "noPr" | "onMain" = "uncommitted";
+// behindDirty: uncommitted work on a branch main has moved past (one "Commit, rebase and push").
+let gitState: "uncommitted" | "unpushed" | "pushed" | "behind" | "behindDirty" | "inMain" | "noPr" | "onMain" = "uncommitted";
 (window as unknown as { __preview: unknown }).__preview = {
   git(state: typeof gitState) {
     gitState = state;
@@ -386,7 +408,10 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         chats.push(c);
         const sample = t.id === tasks[0]?.id && c.tabKey === "main";
         const agents = t.title.startsWith("Research: tmux") && c.tabKey === "main";
-        histories.set(c.id, sample ? sampleHistory(c, t.folderPath) : agents ? subagentHistory(c) : []);
+        // localStorage "preview:longChat": a long chat instead (many turns, the last one a long run
+        // of tool calls), to see the turn rail in one.
+        const long = sample && localStorage.getItem("preview:longChat") === "1";
+        histories.set(c.id, long ? longHistory() : sample ? sampleHistory(c, t.folderPath) : agents ? subagentHistory(c) : []);
         // One background subagent still working, one waiting on an approval.
         if (agents) {
           // The subagent, and a dev server Claude left running (its output reads below).
@@ -684,11 +709,11 @@ function handle(method: string, p: Record<string, unknown>): unknown {
           return {
             repoId: r.repoId, name, folder: name, branch: gitState === "onMain" ? r.baseBranch : t.branch || null, base: r.baseBranch,
             upstream: gitState === "onMain" ? `origin/${r.baseBranch}` : i === 0 && t.branch && gitState !== "uncommitted" && gitState !== "inMain" ? `origin/${t.branch}` : null,
-            uncommitted: i === 0 && gitState === "uncommitted" ? 3 : 0, commits: i === 0 ? 2 : 0,
-            unpushed: i === 0 && (gitState === "uncommitted" || gitState === "unpushed") ? 2 : 0,
+            uncommitted: i === 0 && (gitState === "uncommitted" || gitState === "behindDirty") ? 3 : 0, commits: i === 0 ? 2 : 0,
+            unpushed: i === 0 && (gitState === "uncommitted" || gitState === "unpushed" || gitState === "behindDirty") ? 2 : 0,
             uncommittedAdditions: i === 0 && gitState === "uncommitted" ? 7 : 0,
             uncommittedDeletions: i === 0 && gitState === "uncommitted" ? 2 : 0,
-            behind: i === 0 && (gitState === "behind" || gitState === "onMain") ? 3 : 0,
+            behind: i === 0 && (gitState === "behind" || gitState === "behindDirty" || gitState === "onMain") ? 3 : 0,
             files: i === 0 && gitState !== "inMain" && gitState !== "onMain" ? 4 : 0, additions: i === 0 && gitState !== "inMain" && gitState !== "onMain" ? 11 : 0, deletions: i === 0 && gitState !== "inMain" && gitState !== "onMain" ? 5 : 0,
             remote: "git@github.com:you/" + name + ".git",
             pr: current,

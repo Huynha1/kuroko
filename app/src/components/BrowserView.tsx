@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
 import { bare, inlineCompletion, localSuggestions, recordTitle, recordVisit, type Suggestion } from "@/lib/browserHistory";
 import { daemon } from "@/lib/daemon";
+import { learnPageIcon } from "@/lib/favicons";
 import { parkBrowser, unparkBrowser } from "@/lib/browserPark";
 import { SiteIcon } from "@/components/SiteIcon";
 import { hostOf, isFavorite, toggleFavorite, useFavorites, type Favorite } from "@/lib/favorites";
@@ -468,6 +469,7 @@ export function BrowserView({
         setPageUrl(e.url);
         recordVisit(e.url);
         live.current.onNavigate(e.url);
+        void learnPageIcon(e.id, e.url);
       } else if (e.kind === "urlChanged") {
         // Changed page in place (pushState, back within a site): no load to wait for.
         setPageUrl(e.url);

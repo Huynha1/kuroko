@@ -438,6 +438,85 @@ pub async fn browser_snapshot(_id: String) -> Result<String, String> {
     Err("not supported".into())
 }
 
+/// The page's own icon, looked up in the page: its <link rel="icon">s (then /favicon.ico),
+/// fetched by the page itself, so with its sign-in and through the Mac's own network
+/// settings (the daemon's fetch can't get past a sign-in page or a network that inspects
+/// HTTPS). Returns JSON: {"icon": data URL} or, when the page couldn't read one (another
+/// site's icon that doesn't allow it), {"hrefs": [the icons' URLs]} for the daemon to try.
+const ICON_SCRIPT: &str = r#"
+const links = [...document.querySelectorAll('link[rel~="icon"], link[rel~="apple-touch-icon"]')]
+  .filter((l) => l.href);
+const size = (l) => Math.max(0, ...(l.getAttribute('sizes') || '').split(/\s+/).map((s) => parseInt(s, 10) || 0));
+const score = (l) => (/svg/.test(l.type) || /\.svg(\?|$)/.test(l.href) ? 1000 : Math.min(size(l), 256)) + (l.relList.contains('icon') ? 1 : 0);
+const hrefs = [...new Set([...links.sort((a, b) => score(b) - score(a)).map((l) => l.href), location.origin + '/favicon.ico'])].slice(0, 4);
+for (const href of hrefs) {
+  try {
+    if (href.startsWith('data:image/')) return JSON.stringify({ icon: href });
+    const r = await fetch(href, { credentials: 'include' });
+    const type = (r.headers.get('content-type') || '').split(';')[0].trim();
+    if (!r.ok || !type.startsWith('image/')) continue;
+    const blob = await r.blob();
+    if (!blob.size || blob.size > 100000) continue;
+    const icon = await new Promise((done) => { const f = new FileReader(); f.onload = () => done(f.result); f.onerror = () => done(null); f.readAsDataURL(blob); });
+    if (typeof icon === 'string' && icon.startsWith('data:image/')) return JSON.stringify({ icon });
+  } catch (e) {}
+}
+return JSON.stringify({ hrefs });
+"#;
+
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn browser_icon(browsers: tauri::State<'_, Browsers>, id: String) -> Result<String, String> {
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::sync::{Arc, Mutex};
+
+    let webview = browsers.get(&id)?;
+    let (tx, rx) = std::sync::mpsc::channel::<Option<String>>();
+    let tx = Arc::new(Mutex::new(Some(tx)));
+    webview
+        .with_webview(move |w| unsafe {
+            let page = w.inner() as *mut AnyObject;
+            let tx = tx.clone();
+            let done = RcBlock::new(move |result: *mut AnyObject, _err: *mut AnyObject| {
+                let text = if result.is_null() {
+                    None
+                } else {
+                    let is_string: bool = msg_send![result, isKindOfClass: class!(NSString)];
+                    if is_string {
+                        let utf8: *const std::ffi::c_char = msg_send![result, UTF8String];
+                        (!utf8.is_null()).then(|| std::ffi::CStr::from_ptr(utf8).to_string_lossy().into_owned())
+                    } else {
+                        None
+                    }
+                };
+                if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                    let _ = tx.send(text);
+                }
+            });
+            let body: *mut AnyObject = msg_send![class!(NSString), alloc];
+            let bytes = ICON_SCRIPT.as_bytes();
+            // NSUTF8StringEncoding = 4
+            let body: *mut AnyObject = msg_send![body, initWithBytes: bytes.as_ptr() as *const std::ffi::c_void, length: bytes.len(), encoding: 4usize];
+            // Kuroko's own script world: the page's scripts can't change what fetch does here.
+            let world: *mut AnyObject = msg_send![class!(WKContentWorld), defaultClientWorld];
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![page, callAsyncJavaScript: body, arguments: none, inFrame: none, inContentWorld: world, completionHandler: &*done];
+            let _: () = msg_send![body, release];
+        })
+        .map_err(|e| e.to_string())?;
+    rx.recv_timeout(std::time::Duration::from_secs(6))
+        .map_err(|_| "no icon".to_string())?
+        .ok_or_else(|| "no icon".to_string())
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn browser_icon(_id: String) -> Result<String, String> {
+    Err("not supported".into())
+}
+
 /// Shows or hides a browser (hidden while its tab isn't visible or something overlaps it).
 #[tauri::command]
 pub async fn browser_set_visible(browsers: tauri::State<'_, Browsers>, id: String, visible: bool) -> Result<(), String> {

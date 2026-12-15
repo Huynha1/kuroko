@@ -7,6 +7,19 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.41 (2026-12-15)
+
+- Long chats open much faster, and Kuroko no longer freezes on a black chat while one loads. Opening a chat used to send its whole history, including data never shown: every screenshot Claude had read (often several MB each), a full copy of each file it read or edited, and outputs of any size. Now screenshots show as "[image]" as before, but without their data, and outputs are capped at 100,000 characters (6,000 are shown, and Copy output takes up to the cap). An edit's diff is kept. The full record stays in Kuroko's database.
+
+- The collapsed git bar offers one button when the branch is behind main and has work to send: "Commit, rebase and push" ("Rebase and push" when it's all committed, "Pull" in place of "rebase" when working on main itself). It commits first, since a rebase needs everything committed, so the push lands on the latest main. Expanded, the bar still shows them as separate buttons.
+
+- The sidebar's bottom bar shows which gateway Claude Code goes through. Click it to switch to another gateway, and every chat moves with it, as switching from Settings does. A gateway without a key shows "No key", and "Manage gateways…" opens Settings at the Gateway section. The bar shows only when you have gateways set up. "Daemon connected" is now just its green dot (hover for the words), to make room; problems are still spelled out.
+
+- Notes show their Markdown as you type, as the message box does. Headings are larger, **bold** is bold, `code` and code blocks are set apart and lists get bullets, all in the normal font instead of monospace. The file stays plain Markdown for agents. ⌘-click still opens a link, and right-clicking one offers more ways to open it. When an agent adds to the notes while you're in them, your cursor stays where it was, and ⌘Z undoes only your own typing.
+
+- Web page tabs show the site's own icon instead of a globe, read from the page itself once it loads. Kuroko used to fetch it separately, which failed on sign-in-only sites and on networks that inspect secure traffic.
+- Side panel tabs make better use of the bar. When there are too many for names, the selected tab still shows its name in the room left over, instead of leaving it empty. A tab's × now appears over the end of its name on hover, so it no longer takes room from the name.
+
 ## v0.1.40 (2026-12-15)
 
 - Tasks no longer have an icon or colour: they made the sidebar busy, and pushed some titles out of line with the rest. Gone from the sidebar, the task header, the right-click menu, New task and the project page. Projects keep theirs. Icons already set on tasks are kept, just not shown.

@@ -7,7 +7,7 @@
 import { forwardRef, useEffect, useImperativeHandle, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { splitUrls } from "@/lib/urls";
-import { Compartment, EditorSelection, EditorState, Prec, type Range } from "@codemirror/state";
+import { Compartment, EditorSelection, EditorState, Prec, Transaction, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, placeholder as cmPlaceholder, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { defaultKeymap, history, historyKeymap } from "@codemirror/commands";
 import { syntaxTree } from "@codemirror/language";
@@ -153,30 +153,31 @@ const livePreview = ViewPlugin.fromClass(
 // ── Links ───────────────────────────────────────────────────────────────────
 
 /** Web links typed or pasted in the box: shown as links (a click opens one; see below). */
-function decorateUrls(view: EditorView): DecorationSet {
+function decorateUrls(view: EditorView, tip: string): DecorationSet {
   const out: Range<Decoration>[] = [];
   for (const { from, to } of view.visibleRanges) {
     let at = from;
     for (const part of splitUrls(view.state.doc.sliceString(from, to))) {
-      if (part.url) out.push(Decoration.mark({ class: "cm-url", attributes: { "data-url": part.url, title: `${part.url}\nClick to open · right-click for more` } }).range(at, at + part.text.length));
+      if (part.url) out.push(Decoration.mark({ class: "cm-url", attributes: { "data-url": part.url, title: `${part.url}\n${tip}` } }).range(at, at + part.text.length));
       at += part.text.length;
     }
   }
   return Decoration.set(out, true);
 }
 
-const urlMarks = ViewPlugin.fromClass(
-  class {
-    decorations: DecorationSet;
-    constructor(view: EditorView) {
-      this.decorations = decorateUrls(view);
-    }
-    update(u: ViewUpdate) {
-      if (u.docChanged || u.viewportChanged) this.decorations = decorateUrls(u.view);
-    }
-  },
-  { decorations: (v) => v.decorations },
-);
+const urlMarks = (tip: string) =>
+  ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      constructor(view: EditorView) {
+        this.decorations = decorateUrls(view, tip);
+      }
+      update(u: ViewUpdate) {
+        if (u.docChanged || u.viewportChanged) this.decorations = decorateUrls(u.view, tip);
+      }
+    },
+    { decorations: (v) => v.decorations },
+  );
 
 const urlAt = (e: MouseEvent) => (e.target as Element | null)?.closest?.("[data-url]")?.getAttribute("data-url") ?? null;
 
@@ -243,9 +244,10 @@ export const MarkdownEditor = forwardRef<
     value: string;
     onChange: (value: string) => void;
     /** Return true when the key was handled (it then goes no further). */
-    onKeyDown: (e: KeyboardEvent, target: EditorTarget) => boolean;
-    /** Pasted files (a screenshot): where the cursor was, so their tags go there. */
-    onPasteFiles: (files: FileList, at: { start: number; end: number }) => void;
+    onKeyDown?: (e: KeyboardEvent, target: EditorTarget) => boolean;
+    /** Pasted files (a screenshot): where the cursor was, so their tags go there. Without it,
+     *  a paste with files pastes its text as usual. */
+    onPasteFiles?: (files: FileList, at: { start: number; end: number }) => void;
     placeholder: string;
     disabled?: boolean;
     /** Focus the box whenever this changes (the chat shown in it). */
@@ -254,8 +256,18 @@ export const MarkdownEditor = forwardRef<
     style?: CSSProperties;
     /** Links in the text are clickable when given: a click opens one (⌘-click in the background). */
     onOpenLink?: OpenEditorLink;
+    /** "cmd": a plain click on a link places the cursor (to edit it), ⌘-click opens it (notes). */
+    openLinksWith?: "click" | "cmd";
+    /** Text changed from outside (an agent added to the notes): only what changed is replaced,
+     *  so the cursor stays where it was, rather than going to the end. */
+    keepCursor?: boolean;
+    ariaLabel?: string;
+    spellcheck?: boolean;
   }
->(function MarkdownEditor({ value, onChange, onKeyDown, onPasteFiles, placeholder, disabled, focusKey, className, style, onOpenLink }, ref) {
+>(function MarkdownEditor(
+  { value, onChange, onKeyDown, onPasteFiles, placeholder, disabled, focusKey, className, style, onOpenLink, openLinksWith = "click", keepCursor, ariaLabel = "Message", spellcheck = true },
+  ref,
+) {
   const host = useRef<HTMLDivElement>(null);
   const view = useRef<EditorView | null>(null);
   const [linkMenu, setLinkMenu] = useState<{ x: number; y: number; url: string } | null>(null);
@@ -281,6 +293,7 @@ export const MarkdownEditor = forwardRef<
     };
   };
 
+  const byCmd = openLinksWith === "cmd";
   useEffect(() => {
     const v = new EditorView({
       parent: host.current!,
@@ -290,14 +303,15 @@ export const MarkdownEditor = forwardRef<
           // The box's own keys (send, the "/" menu, formatting) before CodeMirror's.
           Prec.highest(
             EditorView.domEventHandlers({
-              keydown: (e, v) => cb.current.onKeyDown(e, targetOf(v)),
+              keydown: (e, v) => cb.current.onKeyDown?.(e, targetOf(v)) ?? false,
               // A click on a link opens it, unless it ended a selection (a drag across it).
               click: (e) => {
                 const url = urlAt(e);
                 if (!url || !cb.current.onOpenLink || e.button !== 0 || e.shiftKey || e.altKey) return false;
+                if (byCmd && !e.metaKey) return false;
                 if (!(window.getSelection()?.isCollapsed ?? true)) return false;
                 e.preventDefault();
-                cb.current.onOpenLink(url, { background: e.metaKey });
+                cb.current.onOpenLink(url, { background: !byCmd && e.metaKey });
                 return true;
               },
               contextmenu: (e) => {
@@ -308,7 +322,7 @@ export const MarkdownEditor = forwardRef<
                 return true;
               },
               paste: (e, v) => {
-                if (!e.clipboardData?.files.length) return false;
+                if (!e.clipboardData?.files.length || !cb.current.onPasteFiles) return false;
                 e.preventDefault();
                 const r = v.state.selection.main;
                 cb.current.onPasteFiles(e.clipboardData.files, { start: r.from, end: r.to });
@@ -320,12 +334,12 @@ export const MarkdownEditor = forwardRef<
           keymap.of([...historyKeymap, ...defaultKeymap]),
           markdown({ base: markdownLanguage }),
           livePreview,
-          urlMarks,
+          urlMarks(byCmd ? "⌘-click to open · right-click for more" : "Click to open · right-click for more"),
           EditorView.lineWrapping,
           theme,
           placeholderSlot.current.of(cmPlaceholder(placeholder)),
           editableSlot.current.of(EditorView.editable.of(!disabled)),
-          EditorView.contentAttributes.of({ "aria-label": "Message", spellcheck: "true", autocorrect: "on" }),
+          EditorView.contentAttributes.of({ "aria-label": ariaLabel, spellcheck: String(spellcheck), autocorrect: spellcheck ? "on" : "off" }),
           EditorView.updateListener.of((u) => {
             if (u.docChanged) cb.current.onChange(u.state.doc.toString());
           }),
@@ -358,7 +372,18 @@ export const MarkdownEditor = forwardRef<
     const v = view.current;
     if (!v) return;
     const now = v.state.doc.toString();
-    if (now !== value) v.dispatch({ changes: { from: 0, to: now.length, insert: value }, selection: { anchor: value.length } });
+    if (now === value) return;
+    if (keepCursor) {
+      // Just the part that differs: the cursor (and anything you're doing) is mapped past it.
+      let start = 0;
+      while (start < now.length && start < value.length && now[start] === value[start]) start++;
+      let end = 0;
+      while (end < now.length - start && end < value.length - start && now[now.length - 1 - end] === value[value.length - 1 - end]) end++;
+      // Not yours to undo: ⌘Z takes back your own typing, not an agent's addition.
+      v.dispatch({ changes: { from: start, to: now.length - end, insert: value.slice(start, value.length - end) }, annotations: Transaction.addToHistory.of(false) });
+    } else {
+      v.dispatch({ changes: { from: 0, to: now.length, insert: value }, selection: { anchor: value.length } });
+    }
   }, [value]);
   useEffect(() => {
     view.current?.dispatch({ effects: placeholderSlot.current.reconfigure(cmPlaceholder(placeholder)) });
@@ -367,6 +392,22 @@ export const MarkdownEditor = forwardRef<
     view.current?.dispatch({ effects: editableSlot.current.reconfigure(EditorView.editable.of(!disabled)) });
   }, [disabled]);
 
+  // ⌘-click links: holding ⌘ shows them as clickable.
+  useEffect(() => {
+    if (!byCmd) return;
+    const set = (on: boolean) => host.current?.classList.toggle("cmd-held", on);
+    const sync = (e: KeyboardEvent) => set(e.metaKey);
+    const off = () => set(false);
+    window.addEventListener("keydown", sync);
+    window.addEventListener("keyup", sync);
+    window.addEventListener("blur", off);
+    return () => {
+      window.removeEventListener("keydown", sync);
+      window.removeEventListener("keyup", sync);
+      window.removeEventListener("blur", off);
+    };
+  }, [byCmd]);
+
   useImperativeHandle(ref, () => ({
     focus: () => view.current?.focus(),
     target: () => (view.current ? targetOf(view.current) : null),
@@ -374,7 +415,7 @@ export const MarkdownEditor = forwardRef<
 
   return (
     <>
-      <div ref={host} data-find-skip className={cn("md-input min-w-0", className, onOpenLink && "md-input-links")} style={style} />
+      <div ref={host} data-find-skip className={cn("md-input min-w-0", className, onOpenLink && "md-input-links", byCmd && "md-input-cmd")} style={style} />
       {linkMenu && onOpenLink && <LinkMenu {...linkMenu} onOpen={onOpenLink} onClose={() => setLinkMenu(null)} />}
     </>
   );

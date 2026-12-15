@@ -439,6 +439,11 @@
 /* Web links typed or pasted in the message box: clickable (MarkdownEditor). */
 .md-input-links .cm-url { color: rgb(56 189 248); text-decoration: underline; text-decoration-color: rgb(56 189 248 / 0.4); text-underline-offset: 2px; cursor: pointer; }
 .md-input-links .cm-url:hover { text-decoration-color: rgb(56 189 248); }
+/* Notes: a plain click edits a link (text cursor); ⌘-click opens it. */
+.md-input-cmd .cm-url { cursor: text; }
+.md-input-cmd.cmd-held .cm-url { cursor: pointer; text-decoration-color: rgb(56 189 248); }
+/* Fills its box (the notes), scrolling inside. */
+.md-input-fill, .md-input-fill .cm-editor { height: 100%; }
 .md-input .cm-md-h1 { font-size: 1.3em; font-weight: 600; }
 .md-input .cm-md-h2 { font-size: 1.15em; font-weight: 600; }
 .md-input .cm-md-h3 { font-weight: 600; }

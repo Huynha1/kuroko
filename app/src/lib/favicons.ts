@@ -3,6 +3,7 @@
 // site without one shows its first letter; it's asked again after a few days.
 
 import { useEffect, useSyncExternalStore } from "react";
+import { invoke } from "@tauri-apps/api/core";
 import { daemon } from "@/lib/daemon";
 import { hostOf } from "@/lib/favorites";
 
@@ -45,9 +46,34 @@ export function useFavicon(url: string): string | null {
     asking.add(host);
     void daemon
       .siteIcon(url)
-      .then((icon) => store(host, icon ?? entry?.icon ?? null))
+      .then((icon) => store(host, icon ?? cache[host]?.icon ?? null))
       .catch(() => {})
       .finally(() => asking.delete(host));
   }, [host, url, entry]);
   return entry?.icon ?? null;
+}
+
+/**
+ * A page finished loading in a browser tab: its icon as the page itself has it (with its
+ * sign-in, through the Mac's own network), which the daemon's fetch of the site's home page
+ * can miss (a sign-in page, a network that inspects HTTPS). Once per site per session.
+ */
+const learned = new Set<string>();
+export async function learnPageIcon(browserId: string, url: string): Promise<void> {
+  const host = hostOf(url);
+  if (!host || !/^https?:/.test(url) || learned.has(host)) return;
+  learned.add(host);
+  try {
+    const found = JSON.parse(await invoke<string>("browser_icon", { id: browserId })) as { icon?: string; hrefs?: string[] };
+    if (found.icon?.startsWith("data:image/")) {
+      if (cache[host]?.icon !== found.icon) store(host, found.icon);
+      return;
+    }
+    if (cache[host]?.icon) return;
+    // The page couldn't read them (another site's, not allowed): the daemon tries the same ones.
+    const icon = await daemon.siteIcon(url, found.hrefs ?? []);
+    if (icon) store(host, icon);
+  } catch {
+    learned.delete(host);
+  }
 }

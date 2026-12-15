@@ -52,7 +52,8 @@ const { errorMessage } = await import("./exec.ts");
 await tasks.reconcile();
 chats.recover();
 chats.setChatListener({
-  entry: (chatId, entry) => broadcast({ event: "chat", chatId, entry }),
+  // Slimmed as the history is (a screenshot Claude read isn't sent to the app, live either).
+  entry: (chatId, entry) => broadcast({ event: "chat", chatId, entry: chats.slimEntry(entry) }),
   stream: (chatId, stream) => broadcast({ event: "chatStream", chatId, stream }),
   changed: () => scheduleState(),
   nameTask: (taskId, title) => {
@@ -397,7 +398,7 @@ async function handle(req: Request): Promise<unknown> {
       return searchSuggestions(str(p, "q"));
 
     case "browser.icon":
-      return siteIcon(str(p, "url"));
+      return siteIcon(str(p, "url"), optStrArray(p, "hrefs"));
 
     case "claude.gatewayModels":
       return gatewayModels();
