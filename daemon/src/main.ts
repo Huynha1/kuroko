@@ -130,10 +130,15 @@ const server = createServer((socket) => {
     } catch {
       return send(socket, { id: -1, ok: false, error: "invalid JSON" });
     }
+    const started = performance.now();
     try {
-      send(socket, { id: req.id, ok: true, result: await handle(req) });
+      const result = await handle(req);
+      const handled = performance.now();
+      send(socket, { id: req.id, ok: true, result });
+      slowRequest(req.method, started, handled);
     } catch (err) {
       send(socket, { id: req.id, ok: false, error: errorMessage(err) });
+      slowRequest(req.method, started, performance.now());
     }
   });
 });
@@ -146,9 +151,31 @@ server.listen(SOCKET_PATH, () => {
   setTimeout(() => void usageStats.refresh(), 15_000).unref();
 });
 
+/** A request that took over a second (answering it, then sending the answer) goes in daemon.log: to find what's slow. */
+function slowRequest(method: string, started: number, handled: number) {
+  const now = performance.now();
+  if (now - started < 1000) return;
+  log(`slow request ${method}: ${Math.round(handled - started)} ms to answer, ${Math.round(now - handled)} ms to send`);
+}
+
+// The daemon itself stuck (busy with one thing, so every task waits): how long, in daemon.log.
+{
+  let last = performance.now();
+  setInterval(() => {
+    const now = performance.now();
+    if (now - last > 2000) log(`busy for ${Math.round((now - last - 1000) / 1000)} s (nothing else could run)`);
+    last = now;
+  }, 1000).unref();
+}
+
 async function handle(req: Request): Promise<unknown> {
   const p = req.params ?? {};
   switch (req.method) {
+    case "app.log":
+      // The app's own timings (opening a chat, the window stalling), into daemon.log beside ours. Numbers only.
+      log(`app: ${str(p, "line").slice(0, 300)}`);
+      return null;
+
     case "ping":
       return "pong";
 

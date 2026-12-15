@@ -50,6 +50,7 @@ import { ChatControls, MODES, modelName } from "@/components/chat/ChatControls";
 import { gatewayIdFor, guessGatewayId, notAllowedModel } from "@/lib/fallbackModel";
 import { StatusLine } from "@/components/chat/StatusLine";
 import { ImageTaskContext } from "@/components/chat/ReplyImage";
+import { perfLog, since } from "@/lib/perfLog";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
 import { daemon, errorText } from "@/lib/daemon";
@@ -115,7 +116,13 @@ export function ChatView({
   const current = (chat && chats.find((c) => c.id === chat.id)) ?? chat;
   const status = current?.status ?? "idle";
   const waiting = useMemo(() => approvals.filter((a) => a.chatId === chat?.id), [approvals, chat?.id]);
-  const items = useMemo(() => buildTimeline(entries), [entries]);
+  const items = useMemo(() => {
+    const t = performance.now();
+    const built = buildTimeline(entries);
+    // A slow one goes in daemon.log (to find what makes a chat slow to open).
+    if (performance.now() - t > 500) perfLog(`timeline built in ${since(t)} ms (${entries.length} entries)`);
+    return built;
+  }, [entries]);
   // The last message sent, to send again once the chat is on a model the gateway offers.
   const lastUserText = useMemo(() => {
     for (let i = items.length - 1; i >= 0; i--) {

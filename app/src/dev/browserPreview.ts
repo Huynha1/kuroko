@@ -125,6 +125,22 @@ function longHistory(): ChatEntry[] {
       list.push(sdk({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: tu, content: `match ${id}` }] } }));
     }
   };
+  // localStorage "preview:longChat" = "big": the shape of a heavy real chat (~1,800 entries,
+  // a few dozen results the daemon has cut to 100,000 characters).
+  const big = localStorage.getItem("preview:longChat") === "big";
+  if (big) {
+    for (let turn = 1; turn <= 60; turn++) {
+      list.push({ kind: "user", data: { text: `Question number ${turn}: what about part ${turn}?` } });
+      for (let k = 0; k < 14; k++) {
+        const tu = `lt-${++id}`;
+        const huge = k === 7 && turn % 2 === 0;
+        list.push(sdk({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "tool_use", id: tu, name: huge ? "Read" : "Bash", input: huge ? { file_path: "/tmp/out.json" } : { command: `git grep -n "step ${id}"` } }] } }));
+        list.push(sdk({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: tu, content: huge ? `{"line": "${"x".repeat(80)}"}\n`.repeat(1000).slice(0, 100_000) : `match ${id}` }] } }));
+      }
+      list.push(sdk({ type: "assistant", parent_tool_use_id: null, message: { content: [{ type: "text", text: `Answer to question ${turn}. `.repeat(8) }] } }));
+    }
+    return list.map((e, i) => ({ seq: i + 1, at, ...e }) as ChatEntry);
+  }
   for (let turn = 1; turn <= 30; turn++) {
     list.push({ kind: "user", data: { text: `Question number ${turn}: what about part ${turn}?` } });
     tools(3);
@@ -410,7 +426,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         const agents = t.title.startsWith("Research: tmux") && c.tabKey === "main";
         // localStorage "preview:longChat": a long chat instead (many turns, the last one a long run
         // of tool calls), to see the turn rail in one.
-        const long = sample && localStorage.getItem("preview:longChat") === "1";
+        const long = sample && !!localStorage.getItem("preview:longChat");
         histories.set(c.id, long ? longHistory() : sample ? sampleHistory(c, t.folderPath) : agents ? subagentHistory(c) : []);
         // One background subagent still working, one waiting on an approval.
         if (agents) {
@@ -784,6 +800,10 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       }), 1200));
     case "terminals.run":
       return `${findTask(p.taskId).tmuxSession}__2`;
+    case "app.log":
+      // The app's timings (daemon.log in the app): here, the console.
+      console.info(`[perf] ${String(p.line)}`);
+      return null;
     case "chats.history":
       return (histories.get(String(p.chatId)) ?? []).filter((e) => e.seq > Number(p.afterSeq ?? 0));
     case "chats.send": {

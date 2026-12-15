@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.42 (2026-12-15)
+
+- Kuroko now notes what's slow in `~/.agent-orchestrator/daemon.log`, as numbers and counts only, never what a chat says. That covers how long each step of opening a chat takes, the window stalling for over 2 seconds, requests that take over a second, and the background process being blocked. It's there to track down chats that freeze the app while they open.
+
+- Clicking in a terminal no longer leaves it stuck with a bright yellow block and a `[9/9]` marker. A tap that registered as a tiny drag, or a click after selecting text, left the terminal in tmux's copy mode: scrolled, ignoring typing, and hard to get out of. Now a click leaves copy mode altogether. Selected text stays highlighted after a drag, as before, now in a subtle blue instead of yellow.
+
+- Terminals no longer fill with junk like `1;2c0;276;0c2026;2$y`. When a terminal connected while Kuroko was busy opening a task, the terminal's automatic answers to tmux's questions came back too late, and tmux typed them into the shell, once per open. Kuroko no longer passes those answers on.
+
 ## v0.1.41 (2026-12-15)
 
 - Long chats open much faster, and Kuroko no longer freezes on a black chat while one loads. Opening a chat used to send its whole history, including data never shown: every screenshot Claude had read (often several MB each), a full copy of each file it read or edited, and outputs of any size. Now screenshots show as "[image]" as before, but without their data, and outputs are capped at 100,000 characters (6,000 are shown, and Copy output takes up to the cap). An edit's diff is kept. The full record stays in Kuroko's database.

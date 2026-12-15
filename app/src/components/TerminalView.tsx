@@ -1,3 +1,4 @@
+import { withoutTerminalReplies } from "@/lib/terminalReplies";
 import { FindBar, useFindRequest, type FindEngine } from "@/components/FindBar";
 import { useEffect, useRef } from "react";
 import { Channel, invoke } from "@tauri-apps/api/core";
@@ -115,7 +116,9 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
     })();
 
     const write = (data: string) => {
-      if (ptyId !== null) void invoke("pty_write", { id: ptyId, data });
+      // Not xterm's answers to tmux's questions on attach: late, tmux types them into the pane.
+      const keys = withoutTerminalReplies(data);
+      if (ptyId !== null && keys) void invoke("pty_write", { id: ptyId, data: keys });
     };
     const input = term.onData(write);
     // Mac text keys, as in Terminal and iTerm: xterm sends nothing for ⌘ keys, and ⌥ arrows

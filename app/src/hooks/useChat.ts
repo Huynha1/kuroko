@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
+import { perfLog, since } from "@/lib/perfLog";
 import { daemon, errorText } from "@/lib/daemon";
 import type { Chat, ChatEntry, DaemonEvent } from "@/types";
 
@@ -25,6 +26,8 @@ export function useChat(taskId: string, tabKey: string) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const lastSeq = useRef(0);
+  /** Opening this chat, for its timings in daemon.log: when the history was asked for, and how long opening took. */
+  const opening = useRef<{ t: number; open: number } | null>(null);
   const chatId = chat?.id;
 
   useEffect(() => {
@@ -34,9 +37,13 @@ export function useChat(taskId: string, tabKey: string) {
     setLive([]);
     setLoaded(false);
     lastSeq.current = 0;
+    const t = performance.now();
     daemon
       .openChat(taskId, tabKey)
-      .then((c) => !cancelled && setChat(c))
+      .then((c) => {
+        opening.current = { t: performance.now(), open: since(t) };
+        if (!cancelled) setChat(c);
+      })
       .catch((err) => !cancelled && setError(errorText(err)));
     return () => {
       cancelled = true;
@@ -56,6 +63,17 @@ export function useChat(taskId: string, tabKey: string) {
       daemon
         .chatHistory(id, lastSeq.current)
         .then((h) => {
+          const o = opening.current;
+          if (o && lastSeq.current === 0) {
+            opening.current = null;
+            const fetched = since(o.t);
+            const t = performance.now();
+            append(h);
+            setLoaded(true);
+            // Drawn: the next frames after React has the history.
+            requestAnimationFrame(() => setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms (${h.length} entries), drawn ${since(t)} ms`)));
+            return;
+          }
           append(h);
           setLoaded(true);
         })

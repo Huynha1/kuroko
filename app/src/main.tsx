@@ -4,9 +4,12 @@ import App from "./App";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
 import { installDragGuard } from "./lib/dragGuard";
+import { watchStalls } from "./lib/perfLog";
 
 // Panel dividers keep hold of the mouse until it's let go (see lib/dragGuard.ts).
 installDragGuard();
+// The window stalling (over 2 s without drawing) goes in daemon.log, to find what's slow.
+if ("__TAURI_INTERNALS__" in window) watchStalls();
 
 // In a normal browser during `npm run dev` (not inside Tauri), run the UI on
 // sample data so it can be reviewed visually. See src/dev/browserPreview.ts.

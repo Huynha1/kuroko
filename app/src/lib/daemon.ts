@@ -90,6 +90,8 @@ export const daemon = {
     request<void>("terminals.find", { taskId, session, action, query }),
   /** The chat behind a tab ("main" for the task's first chat), created on first use. */
   openChat: (taskId: string, tabKey: string) => request<Chat>("chats.open", { taskId, tabKey }),
+  /** A line for daemon.log (timings, to find what's slow). */
+  appLog: (line: string) => request<null>("app.log", { line }),
   chatHistory: (chatId: string, afterSeq = 0) => request<ChatEntry[]>("chats.history", { chatId, afterSeq }),
   sendMessage: (chatId: string, text: string, attachments: AttachmentInput[] = []) => {
     // The sidebar lists the tasks you've been working with first (lib/recent.ts).
