@@ -7,6 +7,10 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.44 (2026-12-15)
+
+- More timings in the log, to find what still freezes one long chat while it opens. Splitting its history into pieces didn't help: each piece still took about 5.5 seconds, while another chat's pieces took milliseconds. A slow answer from the background process is now logged with its size and how long it took to arrive, apart from handing it to the window. Each time the window stops drawing, the log now says whether the page's own code was busy meanwhile, and how many events (and the largest) the background process sent. The chat-opened line now gives the slowest piece's size.
+
 ## v0.1.43 (2026-12-15)
 
 - Long chats no longer freeze Kuroko while they open. On one 1,800-entry chat, Kuroko's own timing showed the window frozen for 78 seconds while it took in the chat's history in one large piece; the background process had answered in under a second. The history now comes in pieces of about 256 KB, with the window free to draw between them, and is shown once it's all in. The log now times each piece.

@@ -76,11 +76,14 @@ export function useChat(taskId: string, tabKey: string) {
       let after = lastSeq.current;
       let pieces = 0;
       let slowest = 0;
+      let slowestSize = "";
       try {
         for (;;) {
           const t = performance.now();
           const piece = await daemon.chatHistory(id, after, HISTORY_PIECE);
-          slowest = Math.max(slowest, since(t));
+          const took = since(t);
+          if (o && took > slowest) slowestSize = `${piece.length} entries, ${JSON.stringify(piece).length} bytes`;
+          slowest = Math.max(slowest, took);
           pieces++;
           if (current.current !== id) return;
           if (!piece.length) break;
@@ -100,7 +103,7 @@ export function useChat(taskId: string, tabKey: string) {
         const fetched = since(o.t);
         // Drawn: the next frames after React has the history.
         requestAnimationFrame(() =>
-          setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms in ${pieces} pieces (slowest ${slowest} ms, ${got.length} entries), drawn ${since(t)} ms`)),
+          setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms in ${pieces} pieces (slowest ${slowest} ms for ${slowestSize}; ${got.length} entries), drawn ${since(t)} ms`)),
         );
       }
     },

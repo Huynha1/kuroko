@@ -23,7 +23,20 @@ async fn daemon_request(
     method: String,
     params: Option<Value>,
 ) -> Result<Value, String> {
-    daemon.request(&method, params).await
+    let started = std::time::Instant::now();
+    let result = daemon.request(&method, params).await;
+    // A slow answer goes in daemon.log, with its size: how long the daemon (and the connection
+    // to it) took, apart from handing the answer to the window. Numbers only.
+    let ms = started.elapsed().as_millis();
+    if ms > 1000 && method != "app.log" {
+        let bytes = result.as_ref().map(|v| v.to_string().len()).unwrap_or(0);
+        let daemon = daemon.inner().clone();
+        tauri::async_runtime::spawn(async move {
+            let line = format!("bridge: {method} answered in {ms} ms, {bytes} bytes");
+            let _ = daemon.request("app.log", Some(serde_json::json!({ "line": line }))).await;
+        });
+    }
+    result
 }
 
 #[tauri::command]
