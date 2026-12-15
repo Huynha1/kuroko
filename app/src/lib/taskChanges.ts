@@ -34,6 +34,8 @@ export interface TaskGit {
   prs: { repo: string; pr: PullRequest; current: boolean }[];
   /** Several repos: figures name theirs. */
   multiRepo: boolean;
+  /** GitHub has been asked about pull requests (before that, none is assumed missing). */
+  prsKnown: boolean;
 }
 
 const byTask = new Map<string, TaskChanges | null>();
@@ -41,7 +43,7 @@ const gitByTask = new Map<string, TaskGit>();
 const listeners = new Set<() => void>();
 
 /** Called with each fresh read of the task's repos (null: none, or not read yet). */
-export function setTaskChanges(taskId: string, status: ShipStatus | null) {
+export function setTaskChanges(taskId: string, status: ShipStatus | null, prsKnown = true) {
   const repos = (status?.repos ?? [])
     // A repo the task has worked in (it has the task's branch) stays, even once everything is
     // pushed straight to main and nothing differs any more: that's "all pushed", not nothing.
@@ -83,6 +85,7 @@ export function setTaskChanges(taskId: string, status: ShipStatus | null) {
         .map((pr) => ({ repo: r.name, pr, current: false })),
     ]),
     multiRepo: all.length > 1,
+    prsKnown,
   };
   if (JSON.stringify(gitByTask.get(taskId) ?? null) === JSON.stringify(git)) return;
   byTask.set(taskId, next);
@@ -99,7 +102,7 @@ export function githubUrl(remote: string | null): string | null {
 
 const active = (r: ShipStatus["repos"][number]) => r.files > 0 || r.uncommitted > 0 || r.unpushed > 0 || !!r.upstream;
 
-const NO_GIT: TaskGit = { changes: null, branches: [], prs: [], multiRepo: false };
+const NO_GIT: TaskGit = { changes: null, branches: [], prs: [], multiRepo: false, prsKnown: false };
 
 export function useTaskGit(taskId: string): TaskGit {
   return useSyncExternalStore(

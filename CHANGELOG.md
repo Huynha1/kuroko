@@ -7,6 +7,18 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.40 (2026-12-15)
+
+- Tasks no longer have an icon or colour: they made the sidebar busy, and pushed some titles out of line with the rest. Gone from the sidebar, the task header, the right-click menu, New task and the project page. Projects keep theirs. Icons already set on tasks are kept, just not shown.
+- A web page no longer turns black when a dialog, menu or popover opens over it (renaming a task, say). Pages are native views drawn above the app, so Kuroko hides them while something of its own is on top; it now shows a still picture of the page in its place until it comes back. The same goes while you drag tabs.
+- The sidebar's Repositories list folds away like Completed: click its heading (a count shows while it's folded). Kuroko remembers it, and the repo you're looking at stays shown.
+- Coming back to a task whose pull requests had merged no longer shows "Open pull request" for a few seconds. The quick read that opens the git strip doesn't ask GitHub, and on reopening a task it had no pull requests to go on. It now keeps the last ones known (while the app runs), and never offers "Open pull request" before GitHub has been asked.
+- The turn lines at the chat's left edge light up where you are again in long chats. Since long chats started opening with just their latest part, scrolling through a long run of tool calls whose message wasn't drawn lit no line.
+- Settings → About shows which Claude Code your chats run and its version: your own (it updates itself) or Kuroko's built-in copy (it updates only with Kuroko), and whether a newer Claude Code is out. When yours is behind, **Update Claude Code** runs `claude update`. On a Mac without its own, it shows the command to install one.
+- Side panel tabs no longer squeeze down to just icons while the bar still has room. They keep their names (cut short as they shrink) until each would be under about 80 px. Before, Kuroko guessed the toolbar's width and allowed 96 px per tab, so seven tabs went to icons with plenty of space left.
+- The repo page shows your pull requests there. Each task in "Tasks using this repo" carries a badge for its pull request (#142 · Changes requested, Approved, Checks failing or running, Draft, Merged); click it to open the pull request on GitHub. Your pull requests that no task made get their own "Other pull requests" list, shown only when there are some, with ones merged in the last week folded away. Read with `gh` when the page opens.
+- Side panel tabs move smoothly when you drag them: the others slide aside and a dashed placeholder shows where the tab will land (instead of a blue line), and it glides into place when you let go. Tabs can also be dragged up and down in the "All tabs" list to rearrange them.
+
 ## v0.1.39 (2026-12-11)
 
 - Dev servers are shown wherever they run: Kuroko spots anything listening on a local port from a task's folder, whether Claude started it in the background or in a terminal, or you did. The sidebar shows a green "● localhost:5173" line under the task (click to open it in the side panel), and the status line a "● Dev :5173" figure: click it to open the page, show the terminal it runs in, or stop one running in the background.

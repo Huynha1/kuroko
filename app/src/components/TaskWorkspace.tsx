@@ -304,6 +304,10 @@ interface Props {
  * The task's tabs and splits: chat, terminals (and later browser, diff and file
  * tabs). Each task remembers its own layout.
  */
+/** Each task's last full git read (with its pull requests), kept while the app runs: reopening a
+ * task, the quick local read shows these until GitHub answers again. */
+const lastFullShip = new Map<string, ShipStatus>();
+
 export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onNewTask, onError, sideModel = null, sidebarOpen = false }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -341,12 +345,16 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         .then((s) =>
           setShipStatus((cur) => {
             if (id !== currentTask.current) return cur; // read for a task that's no longer open
-            // A quick read has no PRs: keep the ones already known.
-            if (!prs && cur)
+            // A quick read has no PRs: keep the ones already known. Just opened (nothing shown
+            // yet), the last full read's: else a task whose PRs merged offered "Open pull
+            // request" until GitHub answered again.
+            const was = cur ?? lastFullShip.get(id);
+            if (prs) lastFullShip.set(id, s);
+            else if (was)
               s = {
                 ...s,
                 repos: s.repos.map((r) => {
-                  const known = cur.repos.find((c) => c.repoId === r.repoId);
+                  const known = was.repos.find((c) => c.repoId === r.repoId);
                   // Still on the same branch: its PR is the one known; a new branch's shows on the next full read.
                   const pr = known?.pr && known.pr.branch === r.branch ? known.pr : null;
                   return { ...r, pr, prs: known?.prs ?? [] };
@@ -376,7 +384,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   // Only figures read for this task: until its first read, the chat keeps what it showed last time.
   const shipRead = ship.taskId === task.id && ship.read;
   useEffect(() => {
-    if (shipRead) setTaskChanges(task.id, shipStatus);
+    // Until GitHub has been asked about this task's pull requests, none is assumed missing.
+    if (shipRead) setTaskChanges(task.id, shipStatus, lastFullShip.has(task.id));
   }, [task.id, shipStatus, shipRead]);
   // An agent finishing a turn may have committed or changed files.
   const anyRunning = taskChats.some((c) => c.status === "running");

@@ -45,7 +45,7 @@ function findGh(): Promise<string | null> {
   return ghPath;
 }
 
-async function gh(cwd: string, ...args: string[]): Promise<string> {
+export async function gh(cwd: string, ...args: string[]): Promise<string> {
   const path = await findGh();
   if (!path) throw new Error("gh isn't installed.");
   const { stdout } = await run(path, args, { cwd, maxBuffer: 8 * 1024 * 1024 });
@@ -57,7 +57,7 @@ async function gh(cwd: string, ...args: string[]): Promise<string> {
 let ghKnown: { state: GhState; at: number } | null = null;
 const GH_FRESH_MS = 5 * 60_000;
 
-async function ghState(): Promise<GhState> {
+export async function ghState(): Promise<GhState> {
   if (ghKnown?.state === "ready" && Date.now() - ghKnown.at < GH_FRESH_MS) return "ready";
   const path = await findGh();
   let state: GhState;

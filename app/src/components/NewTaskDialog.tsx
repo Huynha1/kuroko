@@ -12,8 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { RepoChecklist } from "@/components/RepoChecklist";
-import { AppearanceButton } from "@/components/AppearanceDialog";
-import { Layers, MessageSquare } from "lucide-react";
+import { Layers } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { daemon, errorText, previewTaskName } from "@/lib/daemon";
 import type { Project, Repo, Task } from "@/types";
@@ -35,8 +34,6 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState<string>(NO_PROJECT);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [icon, setIcon] = useState<string | null>(null);
-  const [color, setColor] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -45,8 +42,6 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
     const pid = defaultProjectId && projects.some((p) => p.id === defaultProjectId) ? defaultProjectId : NO_PROJECT;
     setTitle("");
     setError(null);
-    setIcon(null);
-    setColor(null);
     setProjectId(pid);
     // Only a repo's own page starts with that repo ticked; otherwise agents add repos as they need them.
     setSelected(new Set(defaultRepoIds ?? []));
@@ -70,10 +65,6 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
         repos.filter((r) => selected.has(r.id)).map((r) => r.id),
         projectId === NO_PROJECT ? null : projectId,
       );
-      if (icon || color) {
-        // Applied right after creating; if it fails the task still exists, so just report it.
-        await daemon.setAppearance("task", task.id, icon, color).catch((err) => setError(errorText(err)));
-      }
       onCreated(task);
       onOpenChange(false);
     } catch (err) {
@@ -97,15 +88,6 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
           <div className="space-y-2">
             <Label htmlFor="task-title">Task or ticket</Label>
             <div className="flex gap-2">
-              <AppearanceButton
-                icon={icon}
-                color={color}
-                fallback={MessageSquare}
-                onChange={(i, c) => {
-                  setIcon(i);
-                  setColor(c);
-                }}
-              />
               <Input
                 id="task-title"
                 autoFocus

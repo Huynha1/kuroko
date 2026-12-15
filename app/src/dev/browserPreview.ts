@@ -1006,6 +1006,24 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return "# Project notes\n\nShared instructions for every task in this project.\n";
     case "projects.setNotes":
       return null;
+    case "claude.info":
+      return { using: "yours", yours: { version: "2.1.338", path: "/Users/you/.local/bin/claude" }, bundled: "2.1.335", latest: "2.1.340" };
+    case "claude.update":
+      return new Promise((r) => setTimeout(() => r({ message: "Successfully updated from 2.1.338 to version 2.1.340", info: { using: "yours", yours: { version: "2.1.340", path: "/Users/you/.local/bin/claude" }, bundled: "2.1.335", latest: "2.1.340" } }), 1500));
+    case "repos.pullRequests": {
+      // Sample: the first two tasks on the repo have pull requests, plus two opened by hand.
+      const on = tasks.filter((t) => t.repos.some((r) => r.repoId === p.repoId) && t.branch);
+      const url = (n: number) => `https://github.com/example/web-app/pull/${n}`;
+      const day = 86_400_000;
+      const prs = [
+        on[0] && { number: 142, url: url(142), title: on[0].title, branch: on[0].branch, state: "open", review: "changes", checks: "pass", mergedAt: null },
+        on[1] && { number: 139, url: url(139), title: on[1].title, branch: on[1].branch, state: "open", review: "approved", checks: "pending", mergedAt: null },
+        { number: 141, url: url(141), title: "Bump the payments SDK", branch: "chore/bump-payments", state: "open", review: "waiting", checks: "fail", mergedAt: null },
+        { number: 135, url: url(135), title: "Draft: new receipts layout", branch: "receipts-layout", state: "draft", review: null, checks: null, mergedAt: null },
+        { number: 131, url: url(131), title: "Fix flaky cart test", branch: "fix/flaky-cart", state: "merged", review: null, checks: null, mergedAt: new Date(Date.now() - 2 * day).toISOString() },
+      ].filter(Boolean);
+      return { gh: "ready", prs };
+    }
     case "repos.info":
       return {
         branch: "main", changedFiles: 0, lastCommit: "Fix typo in README",

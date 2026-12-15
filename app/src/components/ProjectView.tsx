@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Check, ChevronDown, FolderGit2, FolderOpen, Loader2, MessageSquare, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Check, ChevronDown, FolderGit2, FolderOpen, Loader2, Pencil, Plus, Trash2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -326,8 +326,6 @@ export function ProjectView({ project, repos, tasks, onOpenTask, onOpenRepo, onN
                       className="flex w-full items-center gap-3 px-4 py-2 text-left text-sm hover:bg-muted/50"
                     >
                       <StatusDot status={t.status} />
-                      {/* An empty slot without an icon, so the titles line up. */}
-                      {t.icon ? <ItemIcon icon={t.icon} color={t.color} fallback={MessageSquare} /> : <span className="size-3.5 shrink-0" />}
                       <span className="min-w-0 flex-1 truncate">{t.title}</span>
                       <span className="max-w-[45%] shrink-0 truncate font-mono text-[11px] text-muted-foreground" title={t.branch || "No changes yet, so no branch yet"}>
                         {t.branch || "no branch yet"}

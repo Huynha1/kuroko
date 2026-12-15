@@ -380,6 +380,64 @@ unsafe fn no_insets(page: &objc2_app_kit::NSView) {
     }
 }
 
+/// A still picture of the page (a JPEG data URL), shown in its place while it's hidden because
+/// the app draws over it (a dialog, a menu): native pages sit above the app's own, so without
+/// it the page's area went black.
+#[cfg(target_os = "macos")]
+#[tauri::command]
+pub async fn browser_snapshot(browsers: tauri::State<'_, Browsers>, id: String) -> Result<String, String> {
+    use base64::Engine;
+    use block2::RcBlock;
+    use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
+    use std::sync::{Arc, Mutex};
+
+    let webview = browsers.get(&id)?;
+    let (tx, rx) = std::sync::mpsc::channel::<Option<Vec<u8>>>();
+    let tx = Arc::new(Mutex::new(Some(tx)));
+    webview
+        .with_webview(move |w| unsafe {
+            let page = w.inner() as *mut AnyObject;
+            let tx = tx.clone();
+            // Called on the main thread with an NSImage (or nil and an error).
+            let done = RcBlock::new(move |image: *mut AnyObject, _err: *mut AnyObject| {
+                let bytes = if image.is_null() {
+                    None
+                } else {
+                    let tiff: *mut AnyObject = msg_send![image, TIFFRepresentation];
+                    let rep: *mut AnyObject = if tiff.is_null() { std::ptr::null_mut() } else { msg_send![class!(NSBitmapImageRep), imageRepWithData: tiff] };
+                    let props: *mut AnyObject = msg_send![class!(NSDictionary), dictionary];
+                    // NSBitmapImageFileTypeJPEG = 3
+                    let data: *mut AnyObject = if rep.is_null() { std::ptr::null_mut() } else { msg_send![rep, representationUsingType: 3usize, properties: props] };
+                    if data.is_null() {
+                        None
+                    } else {
+                        let len: usize = msg_send![data, length];
+                        let ptr: *const u8 = msg_send![data, bytes];
+                        Some(std::slice::from_raw_parts(ptr, len).to_vec())
+                    }
+                };
+                if let Some(tx) = tx.lock().ok().and_then(|mut t| t.take()) {
+                    let _ = tx.send(bytes);
+                }
+            });
+            let none: *mut AnyObject = std::ptr::null_mut();
+            let _: () = msg_send![page, takeSnapshotWithConfiguration: none, completionHandler: &*done];
+        })
+        .map_err(|e| e.to_string())?;
+    let bytes = rx
+        .recv_timeout(std::time::Duration::from_millis(800))
+        .map_err(|_| "no snapshot".to_string())?
+        .ok_or("no snapshot")?;
+    Ok(format!("data:image/jpeg;base64,{}", base64::engine::general_purpose::STANDARD.encode(bytes)))
+}
+
+#[cfg(not(target_os = "macos"))]
+#[tauri::command]
+pub async fn browser_snapshot(_id: String) -> Result<String, String> {
+    Err("not supported".into())
+}
+
 /// Shows or hides a browser (hidden while its tab isn't visible or something overlaps it).
 #[tauri::command]
 pub async fn browser_set_visible(browsers: tauri::State<'_, Browsers>, id: String, visible: bool) -> Result<(), String> {

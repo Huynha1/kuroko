@@ -9,7 +9,6 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { ItemIcon } from "@/lib/appearance";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Project, Task } from "@/types";
@@ -138,7 +137,6 @@ export function RemoveProjectDialog({
           <ul className="max-h-36 overflow-y-auto rounded-md border px-3 py-2 text-sm">
             {tasks.map((t) => (
               <li key={t.id} className="flex min-w-0 items-center gap-2 py-0.5">
-                <ItemIcon icon={t.icon} color={t.color} className="size-3.5 shrink-0" />
                 <span className="min-w-0 truncate">{t.title}</span>
                 {t.branch && <code className="ml-auto max-w-[45%] min-w-0 shrink-0 truncate font-mono text-xs text-muted-foreground">{t.branch}</code>}
               </li>

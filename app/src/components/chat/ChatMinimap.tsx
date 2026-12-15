@@ -76,6 +76,12 @@ export function ChatMinimap({
       setRoomy(!!inner && inner.getBoundingClientRect().left - box.left >= ROOMY_GUTTER);
       // A turn runs from its message to the next one's.
       const tops = turns.map((t) => elementOf(t.key)?.getBoundingClientRect().top ?? null);
+      // A long chat draws only its latest part, which can start partway through a turn (a long
+      // run of tool calls): what's drawn above the first message shown belongs to the turn before
+      // it, whose message isn't drawn. Without this, scrolling through it lit no line.
+      const firstDrawn = tops.findIndex((t) => t != null);
+      const partial = firstDrawn > 0 ? firstDrawn - 1 : firstDrawn < 0 ? n - 1 : -1;
+      if (partial >= 0) tops[partial] = box.top - el.scrollTop;
       let first = -1;
       let last = -1;
       for (let i = 0; i < n; i++) {

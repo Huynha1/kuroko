@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, Bot, ChevronDown, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { TabSiteIcon } from "@/components/SiteIcon";
+import { useReorder } from "@/lib/useReorder";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
 import { SideChat } from "@/components/side/SideChat";
 import { ChangesView } from "@/components/side/ChangesView";
@@ -149,54 +150,30 @@ export function SidePanel({
   // Too narrow for every tab's name: the tabs show just their icons (names on hover).
   const bar = useRef<HTMLDivElement>(null);
   const strip = useRef<HTMLDivElement>(null);
-  // A tab being dragged along the bar to a new place: where it would go, and where the line shows.
-  const [reorder, setReorder] = useState<{ id: string; to: number; x: number } | null>(null);
-  const startReorder = (e: React.PointerEvent, id: string) => {
-    if (e.button !== 0 || (e.target as Element).closest("button")) return;
-    const startX = e.clientX;
-    let moving = false;
-    let to = -1;
-    const move = (ev: PointerEvent) => {
-      if (!moving && Math.abs(ev.clientX - startX) < 5) return;
-      moving = true;
-      const box = bar.current?.getBoundingClientRect();
-      const list = strip.current;
-      // Dragged down off the bar (a terminal going under the chat): no new place in the bar.
-      if (!box || !list || ev.clientY < box.top - 16 || ev.clientY > box.bottom + 16) {
-        to = -1;
-        setReorder(null);
-        return;
-      }
-      const others = [...list.querySelectorAll<HTMLElement>("[data-side-tab]")].filter((el) => el.dataset.sideTab !== id);
-      to = others.filter((el) => {
-        const r = el.getBoundingClientRect();
-        return ev.clientX > r.left + r.width / 2;
-      }).length;
-      const left = list.getBoundingClientRect().left;
-      const x = others.length === 0 ? 0 : to < others.length ? others[to].getBoundingClientRect().left : others[others.length - 1].getBoundingClientRect().right;
-      setReorder({ id, to, x: x - left });
-    };
-    const end = (ev: Event) => {
-      window.removeEventListener("pointermove", move);
-      window.removeEventListener("pointerup", end);
-      window.removeEventListener("pointercancel", end);
-      if (moving && to >= 0 && ev.type === "pointerup") moveSideTab(task.id, id, to);
-      setReorder(null);
-    };
-    window.addEventListener("pointermove", move);
-    window.addEventListener("pointerup", end);
-    window.addEventListener("pointercancel", end);
-  };
-  const [barWidth, setBarWidth] = useState(0);
+  // A tab dragged along the bar to a new place: the others slide aside, a placeholder shows where it lands.
+  const reorder = useReorder({ axis: "x", container: strip, attr: "data-side-tab", onMove: (id, to) => moveSideTab(task.id, id, to), leaveAfter: 16 });
+  // Names show while every tab gets at least NAMED_MIN px of the room the toolbar leaves (names cut
+  // short as they shrink); past that, just icons. The toolbar is measured (its "Full screen ·
+  // Restore" pill is wide), with room kept for the All tabs button so the switch doesn't flicker.
+  const tools = useRef<HTMLDivElement>(null);
+  const [room, setRoom] = useState({ bar: 0, tools: 0 });
   useEffect(() => {
     const el = bar.current;
-    if (!el) return;
-    const ro = new ResizeObserver(([e]) => setBarWidth(e.contentRect.width));
+    const tb = tools.current;
+    if (!el || !tb) return;
+    const measure = () => {
+      // The toolbar's buttons, not its stretchy spacer.
+      const used = [...tb.children].reduce((sum, c) => sum + (c.hasAttribute("data-spacer") ? 0 : (c as HTMLElement).offsetWidth + 2), 8);
+      const allTabs = tb.querySelector("[data-all-tabs]") ? 0 : ALL_TABS_WIDTH;
+      setRoom((r) => (r.bar === el.clientWidth && r.tools === used + allTabs ? r : { bar: el.clientWidth, tools: used + allTabs }));
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
     ro.observe(el);
+    ro.observe(tb);
     return () => ro.disconnect();
   }, []);
-  // Room for the toolbar buttons (~100px), then ~96px per named tab.
-  const iconsOnly = barWidth > 0 && (barWidth - 100) / Math.max(panel.tabs.length, 1) < 96;
+  const iconsOnly = room.bar > 0 && (room.bar - room.tools) / Math.max(panel.tabs.length, 1) < NAMED_MIN;
   useEffect(() => {
     // Only while it's open (it stays mounted, collapsed, when closed).
     if (panel.open && panel.tabs.length === 0) requestAnimationFrame(() => root.current?.focus());
@@ -236,13 +213,14 @@ export function SidePanel({
         }}
       >
         <div ref={strip} className="relative flex min-w-0 flex-initial items-stretch overflow-hidden">
-          {/* Where a dragged tab would go. */}
-          {reorder && <span className="pointer-events-none absolute inset-y-1 z-10 w-0.5 -translate-x-1/2 rounded-full bg-sky-500" style={{ left: Math.max(1, reorder.x) }} />}
+          {/* Where a dragged tab will land. */}
+          {reorder.slot && <ReorderSlot axis="x" slot={reorder.slot} />}
           {panel.tabs.map((t) => (
             <Tab
               key={t.id}
-              dragging={reorder?.id === t.id}
-              onReorder={(e) => startReorder(e, t.id)}
+              dragging={reorder.draggingId === t.id}
+              dragStyle={reorder.styleOf(t.id)}
+              onReorder={(e) => reorder.start(e, t.id)}
               tab={t}
               title={tabTitle(t, task, panel.tabs.filter((x) => x.kind === "chat").indexOf(t), allChats)}
               selected={t.id === panel.active}
@@ -254,9 +232,9 @@ export function SidePanel({
             />
           ))}
         </div>
-        <div className="flex flex-[1_0_auto] items-center gap-0.5 px-1">
+        <div ref={tools} className="flex flex-[1_0_auto] items-center gap-0.5 px-1">
           <AddMenu onAdd={add} />
-          <div className="flex-1" />
+          <div data-spacer className="flex-1" />
           {/* Squeezed to icons: every tab by name, from a list (as in the workspace's panes). */}
           {iconsOnly && panel.tabs.length > 1 && <AllTabs task={task} tabs={panel.tabs} active={panel.active} chats={allChats} />}
           {panel.full ? (
@@ -353,6 +331,11 @@ export function SidePanel({
   );
 }
 
+/** The narrowest a tab shows its name at (icon, a few letters, close button). */
+const NAMED_MIN = 80;
+/** Room kept for the All tabs button (shown once tabs are just icons). */
+const ALL_TABS_WIDTH = 50;
+
 function Tab({
   tab,
   title,
@@ -364,6 +347,7 @@ function Tab({
   onDragStart,
   onReorder,
   dragging,
+  dragStyle,
 }: {
   tab: SideTab;
   title: string;
@@ -379,6 +363,8 @@ function Tab({
   onReorder: (e: React.PointerEvent) => void;
   /** Being dragged to a new place. */
   dragging: boolean;
+  /** Moved while a tab is dragged. */
+  dragStyle?: React.CSSProperties;
 }) {
   const item = itemOf(tab.kind);
   const chat = useSideChat(tab.id);
@@ -389,7 +375,7 @@ function Tab({
       // Tabs share the bar when the panel is narrow: each shrinks (its name cut short, down to its
       // icon) rather than pushing the last ones out of sight.
       data-side-tab={tab.id}
-      className={cn(tabClass(selected, "duration-200 animate-in fade-in-0"), "min-w-9 shrink overflow-hidden", iconOnly && "justify-center px-2.5", dragging && "opacity-50")}
+      className={cn(tabClass(selected, "duration-200 animate-in fade-in-0"), "min-w-9 shrink overflow-hidden", iconOnly && "justify-center px-2.5", dragging && "rounded-sm bg-sidebar text-foreground shadow-lg ring-1 ring-sky-500/50")}
       title={title}
       onMouseDown={(e) => {
         if (e.button === 1) {
@@ -404,7 +390,7 @@ function Tab({
         // A terminal can also be dragged down under the chat.
         if (onDragStart && e.button === 0 && !(e.target as Element).closest("button")) onDragStart(e);
       }}
-      style={{ touchAction: "none" }}
+      style={{ touchAction: "none", ...dragStyle }}
     >
       {tab.kind === "browser" ? <TabSiteIcon url={tab.url ?? ""} /> : <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />}
       {ran && <span title={ranTip(ran)} className="-ml-1 size-1.5 shrink-0 -translate-y-1 rounded-full bg-sky-400 duration-200 animate-in zoom-in-50" />}
@@ -594,10 +580,13 @@ function ItemList({
 /** Every tab by name, for when the bar has squeezed them down to icons. */
 function AllTabs({ task, tabs, active, chats }: { task: Task; tabs: SideTab[]; active: string | null; chats: Chat[] }) {
   const [open, setOpen] = useState(false);
+  // Drag a row up or down to move the tab.
+  const list = useRef<HTMLDivElement>(null);
+  const reorder = useReorder({ axis: "y", container: list, attr: "data-all-tab", onMove: (id, to) => moveSideTab(task.id, id, to) });
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button title={`All tabs (${tabs.length})`} className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums")}>
+        <button data-all-tabs title={`All tabs (${tabs.length})`} className={cn(TOOLBAR_BUTTON, "w-auto gap-0.5 px-1 text-[11px] tabular-nums")}>
           <GalleryHorizontalEnd className="mr-0.5 size-3" />
           {tabs.length}
           <ChevronDown className="size-3" />
@@ -605,13 +594,18 @@ function AllTabs({ task, tabs, active, chats }: { task: Task; tabs: SideTab[]; a
       </PopoverTrigger>
       <PopoverContent align="end" className="w-72 gap-0 p-1" sideOffset={4}>
         <div className="max-h-80 overflow-y-auto">
+          <div ref={list} className="relative">
+          {reorder.slot && <ReorderSlot axis="y" slot={reorder.slot} />}
           {tabs.map((t) => {
             const item = itemOf(t.kind);
             return (
               <div
                 key={t.id}
+                data-all-tab={t.id}
                 role="button"
                 tabIndex={0}
+                onPointerDown={(e) => reorder.start(e, t.id)}
+                style={{ touchAction: "none", ...reorder.styleOf(t.id) }}
                 onClick={() => {
                   selectSideTab(task.id, t.id);
                   setOpen(false);
@@ -620,6 +614,9 @@ function AllTabs({ task, tabs, active, chats }: { task: Task; tabs: SideTab[]; a
                 className={cn(
                   "group/item flex h-7 cursor-default items-center gap-2 rounded-md px-2 text-xs outline-none transition-colors hover:bg-accent focus-visible:bg-accent",
                   t.id === active && "bg-accent/60 font-medium",
+                  reorder.draggingId === t.id && "bg-popover shadow-lg ring-1 ring-sky-500/50",
+                  reorder.draggingId && "hover:bg-transparent",
+                  reorder.draggingId === t.id && t.id === active && "hover:bg-popover",
                 )}
               >
                 {t.kind === "browser" ? <TabSiteIcon url={t.url ?? ""} className="text-muted-foreground" /> : <item.icon className="size-3.5 shrink-0 text-muted-foreground" />}
@@ -637,8 +634,25 @@ function AllTabs({ task, tabs, active, chats }: { task: Task; tabs: SideTab[]; a
               </div>
             );
           })}
+          </div>
         </div>
       </PopoverContent>
     </Popover>
+  );
+}
+
+/** The placeholder where a dragged tab will land. */
+function ReorderSlot({ axis, slot }: { axis: "x" | "y"; slot: { start: number; size: number } }) {
+  return (
+    <span
+      className={cn(
+        "pointer-events-none absolute rounded-md border border-dashed border-sky-500/60 bg-sky-500/10 duration-150 animate-in fade-in-0 zoom-in-95",
+        axis === "x" ? "inset-y-1" : "inset-x-0",
+      )}
+      style={{
+        ...(axis === "x" ? { left: slot.start + 2, width: slot.size - 4 } : { top: slot.start, height: slot.size }),
+        transition: "left 200ms cubic-bezier(0.2, 0, 0, 1), top 200ms cubic-bezier(0.2, 0, 0, 1)",
+      }}
+    />
   );
 }

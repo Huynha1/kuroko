@@ -350,6 +350,38 @@ export interface SkillInfo {
   path: string | null;
 }
 
+/** One of your pull requests in a repo (its page lists them, by task where one made it). */
+export interface RepoPullRequest {
+  number: number;
+  url: string;
+  title: string;
+  /** The branch it is from. */
+  branch: string;
+  state: "open" | "draft" | "merged";
+  /** Reviewers' verdict so far ("waiting": none yet). */
+  review: "approved" | "changes" | "waiting" | null;
+  /** Its checks taken together (null: it has none). */
+  checks: "pass" | "fail" | "pending" | null;
+  /** When it merged (merged ones show for a week). */
+  mergedAt: string | null;
+}
+
+export interface RepoPullRequests {
+  gh: GhState;
+  prs: RepoPullRequest[];
+}
+
+/** Settings → About: the Claude Code chats run (yours when it's at least as new as Kuroko's own). */
+export interface ClaudeCodeInfo {
+  using: "yours" | "bundled";
+  /** Your installed `claude`, if any. */
+  yours: { version: string; path: string } | null;
+  /** The copy that comes with Kuroko (changes only when Kuroko updates). */
+  bundled: string;
+  /** The newest Claude Code out (null: couldn't ask). */
+  latest: string | null;
+}
+
 export interface RepoInfo {
   branch: string;
   changedFiles: number;

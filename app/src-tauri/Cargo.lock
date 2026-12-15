@@ -2137,8 +2137,10 @@ dependencies = [
 
 [[package]]
 name = "kuroko"
-version = "0.1.39"
+version = "0.1.40"
 dependencies = [
+ "base64 0.21.7",
+ "block2",
  "objc2",
  "objc2-app-kit",
  "objc2-core-foundation",

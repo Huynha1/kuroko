@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, RepoChanges, RepoInfo, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -34,7 +34,13 @@ export const daemon = {
   state: () => request<Snapshot>("state"),
   addRepo: (repoPath: string) => request<Repo>("repos.add", { repoPath }),
   removeRepo: (repoId: string) => request<void>("repos.remove", { repoId }),
+  /** Which Claude Code chats run, its versions, and the newest out. */
+  claudeInfo: () => request<ClaudeCodeInfo>("claude.info"),
+  /** Runs `claude update` on your own Claude Code. */
+  updateClaude: () => request<{ message: string; info: ClaudeCodeInfo }>("claude.update"),
   repoInfo: (repoId: string) => request<RepoInfo>("repos.info", { repoId }),
+  /** Your open pull requests in the repo, and ones merged this week (read with gh). */
+  repoPullRequests: (repoId: string) => request<RepoPullRequests>("repos.pullRequests", { repoId }),
   createProject: (title: string, description: string, defaultRepoIds: string[]) =>
     request<Project>("projects.create", { title, description, defaultRepoIds }),
   updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[]; branchTemplate?: string }) =>

@@ -16,7 +16,7 @@ import { BROWSER_SLEEPS, setBrowserSleep, useBrowserSleep, type BrowserSleep } f
 import { usePickerModels } from "@/lib/modelList";
 import { ModelSettings, gatewayIdOf } from "@/components/ModelSettings";
 import { daemon, errorText } from "@/lib/daemon";
-import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, Effort, GatewayModels } from "@/types";
+import type { AgentSettings, ChatMode, ChatModel, ClaudeAccount, ClaudeCodeInfo, Effort, GatewayModels } from "@/types";
 import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls";
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
@@ -190,6 +190,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "storage", label: "Storage", words: "disk space delete clean up worktrees" },
   { section: "usage", label: "Usage", words: "cost spend tokens money price chart daily weekly monthly limits budget" },
   { section: "about", label: "Version", words: "about build" },
+  { section: "about", label: "Claude Code", words: "claude version update installed built-in bundled sdk" },
   { section: "about", label: "Daemon", words: "background process restart" },
   { section: "about", label: "Updates", words: "check update restart release" },
   { section: "about", label: "What's new", words: "release notes changelog changes version new" },
@@ -1045,6 +1046,7 @@ function AboutSection({ connection }: { connection: Connection }) {
       <div className="divide-y rounded-lg border text-sm">
         <Row label="Version" value={version ?? "…"} />
         <UpdateRow />
+        <ClaudeRow />
         <Row
           label="Daemon"
           value={connection === "connected" ? "Connected" : connection === "connecting" ? "Connecting…" : "Unreachable"}
@@ -1112,6 +1114,97 @@ function ReleaseNotes({ version }: { version: string }) {
             </div>
           )}
         </>
+      )}
+    </div>
+  );
+}
+
+const INSTALL_CLAUDE = "curl -fsSL https://claude.ai/install.sh | bash";
+
+function olderThan(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => v.split(".").map(Number));
+  return (x[0] - y[0] || x[1] - y[1] || x[2] - y[2]) < 0;
+}
+
+/**
+ * Settings → About: the Claude Code chats run. Yours (it updates itself) when it's at least as
+ * new as Kuroko's built-in copy, which only changes when Kuroko updates. Says when a newer one is out.
+ */
+function ClaudeRow() {
+  const [info, setInfo] = useState<ClaudeCodeInfo | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
+  const [updating, setUpdating] = useState(false);
+  const [done, setDone] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+  useEffect(() => {
+    daemon.claudeInfo().then(setInfo).catch((err) => setFailed(errorText(err)));
+  }, []);
+  const update = async () => {
+    setUpdating(true);
+    setFailed(null);
+    setDone(null);
+    try {
+      const r = await daemon.updateClaude();
+      setInfo(r.info);
+      setDone(r.message);
+    } catch (err) {
+      setFailed(errorText(err));
+    } finally {
+      setUpdating(false);
+    }
+  };
+  if (!info) return <Row label="Claude Code" value={failed ? `Couldn't tell: ${failed}` : "…"} />;
+  const current = info.using === "yours" && info.yours ? info.yours.version : info.bundled;
+  const behind = !!info.latest && olderThan(current, info.latest);
+  const value = info.using === "yours" ? `${current}, your own (updates itself)` : `${current}, Kuroko's built-in copy`;
+  const note =
+    info.using === "yours"
+      ? `Kuroko's built-in copy is ${info.bundled}, used only when yours is older than it.`
+      : info.yours
+        ? `Your own (${info.yours.version}) is older than Kuroko's, so chats use Kuroko's. Update yours to use it again.`
+        : "The built-in copy updates only when Kuroko does. Install Claude Code for one that keeps itself up to date (Kuroko uses it once it's at least as new).";
+  return (
+    <div className="flex gap-4 px-3 py-2.5">
+      <span className="w-32 shrink-0 text-muted-foreground">Claude Code</span>
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-x-2">
+          <span>{value}</span>
+          {info.latest &&
+            (behind ? (
+              <span className="text-xs text-amber-400">{info.latest} is out</span>
+            ) : (
+              <span className="text-xs text-emerald-400">Up to date</span>
+            ))}
+        </div>
+        <p className="mt-0.5 text-xs text-muted-foreground">{note}</p>
+        {!info.yours && (
+          <div className="mt-1.5 flex items-center gap-2">
+            <code className="min-w-0 truncate rounded bg-muted px-1.5 py-0.5 font-mono text-[11px]">{INSTALL_CLAUDE}</code>
+            <button
+              onClick={() => {
+                void navigator.clipboard.writeText(INSTALL_CLAUDE);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 1500);
+              }}
+              className="shrink-0 text-xs text-sky-400 hover:underline"
+            >
+              {copied ? "Copied" : "Copy"}
+            </button>
+            <span className="shrink-0 text-xs text-muted-foreground">then run it in Terminal</span>
+          </div>
+        )}
+        {done && <p className="mt-1 text-xs text-emerald-400 duration-200 animate-in fade-in-0">{done}</p>}
+        {failed && <p className="mt-1 text-xs text-red-400">{failed}</p>}
+      </div>
+      {info.yours && (behind || info.using === "bundled") && (
+        <button
+          onClick={() => void update()}
+          disabled={updating}
+          title="Runs claude update"
+          className="flex h-fit shrink-0 items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted disabled:opacity-60"
+        >
+          <RefreshCw className={cn("size-3.5", updating && "animate-spin")} /> {updating ? "Updating…" : "Update Claude Code"}
+        </button>
       )}
     </div>
   );

@@ -30,7 +30,6 @@ export function TaskMenu({
   projects,
   onOpen,
   onRename,
-  onAppearance,
   onRemove,
   onError,
   children,
@@ -39,7 +38,6 @@ export function TaskMenu({
   projects: Project[];
   onOpen: () => void;
   onRename: () => void;
-  onAppearance: () => void;
   onRemove: () => void;
   onError: (message: string) => void;
   children: ReactNode;
@@ -58,9 +56,6 @@ export function TaskMenu({
         {/* A small model names the task from its conversation (the same call as automatic chat titles). */}
         <ContextMenuItem onSelect={() => daemon.regenerateTaskTitle(task.id).catch(fail)}>
           <Sparkles /> Regenerate title
-        </ContextMenuItem>
-        <ContextMenuItem onSelect={onAppearance}>
-          <Palette /> Icon and colour…
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => daemon.setTaskUrgent(task.id, !task.urgent).catch(fail)}>
           <CircleAlert className={task.urgent ? undefined : "text-red-500"} />

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, MessageSquare, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -30,6 +30,7 @@ import type { ApprovalRequest, Chat, Project, ProjectFilter, Repo, Selection, Ta
 
 const COLLAPSED_KEY = "sidebar:collapsedProjects";
 const COMPLETED_OPEN_KEY = "sidebar:completedOpen";
+const REPOS_OPEN_KEY = "sidebar:reposOpen";
 
 interface Props {
   projects: Project[];
@@ -112,6 +113,23 @@ export function Sidebar({
       return false;
     }
   });
+  // The Repositories list folds away too (open unless you've folded it).
+  const [reposOpen, setReposOpen] = useState(() => {
+    try {
+      return localStorage.getItem(REPOS_OPEN_KEY) !== "0";
+    } catch {
+      return true;
+    }
+  });
+  const toggleReposOpen = () =>
+    setReposOpen((o) => {
+      try {
+        localStorage.setItem(REPOS_OPEN_KEY, o ? "0" : "1");
+      } catch {
+        // not remembered
+      }
+      return !o;
+    });
   const toggleCompletedOpen = () =>
     setCompletedOpen((o) => {
       try {
@@ -379,7 +397,6 @@ export function Sidebar({
         projects={projects}
         onOpen={() => onSelect({ kind: "task", id: task.id })}
         onRename={() => onRenameTask(task.id)}
-        onAppearance={() => onEditAppearance("task", task.id)}
         onRemove={() => onRemoveTask(task.id)}
         onError={onError}
       >
@@ -407,7 +424,6 @@ export function Sidebar({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               {task.urgent && <UrgentMark />}
-              <ItemIcon icon={task.icon} color={task.icon ? task.color : null} fallback={MessageSquare} hideWhenUnset />
               <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text", isUnread && "font-semibold text-foreground")}>
                 {task.title}
               </span>
@@ -618,7 +634,6 @@ export function Sidebar({
                 style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
               >
                 <span className="flex min-w-0 items-center gap-1.5">
-                  <ItemIcon icon={dragged.icon} color={dragged.icon ? dragged.color : null} fallback={MessageSquare} hideWhenUnset className="size-3" />
                   <span className="truncate">{dragged.title || "Untitled task"}</span>
                 </span>
                 {/* Where it goes if let go here. */}
@@ -778,6 +793,7 @@ export function Sidebar({
             <SectionHeader
               title="Repositories"
               action={connection === "connected" && repos.length === 0 ? undefined : { label: "Add repository", onClick: addRepo }}
+              fold={repos.length > 0 ? { open: reposOpen, onToggle: toggleReposOpen, count: visibleRepos.length } : undefined}
             />
             {connection === "connected" && repos.length === 0 && (
               <div className="px-2 py-2">
@@ -786,8 +802,9 @@ export function Sidebar({
                 </Button>
               </div>
             )}
-            <ul className="space-y-0.5">
-              {visibleRepos.map((repo) => {
+            <ul key={reposOpen ? "open" : "folded"} className="space-y-0.5 duration-150 animate-in fade-in-0">
+              {/* Folded: just the repo you're looking at, if any. */}
+              {visibleRepos.filter((repo) => reposOpen || (selection?.kind === "repo" && selection.id === repo.id)).map((repo) => {
                 const count = liveTasks.filter((t) => t.repos.some((r) => r.repoId === repo.id)).length;
                 return (
                   <li key={repo.id}>
@@ -862,14 +879,29 @@ export function Sidebar({
 function SectionHeader({
   title,
   action,
+  fold,
 }: {
   title: string;
   action?: { label: string; onClick: () => void; disabled?: boolean };
+  /** A list that folds away: the title toggles it (with a count while folded). */
+  fold?: { open: boolean; onToggle: () => void; count: number };
 }) {
   return (
     // As tall with or without the button, so the list below doesn't shift.
     <div className="flex min-h-7 items-center justify-between px-2 pb-1">
-      <span className="text-xs font-semibold text-muted-foreground">{title}</span>
+      {fold ? (
+        <button
+          onClick={fold.onToggle}
+          title={fold.open ? `Fold away ${title.toLowerCase()}` : `Show ${title.toLowerCase()}`}
+          className="-ml-0.5 flex items-center gap-1 text-xs font-semibold text-muted-foreground transition-colors hover:text-foreground"
+        >
+          <ChevronRight className={cn("size-3.5 transition-transform duration-150", fold.open && "rotate-90")} />
+          {title}
+          {!fold.open && <span className="font-normal text-muted-foreground/70 duration-150 animate-in fade-in-0">{fold.count}</span>}
+        </button>
+      ) : (
+        <span className="text-xs font-semibold text-muted-foreground">{title}</span>
+      )}
       {action && <Button
         variant="ghost"
         size="icon"

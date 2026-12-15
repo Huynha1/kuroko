@@ -190,6 +190,8 @@ export function BrowserView({
   /** The page area; the native page sits exactly over `slotRef` (all of it, or the phone frame in it). */
   const areaRef = useRef<HTMLDivElement>(null);
   const slotRef = useRef<HTMLDivElement>(null);
+  /** A still of the page, shown while it's hidden under something of the app's (a dialog). */
+  const [still, setStill] = useState<string | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Nothing around a browser tab scrolls, but WebKit still scrolls a clipped (overflow-hidden)
   // box to bring a focused field or the address bar's suggestions into view. Outside full
@@ -379,6 +381,8 @@ export function BrowserView({
     let settled = true;
     let checkedAt = 0;
     let lastVisible: boolean | null = null;
+    // Each show or hide: a still that arrives after a newer one is dropped.
+    let visToken = 0;
     let lastId = "";
     const tick = () => {
       raf = requestAnimationFrame(tick);
@@ -392,14 +396,16 @@ export function BrowserView({
         lastVisible = null;
       }
       const r = el.getBoundingClientRect();
-      const visible =
+      const shown =
         r.width > 4 &&
         r.height > 4 &&
         el.getClientRects().length > 0 &&
         live.current.reach === "up" &&
-        live.current.target !== "" &&
-        !document.documentElement.classList.contains("no-select") &&
-        !coveredByOverlay(r);
+        live.current.target !== "";
+      // Something of the app's over it (a dialog, a menu) or a drag under way: the page is
+      // hidden (it would sit above them), and a still of it shows in its place.
+      const covered = shown && (document.documentElement.classList.contains("no-select") || coveredByOverlay(r));
+      const visible = shown && !covered;
       if (visible) {
         const bounds = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
         const place = (check = false) =>
@@ -427,8 +433,22 @@ export function BrowserView({
         }
       }
       if (visible !== lastVisible) {
+        const wasShown = lastVisible === true;
         lastVisible = visible;
-        void invoke("browser_set_visible", { id: instance.current, visible });
+        const token = ++visToken;
+        const id = instance.current;
+        if (covered && wasShown) {
+          // The still first, then hide: the page's area doesn't go black under a dialog.
+          void invoke<string>("browser_snapshot", { id })
+            .then((url) => token === visToken && setStill(url))
+            .catch(() => {})
+            .finally(() => token === visToken && void invoke("browser_set_visible", { id, visible: false }));
+        } else {
+          void invoke("browser_set_visible", { id, visible });
+          // Shown again: the still goes once the page is drawn over it.
+          if (visible) setTimeout(() => token === visToken && setStill(null), 150);
+          else if (!covered) setStill(null);
+        }
       }
     };
     raf = requestAnimationFrame(tick);
@@ -736,6 +756,7 @@ export function BrowserView({
             : undefined
         }
       >
+        {still && <img src={still} alt="" aria-hidden className="pointer-events-none absolute inset-0 z-10 size-full select-none" draggable={false} />}
         {!hasPage ? (
           // Scrolls when there are many favourites; centred while they fit.
           <div className="absolute inset-0 overflow-y-auto">

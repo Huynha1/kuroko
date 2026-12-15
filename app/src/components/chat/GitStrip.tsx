@@ -140,7 +140,7 @@ export function GitStrip({
   // All pushed to the task's own branch on GitHub, not in the base yet, and no pull request: the
   // one state with no next step otherwise. Once one exists its #number shows instead.
   const openPr =
-    pushed && !inBase && !rebase && !prs.some((p) => p.current) && git.branches.some((b) => b.pushed && !!b.url && b.local !== base)
+    git.prsKnown && pushed && !inBase && !rebase && !prs.some((p) => p.current) && git.branches.some((b) => b.pushed && !!b.url && b.local !== base)
       ? { label: "Open pull request", text: "Open a pull request for this branch." }
       : null;
   // The dot on the hidden button: amber while there's something to do, green once pushed.

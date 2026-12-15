@@ -6,6 +6,8 @@
 // Phase 4: agent chats (chats.ts): one SDK session per chat tab, approvals
 //          through canUseTool, history and live output pushed to the app.
 
+import { claudeInfo, updateClaude } from "./claudeCode.ts";
+import { repoPullRequests } from "./repoPrs.ts";
 import { gatewayModels } from "./gateway.ts";
 import { checkModel, checkModelSettings, forgetModelChecks } from "./modelCheck.ts";
 import { searchSuggestions, siteIcon } from "./suggest.ts";
@@ -169,6 +171,15 @@ async function handle(req: Request): Promise<unknown> {
 
     case "repos.info":
       return tasks.repoInfo(str(p, "repoId"));
+
+    case "claude.info":
+      return claudeInfo();
+
+    case "claude.update":
+      return updateClaude();
+
+    case "repos.pullRequests":
+      return repoPullRequests(str(p, "repoId"));
 
     case "projects.create":
       return mutate(async () =>

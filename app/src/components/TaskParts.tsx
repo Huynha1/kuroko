@@ -5,7 +5,6 @@ import {
   CircleCheck,
   FolderGit2,
   Layers,
-  MessageSquare,
   RotateCcw,
   Tag,
   Trash2,
@@ -152,13 +151,6 @@ export function TaskHeader({
         </span>
       ) : null}
       {task.urgent && urgentButton}
-      <button
-        onClick={() => onEditAppearance("task", task.id)}
-        title="Icon and colour"
-        className="-mr-1 flex size-6 shrink-0 items-center justify-center rounded-md transition-colors hover:bg-muted"
-      >
-        <ItemIcon icon={task.icon} color={task.icon ? task.color : null} fallback={MessageSquare} />
-      </button>
       {/* Grows with its text: an invisible copy of the title sets the width. */}
       <span className="inline-grid max-w-[45%] min-w-0">
         <span className="invisible col-start-1 row-start-1 overflow-hidden px-1.5 text-sm font-medium whitespace-pre">
