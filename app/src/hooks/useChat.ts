@@ -19,6 +19,9 @@ export interface LiveBlock {
  * events. Entries are kept in order by `seq`; anything missed (a gap, a
  * reconnect) is fetched again.
  */
+/** About how much of a chat's history comes in one answer from the daemon. */
+const HISTORY_PIECE = 256_000;
+
 export function useChat(taskId: string, tabKey: string) {
   const [chat, setChat] = useState<Chat | null>(null);
   const [entries, setEntries] = useState<ChatEntry[]>([]);
@@ -57,27 +60,50 @@ export function useChat(taskId: string, tabKey: string) {
     setEntries((prev) => [...prev, ...fresh]);
   }, []);
 
-  /** Fetches everything after what we have. */
+  /** The chat being shown: a fetch for another (switched away mid-load) is dropped. */
+  const current = useRef<string | undefined>(undefined);
+  current.current = chatId;
+
+  /**
+   * Fetches everything after what we have, in pieces of about HISTORY_PIECE bytes with the
+   * window free to draw between them, then adds it all at once. One large answer (a long chat,
+   * ~4 MB) froze the window for over a minute while it took it in.
+   */
   const catchUp = useCallback(
-    (id: string) =>
-      daemon
-        .chatHistory(id, lastSeq.current)
-        .then((h) => {
-          const o = opening.current;
-          if (o && lastSeq.current === 0) {
-            opening.current = null;
-            const fetched = since(o.t);
-            const t = performance.now();
-            append(h);
-            setLoaded(true);
-            // Drawn: the next frames after React has the history.
-            requestAnimationFrame(() => setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms (${h.length} entries), drawn ${since(t)} ms`)));
-            return;
-          }
-          append(h);
-          setLoaded(true);
-        })
-        .catch((err) => setError(errorText(err))),
+    async (id: string) => {
+      const o = lastSeq.current === 0 ? opening.current : null;
+      const got: ChatEntry[] = [];
+      let after = lastSeq.current;
+      let pieces = 0;
+      let slowest = 0;
+      try {
+        for (;;) {
+          const t = performance.now();
+          const piece = await daemon.chatHistory(id, after, HISTORY_PIECE);
+          slowest = Math.max(slowest, since(t));
+          pieces++;
+          if (current.current !== id) return;
+          if (!piece.length) break;
+          got.push(...piece);
+          after = piece[piece.length - 1].seq;
+          await new Promise((r) => setTimeout(r, 0));
+        }
+      } catch (err) {
+        setError(errorText(err));
+        return;
+      }
+      const t = performance.now();
+      append(got);
+      setLoaded(true);
+      if (o) {
+        opening.current = null;
+        const fetched = since(o.t);
+        // Drawn: the next frames after React has the history.
+        requestAnimationFrame(() =>
+          setTimeout(() => perfLog(`chat opened: open ${o.open} ms, history ${fetched} ms in ${pieces} pieces (slowest ${slowest} ms, ${got.length} entries), drawn ${since(t)} ms`)),
+        );
+      }
+    },
     [append],
   );
 

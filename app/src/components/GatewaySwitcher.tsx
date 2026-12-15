@@ -3,7 +3,8 @@
 // there's more than nothing to switch: at least one gateway in gateways.json.
 
 import { useState } from "react";
-import { Check, ChevronDown, Loader2, Settings, Waypoints } from "lucide-react";
+import { Check, ChevronDown, Loader2, Settings } from "lucide-react";
+import portkeyLogo from "@/assets/portkey.png";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { openGateway } from "@/lib/keyBadge";
@@ -41,12 +42,12 @@ export function GatewaySwitcher() {
           title={active ? `Claude Code goes through ${active.name}. Click to switch gateway.` : "Claude Code isn't using one of your gateways. Click to pick one."}
           className="flex h-7 min-w-0 items-center gap-1 rounded-md px-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground data-[state=open]:bg-sidebar-accent data-[state=open]:text-foreground"
         >
-          <Waypoints className="size-3.5 shrink-0" />
+          <PortkeyLogo />
           <span className="truncate">{active?.name ?? "No gateway"}</span>
           <ChevronDown className="size-3 shrink-0 opacity-60" />
         </button>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" sideOffset={6} className="w-64 p-1">
+      <PopoverContent side="top" align="start" sideOffset={6} className="w-64 gap-0 p-1">
         <div className="px-2 pt-1.5 pb-1 text-xs font-medium text-muted-foreground">Claude Code goes through</div>
         {list.map((g) => {
           const noKey = !g.key;
@@ -62,7 +63,7 @@ export function GatewaySwitcher() {
                 noKey && "cursor-default text-muted-foreground hover:bg-transparent hover:text-muted-foreground",
               )}
             >
-              <Waypoints className="size-3.5 shrink-0 text-muted-foreground" />
+              <PortkeyLogo className={cn(noKey && "opacity-50")} />
               <span className="min-w-0 flex-1 truncate">{g.name}</span>
               {busy === g.id ? (
                 <Loader2 className="size-3.5 shrink-0 animate-spin" />
@@ -89,4 +90,9 @@ export function GatewaySwitcher() {
       </PopoverContent>
     </Popover>
   );
+}
+
+/** Portkey's own mark (from portkey.ai): every gateway here is a Portkey one. */
+function PortkeyLogo({ className }: { className?: string }) {
+  return <img src={portkeyLogo} alt="" draggable={false} className={cn("size-3.5 shrink-0", className)} />;
 }

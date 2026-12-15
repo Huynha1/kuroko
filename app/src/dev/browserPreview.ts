@@ -805,7 +805,15 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       console.info(`[perf] ${String(p.line)}`);
       return null;
     case "chats.history":
-      return (histories.get(String(p.chatId)) ?? []).filter((e) => e.seq > Number(p.afterSeq ?? 0));
+    {
+      // In pieces of about maxBytes, as the daemon answers.
+      const after = (histories.get(String(p.chatId)) ?? []).filter((e) => e.seq > Number(p.afterSeq ?? 0));
+      if (typeof p.maxBytes !== "number") return after;
+      let size = 0;
+      let n = 0;
+      while (n < after.length && (n === 0 || size + JSON.stringify(after[n]).length <= p.maxBytes)) size += JSON.stringify(after[n++]).length;
+      return after.slice(0, n);
+    }
     case "chats.send": {
       // A turn: working for a few seconds, then done (to see buttons wait for it).
       const w = window as unknown as { __sends?: string[] };

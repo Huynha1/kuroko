@@ -7,6 +7,12 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.43 (2026-12-15)
+
+- Long chats no longer freeze Kuroko while they open. On one 1,800-entry chat, Kuroko's own timing showed the window frozen for 78 seconds while it took in the chat's history in one large piece; the background process had answered in under a second. The history now comes in pieces of about 256 KB, with the window free to draw between them, and is shown once it's all in. The log now times each piece.
+
+- The gateway switch in the sidebar's bottom bar, and its menu, show Portkey's logo, since every gateway there goes through Portkey. A gateway without a key shows it faded. The menu's rows also sit closer together; there was an extra gap between each row.
+
 ## v0.1.42 (2026-12-15)
 
 - Kuroko now notes what's slow in `~/.agent-orchestrator/daemon.log`, as numbers and counts only, never what a chat says. That covers how long each step of opening a chat takes, the window stalling for over 2 seconds, requests that take over a second, and the background process being blocked. It's there to track down chats that freeze the app while they open.

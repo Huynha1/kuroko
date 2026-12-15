@@ -385,7 +385,7 @@ async function handle(req: Request): Promise<unknown> {
       return chats.openChat(str(p, "taskId"), str(p, "tabKey"));
 
     case "chats.history":
-      return chats.history(str(p, "chatId"), typeof p.afterSeq === "number" ? p.afterSeq : 0);
+      return chats.history(str(p, "chatId"), typeof p.afterSeq === "number" ? p.afterSeq : 0, typeof p.maxBytes === "number" ? p.maxBytes : undefined);
 
     case "chats.send": {
       const files = Array.isArray(p.attachments) ? (p.attachments as AttachmentInput[]) : [];

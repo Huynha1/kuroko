@@ -92,7 +92,8 @@ export const daemon = {
   openChat: (taskId: string, tabKey: string) => request<Chat>("chats.open", { taskId, tabKey }),
   /** A line for daemon.log (timings, to find what's slow). */
   appLog: (line: string) => request<null>("app.log", { line }),
-  chatHistory: (chatId: string, afterSeq = 0) => request<ChatEntry[]>("chats.history", { chatId, afterSeq }),
+  /** With maxBytes: only about that much (ask again from the last one until there's none). */
+  chatHistory: (chatId: string, afterSeq = 0, maxBytes?: number) => request<ChatEntry[]>("chats.history", { chatId, afterSeq, maxBytes }),
   sendMessage: (chatId: string, text: string, attachments: AttachmentInput[] = []) => {
     // The sidebar lists the tasks you've been working with first (lib/recent.ts).
     noteSent(chatId);

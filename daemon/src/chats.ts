@@ -194,9 +194,23 @@ export function openChat(taskId: string, tabKey: string): Chat {
   return chat;
 }
 
-export function history(chatId: string, afterSeq = 0): ChatEntry[] {
+/**
+ * The chat's entries after `afterSeq`, slimmed. With `maxBytes`, only as many as fit in about
+ * that much JSON (at least one): the app asks again from the last one until it gets none. One
+ * large answer (a long chat, ~4 MB) froze the app's window for over a minute while it took it in.
+ */
+export function history(chatId: string, afterSeq = 0, maxBytes?: number): ChatEntry[] {
   requireChat(chatId);
-  return db.chatHistory(chatId, afterSeq).map(slimEntry);
+  if (!maxBytes) return db.chatHistory(chatId, afterSeq).map(slimEntry);
+  // A batch of rows at a time, not the whole chat for every piece.
+  const all = db.chatHistory(chatId, afterSeq, 300).map(slimEntry);
+  let size = 0;
+  let n = 0;
+  while (n < all.length && (n === 0 || size + JSON.stringify(all[n]).length <= maxBytes)) {
+    size += JSON.stringify(all[n]).length;
+    n++;
+  }
+  return all.slice(0, n);
 }
 
 /** The most of one tool result's text the app is sent (it shows 6,000 characters; Copy output takes this much). */
