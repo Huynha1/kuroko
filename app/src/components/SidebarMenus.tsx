@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ItemIcon } from "@/lib/appearance";
-import { AppWindow, CircleAlert, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
+import { AppWindow, CircleAlert, CircleDot, MailOpen, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
 import { LABELS, LABEL_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -19,7 +19,8 @@ import {
 import { completeTask } from "@/components/CompleteTaskDialog";
 import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
 import { daemon, errorText } from "@/lib/daemon";
-import type { Project, Repo, Task, TaskLabel } from "@/types";
+import { markRead, markUnread, useUnread } from "@/lib/unread";
+import type { Chat, Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
 const NO_LABEL = "none";
@@ -28,6 +29,7 @@ const NO_LABEL = "none";
 export function TaskMenu({
   task,
   projects,
+  chats,
   onOpen,
   onRename,
   onRemove,
@@ -36,6 +38,8 @@ export function TaskMenu({
 }: {
   task: Task;
   projects: Project[];
+  /** The task's chats: Mark as unread marks the latest. */
+  chats: Chat[];
   onOpen: () => void;
   onRename: () => void;
   onRemove: () => void;
@@ -43,6 +47,10 @@ export function TaskMenu({
   children: ReactNode;
 }) {
   const fail = (err: unknown) => onError(errorText(err));
+  const unread = useUnread();
+  const isUnread = chats.some((c) => unread.has(c.id));
+  // The chat you'd land on: the one most recently active.
+  const latest = chats.reduce<Chat | null>((a, c) => (!a || c.updatedAt > a.updatedAt ? c : a), null);
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
@@ -61,6 +69,17 @@ export function TaskMenu({
           <CircleAlert className={task.urgent ? undefined : "text-red-500"} />
           {task.urgent ? "Unmark urgent" : "Mark as urgent"}
         </ContextMenuItem>
+        {isUnread ? (
+          <ContextMenuItem onSelect={() => markRead(chats.map((c) => c.id))}>
+            <MailOpen /> Mark as read
+          </ContextMenuItem>
+        ) : (
+          latest && (
+            <ContextMenuItem onSelect={() => markUnread(latest.id)}>
+              <CircleDot className="text-sky-400" /> Mark as unread
+            </ContextMenuItem>
+          )
+        )}
         <ContextMenuSub>
           {/* The current label beside it, so it's plain what the task has (and that this changes it). */}
           <ContextMenuSubTrigger className="[&>svg:last-child]:ml-1">

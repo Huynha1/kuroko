@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, RotateCcw, SquareTerminal } from "lucide-react";
+import { KeyRound, Loader2, RotateCcw } from "lucide-react";
+import { McpSignInDialog, type SignInRequest } from "@/components/McpSignIn";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
-import { isConnector, openConnectorSettings } from "@/lib/mcp";
+import { isConnector } from "@/lib/mcp";
 import { StatusMark } from "@/components/McpSettings";
 import type { McpServer } from "@/types";
 
@@ -18,20 +19,16 @@ export const MCP_STATUS: Record<McpServer["status"], { label: string; dot: strin
 /**
  * /mcp: the chat's MCP servers (from ~/.claude.json, settings and the project's
  * .mcp.json, as in Claude Code), with Reconnect and an on/off switch. Logging in
- * (OAuth) needs Claude Code's own /mcp, so that opens in a terminal.
+ * (OAuth) opens the server's sign-in page in the browser, through this chat's Claude Code.
  */
 export function McpDialog({
   chatId,
-  taskId,
   open,
   onOpenChange,
-  onShowTerminal,
 }: {
   chatId: string;
-  taskId: string;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onShowTerminal: (session: string) => void;
 }) {
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -64,16 +61,22 @@ export function McpDialog({
       });
   };
 
-  const logIn = (server: McpServer) => {
-    if (isConnector(server)) return openConnectorSettings();
-    onOpenChange(false);
-    void daemon
-      .runInTerminal(taskId, "claude /mcp")
-      .then(onShowTerminal)
-      .catch((err) => setError(errorText(err)));
+  const [signIn, setSignIn] = useState<SignInRequest | null>(null);
+  const logIn = (server: McpServer, step: SignInRequest["step"] = "start") => {
+    setSignIn({ name: server.name, step, connector: isConnector(server) });
   };
 
   return (
+    <>
+    <McpSignInDialog
+      request={signIn}
+      chatId={chatId}
+      servers={() => daemon.chatMcp(chatId)}
+      onClose={() => {
+        setSignIn(null);
+        load();
+      }}
+    />
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
@@ -113,10 +116,19 @@ export function McpDialog({
                     {s.status === "needs-auth" && (
                       <button
                         onClick={() => logIn(s)}
-                        title={isConnector(s) ? "Link it in claude.ai's connector settings" : "Log in with Claude Code's /mcp, in a terminal"}
+                        title={isConnector(s) ? "Connect it: tries here first, else on claude.ai" : "Opens the server's sign-in page in your browser"}
                         className="flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted"
                       >
-                        <SquareTerminal className="size-3.5" /> Log in
+                        <KeyRound className="size-3.5" /> Log in
+                      </button>
+                    )}
+                    {canLogInAgain(s) && (
+                      <button
+                        onClick={() => logIn(s, "again")}
+                        title="Log in again: forgets this server's login and signs in afresh (another account, or a login that stopped working)"
+                        className="flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                      >
+                        <KeyRound className="size-3.5" />
                       </button>
                     )}
                     {on && (
@@ -152,5 +164,11 @@ export function McpDialog({
         </p>
       </DialogContent>
     </Dialog>
+    </>
   );
+}
+
+/** A web server (not a connector) that's connected or failing: it may use a login to redo. */
+export function canLogInAgain(s: McpServer): boolean {
+  return !isConnector(s) && !!s.target && /^https?:\/\//.test(s.target) && (s.status === "connected" || s.status === "failed");
 }

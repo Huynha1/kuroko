@@ -7,6 +7,20 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.47 (2026-12-17)
+
+- A task with something typed in its message box and not sent shows a small pencil in the sidebar, so a half-written message isn't forgotten.
+
+- Right-click a task → Mark as unread (or Mark as read). Marking the task you're looking at keeps it unread until you leave it and come back.
+
+- Saved prompts: a ⚡ button beside "Open in terminal" sends a prompt you've saved, such as "Start dev app" or "Address PR comments", in one click. The arrow beside it picks which prompt each chat's button sends. Add and edit them in Settings → Prompts.
+
+- Logging in to an MCP server no longer opens a terminal. Log in, in a chat's /mcp or in Settings → MCP servers, opens the server's sign-in page in your browser and connects it once you're done. A key button logs in again, for another account or a login that stopped working. If the browser ends on an error page, pasting its address finishes the login. A claude.ai connector (such as claude.ai Indeed) is tried the same way first; if Claude Code can't log it in, claude.ai's Plugins page opens and the window says to click Connect there, then waits for it to come up.
+
+- When a branch is behind main, the git bar lists the newest commits it would bring in, by their headings. Show all lists every one (scrolling), and hovering the line shows them while the bar is closed.
+
+- Clicking a task's label pill in the sidebar no longer opens the label list: the tag button that shows on hover does that. Two lists could open at once.
+
 ## v0.1.46 (2026-12-15)
 
 - The message box keeps a gap between your text and its buttons. Long text, scrolled inside the box, ran right up to the paper clip.

@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -16,6 +16,7 @@ import { useLastSent } from "@/lib/recent";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
+import { useDraftTasks } from "@/lib/composerDrafts";
 import { kindOf } from "@/lib/background";
 import { openSideTab } from "@/lib/sidePanel";
 import { devUrl, openDevServer, upFor, whereRuns } from "@/lib/devServers";
@@ -310,6 +311,7 @@ export function Sidebar({
   // Opening one marks it read: it keeps its place while it's open, so it doesn't jump
   // away under the pointer, and settles back once you move to another task.
   const unread = useUnread();
+  const drafts = useDraftTasks();
   const unreadTasks = new Set(chats.filter((c) => unread.has(c.id)).map((c) => c.taskId));
   // The list (for its edge glow), and what changes which rows want a look.
   const listRoot = useRef<HTMLDivElement>(null);
@@ -396,6 +398,7 @@ export function Sidebar({
       <TaskMenu
         task={task}
         projects={projects}
+        chats={chats.filter((c) => c.taskId === task.id)}
         onOpen={() => onSelect({ kind: "task", id: task.id })}
         onRename={() => onRenameTask(task.id)}
         onRemove={() => onRemoveTask(task.id)}
@@ -428,6 +431,12 @@ export function Sidebar({
               <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text", isUnread && "font-semibold text-foreground")}>
                 {task.title}
               </span>
+              {/* Something typed in its message box and not sent (not on the open task: you can see it). */}
+              {drafts.has(task.id) && !(selection?.kind === "task" && selection.id === task.id) && (
+                <span title="Unsent message" className="flex shrink-0 items-center text-orange-400">
+                  <Pencil className="size-3" />
+                </span>
+              )}
             </span>
             {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
             {replied && <RepliedAgo chats={unreadChats} />}
@@ -474,18 +483,7 @@ export function Sidebar({
                 tall): its header has them, and so does this row's tooltip. */}
             {task.label && (
               <span className="mt-0.5 flex flex-wrap items-center gap-1">
-                {/* Click the pill to change the label (a span: it sits inside the row's button). */}
-                <LabelQuickPicker task={task} onError={onError}>
-                  <span
-                    role="button"
-                    title="Change label"
-                    onClick={(e) => e.stopPropagation()}
-                    onKeyDown={(e) => e.stopPropagation()}
-                    className="inline-flex cursor-pointer rounded transition-[filter] hover:brightness-125"
-                  >
-                    <LabelPill label={task.label} />
-                  </span>
-                </LabelQuickPicker>
+                <LabelPill label={task.label} />
               </span>
             )}
           </span>

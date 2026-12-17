@@ -7,7 +7,7 @@ import { relative } from "node:path";
 import { promisify } from "node:util";
 import * as db from "./db.ts";
 import { baseRef } from "./tasks.ts";
-import type { GhState, PullRequest, ShipRepo, ShipStatus, Task, TaskRepo } from "./protocol.ts";
+import type { GhState, IncomingCommits, PullRequest, ShipRepo, ShipStatus, Task, TaskRepo } from "./protocol.ts";
 
 const run = promisify(execFile);
 
@@ -128,6 +128,37 @@ export async function status(taskId: string, prs = true): Promise<ShipStatus> {
   // A freed copy (completed task) has no files to read.
   const repos = await Promise.all(task.repos.filter((r) => !r.freed).map((r) => repoStatus(task, r, prs && gh === "ready")));
   return { gh, repos };
+}
+
+/** How many of the base's new commits are listed at most (newest first). */
+const INCOMING_MAX = 200;
+
+/**
+ * The commits on each repo's base (as last fetched) that its branch doesn't have yet,
+ * newest first: what a rebase or pull would bring in. Only repos that are behind.
+ */
+export async function incoming(taskId: string): Promise<IncomingCommits[]> {
+  const task = requireTask(taskId);
+  const out: IncomingCommits[] = [];
+  for (const r of task.repos.filter((r) => !r.freed)) {
+    const wt = r.worktreePath;
+    const base = await baseRef(wt, r.baseBranch).catch(() => "");
+    if (!base.startsWith("origin/")) continue;
+    // Unit and record separators: subjects can hold anything else.
+    const log = await git(wt, "log", `-n${INCOMING_MAX}`, "--format=%h%x1f%s%x1f%an%x1f%cI%x1e", `HEAD..${base}`).catch(() => "");
+    const commits = log
+      .split("\x1e")
+      .map((l) => l.trim())
+      .filter(Boolean)
+      .map((l) => {
+        const [sha, subject, author, at] = l.split("\x1f");
+        return { sha, subject: subject ?? "", author: author ?? "", at: at ?? "" };
+      });
+    if (!commits.length) continue;
+    const total = Number(await git(wt, "rev-list", "--count", `HEAD..${base}`).catch(() => "0")) || commits.length;
+    out.push({ repoId: r.repoId, name: db.getRepo(r.repoId)?.name ?? r.repoId, base: r.baseBranch, total, commits });
+  }
+  return out;
 }
 
 async function repoStatus(task: Task, r: TaskRepo, withPr: boolean): Promise<ShipRepo> {

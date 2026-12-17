@@ -373,6 +373,8 @@ async function handle(req: Request): Promise<unknown> {
       if (gitSummary.record(taskId, status, full)) scheduleState();
       return status;
     }
+    case "ship.incoming":
+      return ship.incoming(str(p, "taskId"));
     case "editor.open":
       await workspace.openInEditor(
         typeof p.repoId === "string" && p.repoId
@@ -447,6 +449,14 @@ async function handle(req: Request): Promise<unknown> {
       const lines = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === "string") : []);
       await mcp.add({ name: str(p, "name"), transport, target: typeof p.target === "string" ? p.target : "", headers: lines(p.headers), env: lines(p.env) });
       return null;
+    }
+
+    case "mcp.signIn": {
+      const step = p.step === "again" || p.step === "callback" ? p.step : "start";
+      const chatId = typeof p.chatId === "string" ? p.chatId : null;
+      // A chat logs in through its own Claude Code; Settings through its own (kept open meanwhile).
+      const q = chatId ? chats.liveQuery(chatId) : mcp.open();
+      return mcp.signIn(q, str(p, "name"), step, typeof p.callbackUrl === "string" ? p.callbackUrl : undefined);
     }
 
     case "mcp.loginInTerminal":

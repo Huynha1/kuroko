@@ -5,7 +5,7 @@ import { useOpenLink } from "@/lib/links";
 import { openSideTab, showDiff } from "@/lib/sidePanel";
 import { useTaskGit, type TaskGit } from "@/lib/taskChanges";
 import { cn } from "@/lib/utils";
-import type { DiffFile, PullRequest, Task } from "@/types";
+import type { DiffFile, IncomingCommits, PullRequest, Task } from "@/types";
 
 const OPEN_KEY = "kuroko.gitStrip.open";
 const HIDDEN_KEY = "kuroko.gitStrip.hidden";
@@ -112,6 +112,20 @@ export function GitStrip({
   }, [open]);
 
   const c = git.changes;
+  // The base's commits this branch hasn't got: read when it's behind (and again when that changes).
+  const behindNow = c?.behind ?? 0;
+  const [incoming, setIncoming] = useState<IncomingCommits[] | null>(null);
+  useEffect(() => {
+    if (!behindNow) return setIncoming(null);
+    let gone = false;
+    daemon
+      .shipIncoming(task.id)
+      .then((r) => !gone && setIncoming(r))
+      .catch(() => {});
+    return () => {
+      gone = true;
+    };
+  }, [task.id, behindNow]);
   const prs = git.prs;
   if (!c && !prs.length) return null;
 
@@ -205,7 +219,14 @@ export function GitStrip({
             <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
               {state}
               {git.branches.length > 0 && <BranchLinks branches={git.branches} />}
-              {!open && behind > 0 && <span className="text-amber-400">↓ {behind} behind {base}</span>}
+              {!open && behind > 0 && (
+                <span
+                  className="text-amber-400"
+                  title={incoming ? `New on ${base}:\n${incoming.flatMap((r) => r.commits).slice(0, 5).map((c) => `• ${c.subject}`).join("\n")}` : undefined}
+                >
+                  ↓ {behind} behind {base}
+                </span>
+              )}
               {!open &&
                 !primary &&
                 !rebase &&
@@ -270,6 +291,7 @@ export function GitStrip({
                 <p className="mx-3 mb-3 rounded-lg border border-amber-500/25 bg-amber-500/5 px-3 py-2 text-xs leading-relaxed">
                   <span className="font-medium text-amber-400">↓ {plural(behind, "commit")} behind {base}.</span>{" "}
                   {onBase ? "Pulling brings them in, so the work starts from the latest." : "Rebasing replays this branch on top of them, so the pull request merges cleanly."}
+                  {incoming && incoming.length > 0 && <IncomingList repos={incoming} />}
                 </p>
               )}
               {(primary || rebase || openPr) && (
@@ -414,5 +436,49 @@ function FileList({ taskId, version, multiRepo }: { taskId: string; version: str
         </div>
       ))}
     </div>
+  );
+}
+
+/** "3h", "2d": how long ago a commit was made. */
+function ago(at: string): string {
+  const s = (Date.now() - Date.parse(at)) / 1000;
+  if (!Number.isFinite(s)) return "";
+  if (s < 3600) return `${Math.max(1, Math.round(s / 60))}m`;
+  if (s < 86400) return `${Math.round(s / 3600)}h`;
+  return `${Math.round(s / 86400)}d`;
+}
+
+/** What a rebase would bring in: the newest few commits' headings, and the rest on request (scrolling). */
+function IncomingList({ repos }: { repos: IncomingCommits[] }) {
+  const [all, setAll] = useState(false);
+  const FEW = 3;
+  const many = repos.length > 1;
+  const total = repos.reduce((n, r) => n + r.total, 0);
+  return (
+    <span className="mt-1.5 block">
+      <span className={cn("block", all && "max-h-56 overflow-y-auto pr-1")}>
+        {repos.map((r) => (
+          <span key={r.repoId} className="block">
+            {many && <span className="mt-1 block text-[11px] font-medium text-muted-foreground">{r.name}</span>}
+            {(all ? r.commits : r.commits.slice(0, FEW)).map((c) => (
+              <span key={c.sha} className="flex min-w-0 items-baseline gap-2 py-0.5" title={`${c.subject}\n${c.sha} · ${c.author}`}>
+                <span className="shrink-0 font-mono text-[11px] text-muted-foreground/70">{c.sha}</span>
+                <span className="min-w-0 flex-1 truncate text-foreground/90">{c.subject}</span>
+                <span className="shrink-0 text-[11px] text-muted-foreground/70">{ago(c.at)}</span>
+              </span>
+            ))}
+            {all && r.total > r.commits.length && (
+              <span className="block py-0.5 text-[11px] text-muted-foreground">and {r.total - r.commits.length} older</span>
+            )}
+          </span>
+        ))}
+      </span>
+      {total > FEW * repos.length && (
+        <button onClick={() => setAll((a) => !a)} className="mt-1 flex items-center gap-1 text-[11px] text-amber-400/90 hover:text-amber-300">
+          <ChevronDown className={cn("size-3 transition-transform", all && "rotate-180")} />
+          {all ? "Show fewer" : `Show all ${total}`}
+        </button>
+      )}
+    </span>
   );
 }

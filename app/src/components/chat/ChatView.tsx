@@ -489,7 +489,7 @@ export function ChatView({
   return (
     <div ref={root} className="relative flex h-full flex-col bg-background">
       {chat && (
-        <McpDialog chatId={chat.id} taskId={task.id} open={mcpOpen} onOpenChange={setMcpOpen} onShowTerminal={onShowTerminal} />
+        <McpDialog chatId={chat.id} open={mcpOpen} onOpenChange={setMcpOpen} />
       )}
       {chat && <SkillsDialog chatId={chat.id} open={skillsOpen} onOpenChange={setSkillsOpen} onPick={(name) => setDraft(`/${name} `)} />}
       {dragOver && (
@@ -636,6 +636,11 @@ export function ChatView({
               activeModel={activeModel}
               onOpenInTerminal={() => onOpenInTerminal(current)}
               onContinue={onContinue && (() => onContinue(current))}
+              onRunPrompt={(text) => {
+                // Sent as it is, leaving what you've typed in the box alone.
+                atBottom.current = true;
+                void daemon.sendMessage(current.id, text, []).catch((err) => onError(errorText(err)));
+              }}
               handingOff={handingOff}
               onError={onError}
             />

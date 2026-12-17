@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
-import { MCP_STATUS } from "@/components/chat/McpDialog";
+import { KeyRound, Loader2, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { MCP_STATUS, canLogInAgain } from "@/components/chat/McpDialog";
+import { McpSignInDialog, type SignInRequest } from "@/components/McpSignIn";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
-import { isConnector, openConnectorSettings } from "@/lib/mcp";
+import { isConnector } from "@/lib/mcp";
 import type { McpServer } from "@/types";
 
 type Transport = "http" | "sse" | "stdio";
@@ -11,7 +12,7 @@ type Transport = "http" | "sse" | "stdio";
 /**
  * Settings → MCP servers: Claude Code's servers outside any chat, with their
  * state. Adding and removing run `claude mcp add` / `remove`, so they're shared
- * with the CLI and other apps. Logging in (OAuth) happens in a chat's /mcp.
+ * with the CLI and other apps. Logging in (OAuth) opens the sign-in page in the browser.
  */
 export function McpSection() {
   const [servers, setServers] = useState<McpServer[] | null>(null);
@@ -20,6 +21,7 @@ export function McpSection() {
   const [confirm, setConfirm] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [settling, setSettling] = useState(true);
+  const [signIn, setSignIn] = useState<SignInRequest | null>(null);
 
   const load = useCallback(() => {
     daemon
@@ -53,6 +55,14 @@ export function McpSection() {
 
   return (
     <>
+      <McpSignInDialog
+        request={signIn}
+        servers={() => daemon.mcpList().then((r) => r.servers)}
+        onClose={() => {
+          setSignIn(null);
+          load();
+        }}
+      />
       <p className="mb-4 text-sm text-muted-foreground">
         The MCP servers Claude Code is set up with, from <code>~/.claude.json</code> and your settings. Changes here are the
         same as <code>claude mcp add</code> / <code>remove</code>, so the CLI sees them too. Chats pick them up when they
@@ -137,16 +147,20 @@ export function McpSection() {
                       <>
                         {s.status === "needs-auth" && (
                           <button
-                            onClick={() =>
-                              isConnector(s)
-                                ? openConnectorSettings()
-                                : void daemon.mcpLoginInTerminal().catch((err) => setError(errorText(err)))
-                            }
-                            title={isConnector(s) ? "Link it in claude.ai's connector settings" : "Opens Claude Code's /mcp in Terminal to log in"}
+                            onClick={() => setSignIn({ name: s.name, step: "start", connector: isConnector(s) })}
+                            title={isConnector(s) ? "Connect it: tries here first, else on claude.ai" : "Opens the server's sign-in page in your browser"}
                             className="rounded-md border px-2 py-1 text-xs transition-colors hover:bg-muted"
                           >
                             Log in
                           </button>
+                        )}
+                        {canLogInAgain(s) && (
+                          <IconBtn
+                            title="Log in again: forgets this server's login and signs in afresh (another account, or a login that stopped working)"
+                            onClick={() => setSignIn({ name: s.name, step: "again" })}
+                          >
+                            <KeyRound className="size-3.5" />
+                          </IconBtn>
                         )}
                         <IconBtn title="Reconnect" onClick={() => act(s.name, () => daemon.mcpSettingsReconnect(s.name))}>
                           <RotateCcw className="size-3.5" />

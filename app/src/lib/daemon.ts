@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -24,6 +24,8 @@ export const daemon = {
   readImage: (taskId: string | null, path: string) => request<{ mediaType: string; data: string }>("files.image", { taskId, path }),
   /** Each repo's branch, what isn't pushed, and its pull request (for the header). */
   shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
+  /** The base branch's commits each repo hasn't got yet (what a rebase would bring in), newest first. */
+  shipIncoming: (taskId: string) => request<IncomingCommits[]>("ship.incoming", { taskId }),
   /** Stops a dev server running in the background (not one in a terminal). */
   stopDevServer: (taskId: string, pid: number) => request<null>("dev.stop", { taskId, pid }),
   /** Commit message and PR title/description per repo, drafted by a small model. */
@@ -151,6 +153,13 @@ export const daemon = {
   chatMcpIfRunning: (chatId: string) => request<McpServer[] | null>("chats.mcp", { chatId, ifRunning: true }),
   /** Opens Claude Code's /mcp in Terminal, to log in to a server. */
   mcpLoginInTerminal: () => request<void>("mcp.loginInTerminal"),
+  /**
+   * Logs in to a server without a terminal: "start" (or "again", forgetting the old login)
+   * gives the sign-in page to open; "callback" hands over the address the browser ended on.
+   * With a chat, through that chat's Claude Code; without, Settings'.
+   */
+  mcpSignIn: (name: string, step: "start" | "again" | "callback", opts: { chatId?: string; callbackUrl?: string } = {}) =>
+    request<{ url: string | null }>("mcp.signIn", { name, step, ...opts }),
   mcpReconnect: (chatId: string, name: string) => request<void>("chats.mcpReconnect", { chatId, name }),
   mcpToggle: (chatId: string, name: string, enabled: boolean) => request<void>("chats.mcpToggle", { chatId, name, enabled }),
   /** The models Claude Code offers, for the default in Settings. */

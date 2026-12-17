@@ -618,6 +618,15 @@ export interface DevServer {
   since: string;
 }
 
+/** A repo's base commits that its branch doesn't have yet (newest first, capped; `total`: all of them). */
+export interface IncomingCommits {
+  repoId: string;
+  name: string;
+  base: string;
+  total: number;
+  commits: { sha: string; subject: string; author: string; at: string }[];
+}
+
 /** A task's repos at a glance: files not committed, commits not pushed, commits behind its base. */
 export interface TaskGitSummary {
   uncommitted: number;

@@ -640,6 +640,11 @@ export async function mcpServers(chatId: string, ifRunning = false): Promise<Mcp
     });
 }
 
+/** The chat's Claude Code (started if it isn't running), e.g. to log in to one of its servers. */
+export function liveQuery(chatId: string) {
+  return ensureLive(chatId).query;
+}
+
 export async function mcpReconnect(chatId: string, name: string) {
   await ensureLive(chatId).query.reconnectMcpServer(name);
 }

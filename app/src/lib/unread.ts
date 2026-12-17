@@ -59,17 +59,39 @@ let viewing = new Set<string>();
 
 const looking = (id: string) => viewing.has(id) && document.hasFocus() && document.visibilityState === "visible";
 
+/**
+ * Chats marked unread by hand while showing: they stay unread until you look away and
+ * back, rather than being read again at once.
+ */
+let held = new Set<string>();
+
 /** Called by the workspace whenever what's showing changes: those chats are read. */
 export function setViewing(ids: Set<string>) {
   viewing = ids;
+  held = new Set([...held].filter((id) => ids.has(id)));
   clearSeen();
 }
 
 function clearSeen() {
   if (!document.hasFocus()) return;
-  const seen = [...unread].filter((id) => viewing.has(id));
+  const seen = [...unread].filter((id) => viewing.has(id) && !held.has(id));
   if (!seen.length) return;
-  unread = new Set([...unread].filter((id) => !viewing.has(id)));
+  unread = new Set([...unread].filter((id) => !seen.includes(id)));
+  save();
+}
+
+/** Right-click → Mark as unread: marks the chat as if it had replied while you were away (no chime). */
+export function markUnread(chatId: string) {
+  if (unread.has(chatId)) return;
+  if (viewing.has(chatId)) held = new Set(held).add(chatId);
+  unread = new Set(unread).add(chatId);
+  save();
+}
+
+/** Right-click → Mark as read: clears these chats' marks. */
+export function markRead(chatIds: string[]) {
+  if (!chatIds.some((id) => unread.has(id))) return;
+  unread = new Set([...unread].filter((id) => !chatIds.includes(id)));
   save();
 }
 

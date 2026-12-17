@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, ChevronRight, FoldVertical, Loader2, MessageSquarePlus, Settings2, SquareTerminal, Star } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, FoldVertical, Loader2, MessageSquarePlus, Settings2, SquareTerminal, Star, Zap } from "lucide-react";
+import { pickPrompt, promptFor, useQuickPrompts } from "@/lib/quickPrompts";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
@@ -43,10 +44,13 @@ export function ChatControls({
   activeModel,
   onOpenInTerminal,
   onContinue,
+  onRunPrompt,
   handingOff = false,
   onError,
 }: {
   chat: Chat;
+  /** Sends a saved prompt (Settings → Prompts) as a message in this chat. */
+  onRunPrompt?: (text: string) => void;
   /** Continue the chat in Claude Code in a terminal tab. */
   onOpenInTerminal?: () => void;
   /** Continue in a new chat, from a handoff note (one chat per task: it takes this one's place). */
@@ -113,6 +117,7 @@ export function ChatControls({
           {handingOff ? <Loader2 className="size-3.5 animate-spin text-sky-400" /> : <MessageSquarePlus className="size-3.5" />}
         </button>
       )}
+      {onRunPrompt && <PromptButton chat={chat} onRun={onRunPrompt} />}
       <CompactButton chat={chat} onError={onError} />
       </div>
       <ModelPicker
@@ -509,5 +514,73 @@ function CompactButton({ chat, onError }: { chat: Chat; onError: (m: string) => 
       <span className="hidden @lg:inline">Compact</span>
       {pct != null && <span className="hidden text-muted-foreground/70 tabular-nums @sm:inline">{Math.round(pct)}%</span>}
     </button>
+  );
+}
+
+/**
+ * Sends this chat's saved prompt in one click ("Start dev app", "Address PR comments"). The
+ * arrow beside it picks which prompt; with none picked yet, the button opens that list.
+ */
+function PromptButton({ chat, onRun }: { chat: Chat; onRun: (text: string) => void }) {
+  const store = useQuickPrompts();
+  const picked = promptFor(chat.id, store);
+  const [open, setOpen] = useState(false);
+  const editPrompts = () => {
+    setOpen(false);
+    window.dispatchEvent(new CustomEvent("ao:settings", { detail: "prompts" }));
+  };
+  const button = "flex h-6 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <div className="flex items-center">
+        <button
+          onClick={() => (picked ? onRun(picked.text) : setOpen(true))}
+          title={picked ? `Send "${picked.name}"` : "Send a saved prompt: pick one for this chat"}
+          aria-label={picked ? `Send ${picked.name}` : "Pick a saved prompt"}
+          className={cn(button, "gap-1 px-1.5", picked && "text-amber-300/90 hover:text-amber-200")}
+        >
+          <Zap className="size-3.5" />
+          {picked && <span className="max-w-28 truncate">{picked.name}</span>}
+        </button>
+        <PopoverTrigger asChild>
+          <button title="Pick this chat's prompt" aria-label="Pick this chat's prompt" className={cn(button, "w-4")}>
+            <ChevronDown className="size-3" />
+          </button>
+        </PopoverTrigger>
+      </div>
+      <PopoverContent align="start" side="top" className="w-64 p-1 text-xs">
+        <div className="px-2 pt-1 pb-1.5 text-[11px] text-muted-foreground">This chat's button sends</div>
+        {store.prompts.length === 0 && <div className="px-2 py-1.5 text-muted-foreground">No saved prompts yet.</div>}
+        {store.prompts.map((p) => (
+          <button
+            key={p.id}
+            onClick={() => {
+              pickPrompt(chat.id, p.id);
+              setOpen(false);
+            }}
+            title={p.text}
+            className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
+          >
+            <span className="min-w-0 flex-1 truncate">{p.name}</span>
+            {picked?.id === p.id && <Check className="size-3.5 shrink-0" />}
+          </button>
+        ))}
+        <div className="my-1 border-t" />
+        {picked && (
+          <button
+            onClick={() => {
+              pickPrompt(chat.id, null);
+              setOpen(false);
+            }}
+            className="flex w-full items-center rounded-sm px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground"
+          >
+            None
+          </button>
+        )}
+        <button onClick={editPrompts} className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground">
+          <Settings2 className="size-3.5" /> Edit prompts…
+        </button>
+      </PopoverContent>
+    </Popover>
   );
 }

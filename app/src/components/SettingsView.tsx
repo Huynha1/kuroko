@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
+import { Zap, BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
 import { checkForUpdate, recheckUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -21,6 +21,7 @@ import { EFFORT_LABELS, MODES, modelName } from "@/components/chat/ChatControls"
 import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
 import { SkillsSection } from "@/components/SkillsSettings";
+import { PromptsSettings } from "@/components/PromptsSettings";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { Markdown } from "@/components/chat/Markdown";
 import { RELEASES, RELEASES_URL } from "@/lib/releaseNotes";
@@ -33,7 +34,7 @@ import { clearHistory, historySize } from "@/lib/browserHistory";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
 import { CHIMES, chime, setChimeId, setSoundOn, setSoundVolume, useSoundSettings } from "@/lib/unread";
 
-type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "mcp" | "statusline" | "browser" | "obsidian" | "storage" | "about";
+type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "prompts" | "mcp" | "statusline" | "browser" | "obsidian" | "storage" | "about";
 
 /** The sidebar, in groups: how the app looks and tells you things; how Claude runs; the workspace around a chat; the app itself. */
 const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: string }[] = [
@@ -44,6 +45,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: stri
   { id: "models", label: "Models", icon: Boxes, group: "Claude" },
   { id: "usage", label: "Usage", icon: BarChart3, group: "Claude" },
   { id: "skills", label: "Skills", icon: BookOpen, group: "Claude" },
+  { id: "prompts", label: "Prompts", icon: Zap, group: "Claude" },
   { id: "mcp", label: "MCP servers", icon: Plug, group: "Claude" },
   { id: "statusline", label: "Status line", icon: Gauge, group: "Workspace" },
   { id: "browser", label: "Browser", icon: Globe, group: "Workspace" },
@@ -179,6 +181,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
+  { section: "prompts", label: "Saved prompts", words: "quick prompt button lightning start dev app pr comments custom" },
   { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
   { section: "claude", label: "Login", words: "account plan sign in email" },
   { section: "claude", label: "New chats start with", words: "default model effort mode auto manual" },
@@ -400,6 +403,15 @@ export function SettingsView({
               {section === "obsidian" && <ObsidianSection />}
               {section === "mcp" && <McpSection />}
               {section === "skills" && <SkillsSection />}
+              {section === "prompts" && (
+                <>
+                  <SectionTitle
+                    title="Prompts"
+                    description="Prompts you send often. The ⚡ button under the message box sends one in a click; the arrow beside it picks which, for each chat."
+                  />
+                  <PromptsSettings />
+                </>
+              )}
               {section === "claude" && <ClaudeSection agentSettings={agentSettings} account={account} />}
               {section === "models" && <ModelsSection />}
               {section === "usage" && <UsageSection />}

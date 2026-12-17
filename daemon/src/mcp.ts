@@ -70,10 +70,15 @@ export async function list(): Promise<{ servers: McpServer[]; settling: boolean 
  * state is read, at most every 10 s each; the next read shows them connected.
  */
 const lastRetry = new Map<string, number>();
+/** Servers being signed in to (when it started): left alone by the retries for a while. */
+const signingIn = new Map<string, number>();
+const SIGN_IN_MS = 10 * 60_000;
 export function retryLogins(q: Query, key: string, servers: { name: string; status: string }[]) {
   const now = Date.now();
   for (const s of servers) {
     if (s.status !== "needs-auth") continue;
+    // Not while you're signing in to it here: reconnecting could drop the sign-in under way.
+    if (now - (signingIn.get(s.name) ?? 0) < SIGN_IN_MS) continue;
     const k = `${key}\n${s.name}`;
     if (now - (lastRetry.get(k) ?? 0) < 10_000) continue;
     lastRetry.set(k, now);
@@ -124,6 +129,50 @@ export async function remove(name: string, scope: string | null) {
   if (scope && ["user", "project", "local"].includes(scope)) args.push("--scope", scope);
   await claude(args);
   close();
+}
+
+// ── Logging in to a server (OAuth), without a terminal ────────────────────────
+// Claude Code's control requests that its desktop apps use: it gives a sign-in page to open,
+// waits for the browser to come back to it, and stores the login itself (where /mcp does).
+// The SDK sends them but doesn't list them in its types, hence the cast. Links and tokens
+// are never logged.
+
+type AuthQuery = Query & {
+  mcpAuthenticate(name: string, redirectUri?: string): Promise<unknown>;
+  mcpClearAuth(name: string): Promise<unknown>;
+  mcpSubmitOAuthCallbackUrl(name: string, callbackUrl: string): Promise<unknown>;
+};
+
+/** The first web address anywhere in Claude Code's answer (its field name isn't documented). */
+function linkIn(v: unknown, depth = 0): string | null {
+  if (typeof v === "string") return /^https?:\/\//.test(v) ? v : null;
+  if (!v || typeof v !== "object" || depth > 3) return null;
+  for (const x of Object.values(v)) {
+    const found = linkIn(x, depth + 1);
+    if (found) return found;
+  }
+  return null;
+}
+
+export type SignInStep = "start" | "again" | "callback";
+
+/**
+ * Starts a login to `name` (or, "again", forgets the stored one first and starts afresh), or
+ * hands Claude Code the address the browser ended on ("callback") when it couldn't get back
+ * by itself. Starting gives the sign-in page to open; null: nothing to open (already done).
+ */
+export async function signIn(q: Query, name: string, step: SignInStep, callbackUrl?: string): Promise<{ url: string | null }> {
+  const a = q as AuthQuery;
+  if (typeof a.mcpAuthenticate !== "function") throw new Error("This version of Claude Code can't log in to servers here. Use /mcp in a terminal.");
+  if (step === "callback") {
+    if (!callbackUrl || !/^https?:\/\//.test(callbackUrl.trim())) throw new Error("Paste the whole address from the browser's address bar.");
+    await a.mcpSubmitOAuthCallbackUrl(name, callbackUrl.trim());
+    return { url: null };
+  }
+  signingIn.set(name, Date.now());
+  if (step === "again") await a.mcpClearAuth(name);
+  const answer = await a.mcpAuthenticate(name);
+  return { url: linkIn(answer) };
 }
 
 /**
