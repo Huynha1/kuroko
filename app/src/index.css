@@ -228,6 +228,15 @@
 .md-body a {
   -webkit-user-drag: none;
 }
+/* Checklists ("- [ ] …"): the checkbox in place of the bullet. */
+.md-body li:has(> input[type="checkbox"]) {
+  list-style: none;
+  margin-left: -1.25rem;
+}
+.md-body li > input[type="checkbox"] {
+  margin-right: 0.4rem;
+  vertical-align: -0.1em;
+}
 
 /* A pane that gains focus: its outline appears, then fades away (the selected
    tab's accent bar is the lasting sign). The class is added on focus, so the

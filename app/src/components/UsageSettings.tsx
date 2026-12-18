@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
+import { paceOf, paceText, portkeyWindowMs } from "@/lib/pace";
 import { daemon, errorText } from "@/lib/daemon";
 import { budgetColor, periodWord, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
 import { smoothArea, smoothPath } from "@/lib/smoothPath";
@@ -468,9 +469,6 @@ function Limits({ stats }: { stats: UsageStats }) {
   );
 }
 
-const WEEK_MS = 7 * 86_400_000;
-
-
 /** Portkey's budget (Claude Code through Portkey; weekly or monthly): spent of the cap, when it resets, and each day's spend. */
 function PortkeyCard({ b }: { b: PortkeyBudget }) {
   if (b.status === "expired") {
@@ -488,8 +486,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
   const reset = b.resetsAt
     ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : null;
-  const span = b.periodStart && b.resetsAt ? Date.parse(b.resetsAt) - Date.parse(b.periodStart) : WEEK_MS;
-  const pace = paceOf(shown, b.resetsAt, span > 0 ? span : WEEK_MS);
+  const pace = paceOf(shown, b.resetsAt, portkeyWindowMs(b));
   const days = b.periodStart ? spendByDay(b.points, b.periodStart, b.resetsAt) : [];
   const monthly = b.period === "monthly";
   const top = Math.max(...days.map((d) => d.cost), 0);
@@ -508,7 +505,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         {pace && (
           <span
             className={cn("flex items-center gap-1", pace.pace === "ahead" ? "text-amber-400" : "text-muted-foreground")}
-            title={`${Math.round(pace.elapsed * 100)}% of the ${monthly ? "month" : "week"} has gone by`}
+            title={paceText(pace, shown)}
           >
             {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
             {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}
@@ -592,19 +589,6 @@ function DailySpend({ days, top, monthly }: { days: { day: Date; cost: number; f
   );
 }
 
-/**
- * Whether the limit is being used faster than the window passes: 60% used halfway
- * through is ahead of pace (it would run out before it resets). Within 5 points is on pace.
- */
-function paceOf(percent: number, resetsAt: string | null, windowMs: number): { elapsed: number; pace: "ahead" | "on" | "under" } | null {
-  if (!resetsAt) return null;
-  const left = Date.parse(resetsAt) - Date.now();
-  if (!Number.isFinite(left)) return null;
-  const elapsed = Math.max(0, Math.min(1, 1 - left / windowMs));
-  const gap = percent - elapsed * 100;
-  return { elapsed, pace: gap > 5 ? "ahead" : gap < -5 ? "under" : "on" };
-}
-
 function LimitBar({ label, percent, resetsAt, windowMs }: { label: string; percent: number; resetsAt: string | null; windowMs: number }) {
   const p = Math.max(0, Math.min(100, percent));
   const reset = resetsAt
@@ -618,7 +602,7 @@ function LimitBar({ label, percent, resetsAt, windowMs }: { label: string; perce
         {pace && (
           <span
             className={cn("flex items-center gap-1", pace.pace === "ahead" ? "text-amber-400" : "text-muted-foreground")}
-            title={`${Math.round(pace.elapsed * 100)}% of the window has gone by`}
+            title={paceText(pace, p)}
           >
             {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
             {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}

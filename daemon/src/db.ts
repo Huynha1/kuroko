@@ -429,6 +429,11 @@ export function setTaskTitle(id: string, title: string, ticketKey: string | null
     .run(title, ticketKey, new Date().toISOString(), id);
 }
 
+/** Links a task to a Jira ticket (Issues → Link to task), or unlinks it. */
+export function setTaskTicket(id: string, ticketKey: string | null) {
+  db.prepare("UPDATE tasks SET ticket_key = ?, updated_at = ? WHERE id = ?").run(ticketKey, new Date().toISOString(), id);
+}
+
 /** Records a task's new folder and worktree paths after moving it between projects. */
 export function setTaskLocation(
   id: string,

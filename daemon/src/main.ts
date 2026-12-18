@@ -24,6 +24,7 @@ import * as docs from "./docs.ts";
 import * as side from "./side.ts";
 import * as workspace from "./workspace.ts";
 import * as ship from "./ship.ts";
+import * as jira from "./jira.ts";
 import * as gitSummary from "./gitSummary.ts";
 import * as devServers from "./devServers.ts";
 import { setTerminalRanListener } from "./terminalTools.ts";
@@ -252,6 +253,7 @@ async function handle(req: Request): Promise<unknown> {
           title: typeof p.title === "string" ? p.title : "",
           repoIds: strArray(p, "repoIds"),
           projectId: typeof p.projectId === "string" && p.projectId ? p.projectId : null,
+          ticketKey: typeof p.ticketKey === "string" && p.ticketKey ? p.ticketKey : null,
         }),
       );
 
@@ -295,6 +297,9 @@ async function handle(req: Request): Promise<unknown> {
 
     case "tasks.rename":
       return mutate(async () => tasks.renameTask(str(p, "taskId"), str(p, "title")));
+
+    case "tasks.setTicket":
+      return mutate(async () => tasks.setTaskTicket(str(p, "taskId"), typeof p.ticketKey === "string" && p.ticketKey ? p.ticketKey : null));
 
     case "tasks.setProject":
       return mutate(() =>
@@ -373,6 +378,19 @@ async function handle(req: Request): Promise<unknown> {
       if (gitSummary.record(taskId, status, full)) scheduleState();
       return status;
     }
+    case "jira.status":
+      return jira.status();
+    case "jira.connect":
+      return jira.connect(String(p.site ?? ""), String(p.email ?? ""), String(p.token ?? ""));
+    case "jira.disconnect":
+      return jira.disconnect().then(() => null);
+    case "jira.issues":
+      return jira.myIssues();
+    case "jira.issue":
+      return jira.issue(str(p, "key"));
+    case "jira.comment":
+      return jira.addComment(str(p, "key"), String(p.text ?? ""));
+
     case "ship.incoming":
       return ship.incoming(str(p, "taskId"));
     case "editor.open":

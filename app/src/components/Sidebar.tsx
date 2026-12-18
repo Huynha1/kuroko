@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, Ticket, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -26,6 +26,7 @@ import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { openUsage } from "@/components/UsageDialog";
 import { cn } from "@/lib/utils";
+import { useJiraStatus } from "@/lib/jira";
 import { GatewaySwitcher } from "@/components/GatewaySwitcher";
 import type { Connection } from "@/hooks/useDaemonState";
 import type { ApprovalRequest, Chat, Project, ProjectFilter, Repo, Selection, Task } from "@/types";
@@ -54,6 +55,9 @@ interface Props {
   onEditAppearance: (kind: "task" | "project", id: string) => void;
   onToggleSidebar: () => void;
   onOpenSettings: () => void;
+  /** The Issues page (Jira): open now, and how to open it. */
+  issuesOpen?: boolean;
+  onOpenIssues?: () => void;
   onError: (message: string) => void;
   /** Task ids whose title is being generated (shown shimmering). */
   naming?: string[];
@@ -82,6 +86,8 @@ export function Sidebar({
   onEditAppearance,
   onToggleSidebar,
   onOpenSettings,
+  issuesOpen,
+  onOpenIssues,
   onError,
   naming = [],
   chats = [],
@@ -89,6 +95,7 @@ export function Sidebar({
 }: Props) {
   // Removed tasks linger a moment to animate out (lib/leaving.ts).
   const { items: allTasks, leaving } = useLeaving(liveTasks);
+  const jira = useJiraStatus();
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
   const activeProject = projects.find((p) => p.id === singleProject(projectFilter));
@@ -428,6 +435,12 @@ export function Sidebar({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               {task.urgent && <UrgentMark />}
+              {/* Its ticket, kept apart from the title (tasks started from Issues); older titles that lead with it show it there. */}
+              {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && (
+                <span title={`Jira ticket ${task.ticketKey}`} className="shrink-0 font-mono text-[10px] text-muted-foreground">
+                  {task.ticketKey}
+                </span>
+              )}
               <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text", isUnread && "font-semibold text-foreground")}>
                 {task.title}
               </span>
@@ -867,6 +880,20 @@ export function Sidebar({
         >
           <BarChart3 className="size-4" />
         </button>
+        {/* Jira's tickets assigned to you: only once Jira is connected (Settings → Jira). */}
+        {jira?.connected && onOpenIssues && (
+          <button
+            onClick={onOpenIssues}
+            title="Issues: your Jira tickets"
+            aria-label="Issues"
+            className={cn(
+              "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+              issuesOpen && "bg-sidebar-accent text-foreground",
+            )}
+          >
+            <Ticket className="size-4" />
+          </button>
+        )}
         {/* Which gateway Claude Code goes through, and a menu to switch (with gateways set up). */}
         <GatewaySwitcher />
         <span className="flex-1" />
@@ -950,6 +977,7 @@ export function SidebarRail({
   onNewProject,
   onSearch,
   onSettings,
+  onIssues,
 }: {
   connection: Connection;
   onExpand: () => void;
@@ -957,7 +985,10 @@ export function SidebarRail({
   onNewProject: () => void;
   onSearch: () => void;
   onSettings: () => void;
+  /** The Issues page (shown once Jira is connected). */
+  onIssues?: () => void;
 }) {
+  const jira = useJiraStatus();
   return (
     <div className="flex h-full flex-col items-center gap-1 bg-sidebar py-2 text-sidebar-foreground duration-200 animate-in fade-in-0">
       <RailButton title="Show sidebar (⌘B)" onClick={onExpand}>
@@ -974,6 +1005,11 @@ export function SidebarRail({
         <FolderPlus className="size-4" />
       </RailButton>
       <div className="flex-1" />
+      {jira?.connected && onIssues && (
+        <RailButton title="Issues: your Jira tickets" onClick={onIssues}>
+          <Ticket className="size-4" />
+        </RailButton>
+      )}
       <RailButton title="Usage" onClick={openUsage}>
         <BarChart3 className="size-4" />
       </RailButton>

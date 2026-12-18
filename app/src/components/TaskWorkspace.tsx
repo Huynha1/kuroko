@@ -28,7 +28,7 @@ import { requestFind } from "@/components/FindBar";
 import { UnreadDot } from "@/components/UnreadDot";
 import { setTaskChanges } from "@/lib/taskChanges";
 import { isDocUrl, isFileLink } from "@/lib/docLinks";
-import { MULTI_KINDS, adoptSideBrowsers, closeSideTab, openPastChat, openSideTab, panelOf, selectSideTab, savePanelWidth, savedPanelWidth, setPanelFull, setPanelOpen, sideSessions, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
+import { MULTI_KINDS, adoptSideBrowsers, closeSideTab, openPastChat, openSideTab, panelOf, reopenSideTab, selectSideTab, savePanelWidth, savedPanelWidth, setPanelFull, setPanelOpen, sideSessions, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { TerminalView } from "@/components/TerminalView";
@@ -941,8 +941,6 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     [workspaceRef, handingOff, task.id, activeTabsetId, focusNewTab, onError],
   );
 
-  const closedChatsRef = useRef(closedChats);
-  closedChatsRef.current = closedChats;
 
   /**
    * A terminal no tab shows any more (not here, not in the side panel) closes. A chat
@@ -1189,10 +1187,10 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       const { code, shiftKey: shift, altKey: alt } = e;
 
       if (code === "KeyT" && shift && !alt) {
-        // Like a browser: reopen the chat closed last.
+        // Like a browser: reopen the side panel tab closed last (a page, a note, Changes…).
+        // The task's one chat can't be closed; terminals end when closed, so they don't come back.
         handled();
-        const last = closedChatsRef.current[0];
-        if (last) reopenChat(last);
+        if (reopenSideTab(task.id)) setSideFocused(true);
       } else if (code === "KeyF" && !shift && !alt) {
         // ⌘F: find in what has focus. In the side panel, the tab showing (its terminal or
         // page has its own find); otherwise the focused terminal, or the chat.
@@ -1382,7 +1380,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       {/* Focus back in the workspace: the side panel stops showing it. */}
       <div
         ref={containerRef}
-        className="relative h-full min-h-0"
+        // The side panel has focus: the chat side dims a little (it stays as is the other way round).
+        className={cn("relative h-full min-h-0 transition-opacity duration-200", panel.open && sideFocused && !showFull && "opacity-80")}
         onFocus={() => setSideFocused(false)}
         onPointerDown={() => setSideFocused(false)}
         // Double-click the empty part of a terminal pane's bar (not a tab or a button): hide the

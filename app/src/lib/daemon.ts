@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, JiraComment, JiraIssue, JiraIssueDetail, JiraStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -26,6 +26,16 @@ export const daemon = {
   shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
   /** The base branch's commits each repo hasn't got yet (what a rebase would bring in), newest first. */
   shipIncoming: (taskId: string) => request<IncomingCommits[]>("ship.incoming", { taskId }),
+  // Jira (read-only). The token goes in once, to be checked and kept in the Keychain; it never comes back.
+  jiraStatus: () => request<JiraStatus>("jira.status"),
+  jiraConnect: (site: string, email: string, token: string) => request<JiraStatus>("jira.connect", { site, email, token }),
+  jiraDisconnect: () => request<null>("jira.disconnect"),
+  jiraIssues: () => request<JiraIssue[]>("jira.issues"),
+  jiraIssue: (key: string) => request<JiraIssueDetail>("jira.issue", { key }),
+  /** Posts a comment on the ticket, as you (the one change Kuroko makes in Jira). */
+  jiraComment: (key: string, text: string) => request<JiraComment>("jira.comment", { key, text }),
+  /** Links a task to a ticket, or unlinks it (null). */
+  setTaskTicket: (taskId: string, ticketKey: string | null) => request<Task>("tasks.setTicket", { taskId, ticketKey }),
   /** Stops a dev server running in the background (not one in a terminal). */
   stopDevServer: (taskId: string, pid: number) => request<null>("dev.stop", { taskId, pid }),
   /** Commit message and PR title/description per repo, drafted by a small model. */
@@ -65,8 +75,8 @@ export const daemon = {
   setTaskNotes: (taskId: string, content: string) => request<void>("tasks.notes.set", { taskId, content }),
   getProjectNotes: (projectId: string) => request<string>("projects.getNotes", { projectId }),
   setProjectNotes: (projectId: string, content: string) => request<void>("projects.setNotes", { projectId, content }),
-  createTask: (title: string, repoIds: string[], projectId: string | null) =>
-    request<Task>("tasks.create", { title, repoIds, projectId }),
+  createTask: (title: string, repoIds: string[], projectId: string | null, ticketKey?: string | null) =>
+    request<Task>("tasks.create", { title, repoIds, projectId, ticketKey: ticketKey ?? null }),
   createChat: () => request<Task>("tasks.createChat"),
   renameTask: (taskId: string, title: string) => request<Task>("tasks.rename", { taskId, title }),
   setTaskLabel: (taskId: string, label: TaskLabel | null) => request<void>("tasks.setLabel", { taskId, label }),

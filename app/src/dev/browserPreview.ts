@@ -405,6 +405,55 @@ const SAMPLE_FILES: Record<string, string> = {
   "CLAUDE.md": "# PAY-412\n\nFix checkout total rounding. Work in web-app and payments-api.\n",
   "web-app/src/cart/total.ts": "import type { Item } from \"./types\";\n\nexport function cartTotal(items: Item[]): number {\n  let total = 0;\n  for (const item of items) {\n    total += item.price * item.quantity;\n  }\n  // Round once, at the end.\n  return Math.round(total * 100) / 100;\n}\n",
 };
+
+// Jira, for the Issues page: sample tickets on a made-up site.
+const JIRA_SITE = "https://your-team.example.net";
+const jiraIssue = (key: string, summary: string, status: string, statusCategory: "todo" | "doing", priority: string | null, type: string, project: string, daysAgo: number) => ({
+  key,
+  summary,
+  status,
+  statusCategory,
+  priority,
+  type,
+  project,
+  updated: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
+  url: `${JIRA_SITE}/browse/${key}`,
+});
+const JIRA_ISSUES = [
+  jiraIssue("PAY-412", "Fix checkout total rounding", "In Progress", "doing", "High", "Bug", "Payments", 0),
+  jiraIssue("PAY-431", "Show saved cards on the payment step", "In Review", "doing", "Medium", "Story", "Payments", 1),
+  jiraIssue("WEB-88", "Cart badge doesn't update after removing an item", "To Do", "todo", "Highest", "Bug", "Web", 2),
+  jiraIssue("WEB-93", "Add keyboard shortcuts to the order list", "To Do", "todo", "Low", "Story", "Web", 4),
+  jiraIssue("PAY-440", "Retry failed refunds overnight", "Selected for Development", "todo", "Medium", "Task", "Payments", 6),
+];
+const JIRA_TEXT: Record<string, { description: string; acceptanceCriteria: string | null }> = {
+  "PAY-412": {
+    description:
+      "Totals are off by a cent when a cart has several discounted items. Each line is rounded, then summed, so the rounding errors add up.\n\n## Steps to reproduce\n\n1. Add 3 × **Coffee beans** ($12.99, 15% off)\n2. Go to checkout\n3. The total shows `$33.13`; it should be `$33.12`\n\n## Notes\n\n- Happens in `web-app` and in `payments-api`'s invoice totals\n- Reported by support, see [the thread](https://example.com/support/4812)\n\n```ts\n// today\nreturn items.reduce((t, i) => t + round(i.price * i.qty), 0);\n```",
+    acceptanceCriteria: "- [ ] Totals are rounded once, at the end\n- [ ] Web and invoice totals agree for the same cart\n- [ ] A test covers 3 discounted items",
+  },
+  "PAY-431": {
+    description: "Customers with saved cards should see them first on the payment step, with the default card picked.\n\nDesign: [Payment step v3](https://example.com/designs/payment-v3)",
+    acceptanceCriteria: "- Saved cards are listed above \"New card\"\n- The default card is selected\n- Expired cards are shown greyed out, and can't be picked",
+  },
+  "WEB-88": {
+    description: "Removing the last item of a kind leaves the badge on the old count until the page reloads.\n\n> Seen on Safari and Chrome.",
+    acceptanceCriteria: null,
+  },
+  "WEB-93": { description: "", acceptanceCriteria: null },
+  "PAY-440": {
+    description: "Refunds that fail with a timeout are left as failed. Retry them once overnight, and email finance a summary.",
+    acceptanceCriteria: "1. Timed-out refunds are retried once, between 1 and 3 am\n2. Finance gets one email with what succeeded and what didn't",
+  },
+};
+
+const hoursAgo = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+const JIRA_COMMENTS: Record<string, { id: string; author: string; created: string; body: string }[]> = {
+  "PAY-431": [
+    { id: "c1", author: "Priya Shah", created: hoursAgo(26), body: "Design is signed off. Expired cards should still show, so people know to update them." },
+    { id: "c2", author: "Sam Lee", created: hoursAgo(3), body: "Backend returns `isDefault` and `expiresAt` on each card now:\n\n- `GET /cards` is live in staging\n- No change needed for guest checkout" },
+  ],
+};
 const findTask = (taskId: unknown) => {
   const t = tasks.find((x) => x.id === taskId);
   if (!t) throw new Error("Task not found");
@@ -413,6 +462,23 @@ const findTask = (taskId: unknown) => {
 
 function handle(method: string, p: Record<string, unknown>): unknown {
   switch (method) {
+    case "jira.status":
+      // ?jira=refused: the saved token was refused (expired).
+      return { connected: true, site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused" };
+    case "jira.issues":
+      return JIRA_ISSUES;
+    case "jira.issue": {
+      const i = JIRA_ISSUES.find((x) => x.key === p.key);
+      if (!i) throw new Error("Jira couldn't find that ticket.");
+      return { ...i, ...JIRA_TEXT[i.key], comments: [...(JIRA_COMMENTS[i.key] ?? [])] };
+    }
+    case "jira.comment": {
+      const c = { id: crypto.randomUUID().slice(0, 8), author: "You", created: new Date().toISOString(), body: String(p.text ?? "").trim() };
+      (JIRA_COMMENTS[String(p.key)] ??= []).push(c);
+      return c;
+    }
+    case "tasks.setTicket":
+      return Object.assign(findTask(p.taskId), { ticketKey: (p.ticketKey as string) || null });
     case "state":
       return snapshot();
     case "chats.open": {
@@ -954,6 +1020,8 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       const t = task(String(p.title), (p.projectId as string) || null, (p.repoIds as string[]) ?? [], "idle");
       t.branch = ""; // like the daemon: no branch until there are changes
       t.repos.forEach((r) => (r.branched = false));
+      // Like the daemon: a ticket from Issues is kept apart from the title.
+      if (typeof p.ticketKey === "string" && p.ticketKey) t.ticketKey = p.ticketKey;
       tasks.unshift(t);
       return t;
     }

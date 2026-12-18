@@ -17,9 +17,9 @@ export function commandOf(s: Pick<StatusLineSettings, "commands">, id: SegmentId
 
 export const SEGMENTS: { id: BuiltinSegment; label: string; description: string }[] = [
   { id: "context", label: "Context", description: "How full the context window is, with a small bar" },
-  { id: "fiveHour", label: "5-hour limit", description: "Your Claude plan's 5-hour window: how much is used, and when it resets" },
-  { id: "weekly", label: "Weekly limit", description: "Your Claude plan's weekly limit (all models), and when it resets" },
-  { id: "portkey", label: "Portkey budget", description: "Your Portkey weekly spend limit (when Claude Code goes through Portkey): spent of the cap, and when it resets" },
+  { id: "fiveHour", label: "5-hour limit", description: "Your Claude plan's 5-hour window: how much is used, when it resets, and whether you're on pace" },
+  { id: "weekly", label: "Weekly limit", description: "Your Claude plan's weekly limit (all models): when it resets, and whether you're on pace" },
+  { id: "portkey", label: "Portkey budget", description: "Your Portkey spend limit, weekly or monthly (when Claude Code goes through Portkey): spent of the cap, when it resets, and whether you're on pace" },
   { id: "portkeyKey", label: "Portkey key", description: "The gateway in use and its key's days left (e.g. \"Main · 29 days left\"), or that the key was changed outside Kuroko; click for Settings → Gateway" },
   { id: "cost", label: "Cost", description: "Estimated cost of this Claude session (list prices)" },
   { id: "tokens", label: "Tokens", description: "Tokens in (including cache) and out, this session" },
@@ -38,11 +38,12 @@ export type ContextFormat = "percent" | "tokens" | "both";
 /** How a filling segment draws its level: a small bar, a ring, or nothing (just the numbers). */
 export type GaugeStyle = "bar" | "ring" | "none";
 /** The segments that have a gauge. */
-export type GaugeSegment = "context" | "fiveHour" | "weekly";
+export type GaugeSegment = "context" | "fiveHour" | "weekly" | "portkey";
 export const GAUGE_SEGMENTS: { id: GaugeSegment; label: string }[] = [
   { id: "context", label: "Context" },
   { id: "fiveHour", label: "5-hour limit" },
   { id: "weekly", label: "Weekly limit" },
+  { id: "portkey", label: "Portkey budget" },
 ];
 export type CostFormat = "session" | "both";
 
@@ -125,7 +126,7 @@ export const DEFAULT_STATUS_LINE: StatusLineSettings = {
   contextFormat: "both",
   costFormat: "session",
   costWarn: 5,
-  gauges: { context: "bar", fiveHour: "bar", weekly: "bar" },
+  gauges: { context: "bar", fiveHour: "bar", weekly: "bar", portkey: "none" },
   commands: [],
   compactButtonAt: 64,
 };

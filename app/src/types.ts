@@ -420,6 +420,48 @@ export interface DevServer {
 }
 
 /** A repo's base commits that its branch doesn't have yet (mirrors daemon/src/protocol.ts). */
+/** Jira (Settings → Jira): connected or not. The token itself never reaches the app: its last 4 characters only. */
+export interface JiraStatus {
+  connected: boolean;
+  site: string | null;
+  email: string | null;
+  tokenLast4: string | null;
+  savedAt: string | null;
+  /** Jira refused the saved token last time (expired or revoked): connect again. */
+  refused: boolean;
+}
+
+/** A Jira ticket, as the Issues page lists it. */
+export interface JiraIssue {
+  key: string;
+  summary: string;
+  /** The status's own name ("In Review"). */
+  status: string;
+  /** Jira's grouping of statuses. */
+  statusCategory: "todo" | "doing" | "done";
+  priority: string | null;
+  type: string | null;
+  project: string | null;
+  updated: string | null;
+  url: string;
+}
+
+/** One ticket's text, for "Start task". */
+export interface JiraIssueDetail extends JiraIssue {
+  description: string;
+  acceptanceCriteria: string | null;
+  /** Oldest first (the latest 50). */
+  comments: JiraComment[];
+}
+
+/** A comment on a ticket, its text as Markdown-ish plain text. */
+export interface JiraComment {
+  id: string;
+  author: string;
+  created: string;
+  body: string;
+}
+
 export interface IncomingCommits {
   repoId: string;
   name: string;

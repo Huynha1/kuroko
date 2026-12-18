@@ -21,6 +21,8 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
+import { useJiraStatus } from "@/lib/jira";
+import { openExternally } from "@/lib/links";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
@@ -151,6 +153,7 @@ export function TaskHeader({
         </span>
       ) : null}
       {task.urgent && urgentButton}
+      {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && <TicketChip ticketKey={task.ticketKey} />}
       {/* Grows with its text: an invisible copy of the title sets the width. */}
       <span className="inline-grid max-w-[45%] min-w-0">
         <span className="invisible col-start-1 row-start-1 overflow-hidden px-1.5 text-sm font-medium whitespace-pre">
@@ -371,6 +374,19 @@ export function TaskRepos({ task, repos }: { task: Task; repos: Repo[] }) {
         })}
       </ul>
     </div>
+  );
+}
+
+/** The task's Jira ticket, beside its title: opens the ticket when Jira is connected. */
+function TicketChip({ ticketKey }: { ticketKey: string }) {
+  const jira = useJiraStatus();
+  const site = jira?.connected ? jira.site : null;
+  const cls = "shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground";
+  if (!site) return <span className={cls}>{ticketKey}</span>;
+  return (
+    <button onClick={() => openExternally(`${site}/browse/${encodeURIComponent(ticketKey)}`)} title="Open in Jira" className={cn(cls, "transition-colors hover:text-foreground")}>
+      {ticketKey}
+    </button>
   );
 }
 

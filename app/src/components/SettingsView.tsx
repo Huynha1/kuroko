@@ -5,7 +5,7 @@ import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Zap, BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
+import { Ticket, Zap, BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
 import { checkForUpdate, recheckUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -22,6 +22,7 @@ import type { Connection } from "@/hooks/useDaemonState";
 import { McpSection } from "@/components/McpSettings";
 import { SkillsSection } from "@/components/SkillsSettings";
 import { PromptsSettings } from "@/components/PromptsSettings";
+import { JiraSettings } from "@/components/JiraSettings";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { Markdown } from "@/components/chat/Markdown";
 import { RELEASES, RELEASES_URL } from "@/lib/releaseNotes";
@@ -34,7 +35,7 @@ import { clearHistory, historySize } from "@/lib/browserHistory";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
 import { CHIMES, chime, setChimeId, setSoundOn, setSoundVolume, useSoundSettings } from "@/lib/unread";
 
-type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "prompts" | "mcp" | "statusline" | "browser" | "obsidian" | "storage" | "about";
+type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "prompts" | "mcp" | "statusline" | "browser" | "obsidian" | "jira" | "storage" | "about";
 
 /** The sidebar, in groups: how the app looks and tells you things; how Claude runs; the workspace around a chat; the app itself. */
 const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: string }[] = [
@@ -50,6 +51,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: stri
   { id: "statusline", label: "Status line", icon: Gauge, group: "Workspace" },
   { id: "browser", label: "Browser", icon: Globe, group: "Workspace" },
   { id: "obsidian", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Keyboard, group: "Workspace" },
+  { id: "jira", label: "Jira", icon: Ticket, group: "Workspace" },
   { id: "storage", label: "Storage & folders", icon: HardDrive, group: "Workspace" },
   { id: "about", label: "About", icon: Info, group: "Kuroko" },
 ];
@@ -77,7 +79,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     items: [
       ["⌘T", "On the chat: a new task in the same project. On a terminal: another terminal"],
       ["⌘W", "Close the tab. On the chat: remove the task (asks first)"],
-      ["⌘⇧T", "Reopen the chat closed last (with its history)"],
+      ["⌘⇧T", "Reopen the side panel tab closed last (a page, note, file or Changes)"],
       ["⌘1 … ⌘8", "Go to that tab in the focused pane"],
       ["⌘9", "Go to the last tab"],
       ["⌘⇧[  ⌘⇧]", "Previous / next tab"],
@@ -181,6 +183,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
+  { section: "jira", label: "Jira", words: "jira tickets issues assigned api token connect" },
   { section: "prompts", label: "Saved prompts", words: "quick prompt button lightning start dev app pr comments custom" },
   { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
   { section: "claude", label: "Login", words: "account plan sign in email" },
@@ -401,6 +404,15 @@ export function SettingsView({
               {section === "statusline" && <StatusLineSection />}
               {section === "browser" && <BrowserSection />}
               {section === "obsidian" && <ObsidianSection />}
+              {section === "jira" && (
+                <>
+                  <SectionTitle
+                    title="Jira"
+                    description="See the tickets assigned to you under Issues in the sidebar, comment on them, and start a task from one in a click."
+                  />
+                  <JiraSettings />
+                </>
+              )}
               {section === "mcp" && <McpSection />}
               {section === "skills" && <SkillsSection />}
               {section === "prompts" && (

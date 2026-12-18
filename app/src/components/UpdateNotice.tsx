@@ -13,7 +13,12 @@ export function UpdateNotice({ chats }: { chats: Chat[] }) {
   const working = chats.filter((c) => c.status === "running" || c.status === "queued" || c.status === "needs_approval").length;
 
   return (
-    <div className="fixed right-4 bottom-4 z-50 w-80 rounded-xl border bg-popover p-3.5 text-sm shadow-lg duration-300 animate-in fade-in-0 slide-in-from-bottom-2">
+    // data-covers-app: a browser page is a native view drawn above the app, so one under this
+    // card (the browser panel opens on the right) steps aside, showing a still, until it's
+    // dismissed. (Bottom left is taken by reply toasts.)
+    <div
+      data-covers-app
+      className="fixed right-4 bottom-4 z-50 w-80 rounded-xl border bg-popover p-3.5 text-sm shadow-lg duration-300 animate-in fade-in-0 slide-in-from-bottom-2">
       <div className="flex items-start gap-2.5">
         <ArrowUpCircle className="mt-0.5 size-4 shrink-0 text-sky-400" />
         <div className="min-w-0 flex-1">

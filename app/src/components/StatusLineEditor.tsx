@@ -22,6 +22,7 @@ import {
   type TextColor,
   type ContextFormat,
   type CostFormat,
+  type GaugeSegment,
   type GaugeStyle,
   type SegmentId,
   type StatusLineSettings,
@@ -433,7 +434,7 @@ function Options({ id, s, onRemoved }: { id: SegmentId; s: StatusLineSettings; o
   if (cmd) return <CommandOptions cmd={cmd} onRemoved={onRemoved} />;
   const seg = SEGMENTS.find((x) => x.id === id);
   if (!seg) return null;
-  const gauge = (g: "context" | "fiveHour" | "weekly") => (
+  const gauge = (g: GaugeSegment) => (
     <ChoiceRow<GaugeStyle>
       label="Gauge"
       value={s.gauges[g]}
@@ -492,6 +493,24 @@ function Options({ id, s, onRemoved }: { id: SegmentId; s: StatusLineSettings; o
       <>
         {gauge(id)}
         {colours}
+        <div className="flex gap-4 px-3 py-2.5">
+          <span className="w-32 shrink-0 text-muted-foreground">Pace</span>
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            The gauge's tick marks how much of the window has gone by. An amber arrow shows when you're using it faster than that; hover it for when it runs out at that rate.
+          </p>
+        </div>
+      </>
+    );
+  } else if (id === "portkey") {
+    rows = (
+      <>
+        {gauge("portkey")}
+        <div className="flex gap-4 px-3 py-2.5">
+          <span className="w-32 shrink-0 text-muted-foreground">Pace</span>
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            An amber arrow shows when you're spending faster than the week or month is going by. Hover it for when the budget runs out at that rate.
+          </p>
+        </div>
       </>
     );
   } else if (id === "cost") {

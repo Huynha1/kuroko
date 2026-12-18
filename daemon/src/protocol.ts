@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 62;
+export const PROTOCOL_VERSION = 65;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -625,6 +625,48 @@ export interface IncomingCommits {
   base: string;
   total: number;
   commits: { sha: string; subject: string; author: string; at: string }[];
+}
+
+/** Jira (Settings → Jira): connected or not. The token itself is never sent: its last 4 characters only. */
+export interface JiraStatus {
+  connected: boolean;
+  site: string | null;
+  email: string | null;
+  tokenLast4: string | null;
+  savedAt: string | null;
+  /** Jira refused the saved token last time (expired or revoked): connect again. */
+  refused: boolean;
+}
+
+/** A Jira ticket, as the Issues page lists it. */
+export interface JiraIssue {
+  key: string;
+  summary: string;
+  /** The status's own name ("In Review"). */
+  status: string;
+  /** Jira's grouping of statuses. */
+  statusCategory: "todo" | "doing" | "done";
+  priority: string | null;
+  type: string | null;
+  project: string | null;
+  updated: string | null;
+  url: string;
+}
+
+/** One ticket's text, for "Start task": its description and acceptance criteria as plain text. */
+export interface JiraIssueDetail extends JiraIssue {
+  description: string;
+  acceptanceCriteria: string | null;
+  /** Oldest first (the latest 50). */
+  comments: JiraComment[];
+}
+
+/** A comment on a ticket, its text as Markdown-ish plain text. */
+export interface JiraComment {
+  id: string;
+  author: string;
+  created: string;
+  body: string;
 }
 
 /** A task's repos at a glance: files not committed, commits not pushed, commits behind its base. */

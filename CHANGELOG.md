@@ -7,6 +7,24 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.48 (2026-12-18)
+
+- Focus is easier to see: while the side panel has focus, the chat side dims a little, and on the Issues page the ticket list dims while you're in a ticket. Focus back on the chat (or the list) and nothing is dimmed.
+
+- Checklists in Markdown ("- [ ] …") show just the checkbox, without a bullet beside it, in chats, notes and tickets.
+
+- ⌘⇧T reopens the side panel tab you closed last, like a browser: a page at the address it was on, a note, a file, Changes and so on. Terminals don't come back, since closing one ends its shell. It no longer swaps the task's chat for its previous one; Previous chats does that.
+
+- The saved-prompt list under the message box, and the dev server list on the status line, are no longer spaced out: the rows sit together and the divider spans the list.
+
+- Jira: connect it in Settings → Jira (your site, email and an API token, kept in the Keychain), and an Issues button appears at the bottom left of the sidebar. Issues lists the open tickets assigned to you, grouped into In progress and To do, with a filter. Pick one to read it beside the list: its status, priority and type, and its description and acceptance criteria formatted (headings, lists, checklists, code and links). Start task makes a task for a ticket: the title is the ticket's summary, the key shows beside it in the sidebar and the task's header, it names the folder and branch, and the first chat opens with the ticket's description and acceptance criteria ready to edit and send. A ticket that already has a task offers Open task instead, and Link to task links a ticket to a task you already have (Unlink undoes it). Each ticket shows its comments, and you can post one from the box under them (⌘↩); that's the only change Kuroko makes in Jira. A comment you've started writing is kept while you look at other tickets. If Jira refuses your token (they expire), Issues and Settings → Jira say so, with a Reconnect button. The Issues page stays open across reloads, and has a button on the collapsed sidebar too.
+
+- The status line shows whether you're on pace for your limits: the Claude plan's 5-hour and weekly limits, and your Portkey budget (weekly or monthly, whichever the gateway uses). A tick on the gauge marks how much of the window has gone by, and an amber arrow appears when you're using it faster than that. Hover for when it runs out at that rate, or how much will be left at the reset. The Portkey budget can now show a bar or ring too (off by default).
+
+- Saved prompts start empty: the two example prompts are gone. Prompts you've already added or edited stay.
+
+- The "update ready" card is no longer hidden behind an open browser panel. The browser page under it steps aside, showing a still of the page, until the card is dismissed.
+
 ## v0.1.47 (2026-12-17)
 
 - A task with something typed in its message box and not sent shows a small pencil in the sidebar, so a half-written message isn't forgotten.

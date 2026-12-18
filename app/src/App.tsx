@@ -18,12 +18,13 @@ import { NewProjectDialog } from "@/components/NewProjectDialog";
 import { RemoveTaskDialog } from "@/components/RemoveTaskDialog";
 import { CompleteTaskDialog } from "@/components/CompleteTaskDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
+import { IssuesView } from "@/components/IssuesView";
 import { useOrderedProjects } from "@/lib/projectOrder";
 import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { UsageDialog } from "@/components/UsageDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
-import type { ProjectFilter, Selection } from "@/types";
+import type { JiraIssueDetail, ProjectFilter, Selection } from "@/types";
 import { daemon, errorText } from "@/lib/daemon";
 import { NO_PROJECT, isShown, loadFilter, saveFilter } from "@/lib/projectFilter";
 
@@ -62,6 +63,8 @@ function typingSomewhere(): boolean {
 }
 
 /** The task, repo or project open last time (checked against what still exists once loaded). */
+const ISSUES_KEY = "kuroko.issuesOpen";
+
 function loadSelection(): Selection {
   try {
     const v = JSON.parse(localStorage.getItem(SELECTION_KEY) ?? "null");
@@ -95,7 +98,27 @@ export default function App() {
     }
   }, [selection]);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
-  const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[] } | null>(null);
+  const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[]; ticket?: JiraIssueDetail } | null>(null);
+  // The Issues page (Jira) in place of the open task; choosing anything in the sidebar leaves it.
+  // Remembered across reloads, like the open task.
+  const [issuesOpen, setIssuesOpen] = useState(() => {
+    try {
+      return localStorage.getItem(ISSUES_KEY) === "1";
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(ISSUES_KEY, issuesOpen ? "1" : "0");
+    } catch {
+      // only remembered until the next reload
+    }
+  }, [issuesOpen]);
+  const select = (s: Selection) => {
+    setIssuesOpen(false);
+    setSelection(s);
+  };
   const [newProjectOpen, setNewProjectOpen] = useState(false);
   const [removingTaskId, setRemovingTaskId] = useState<string | null>(null);
   const [renamingTaskId, setRenamingTaskId] = useState<string | null>(null);
@@ -141,6 +164,7 @@ export default function App() {
   const awaiting = useRef<string | null>(null);
   const openNew = (s: NonNullable<Selection>) => {
     awaiting.current = s.id;
+    setIssuesOpen(false);
     setSelection(s);
   };
 
@@ -360,6 +384,7 @@ export default function App() {
                 onNewProject={() => setNewProjectOpen(true)}
                 onSearch={openSearch}
                 onSettings={openSettings}
+                onIssues={() => setIssuesOpen(true)}
               />
             ) : (
             <Sidebar
@@ -376,8 +401,10 @@ export default function App() {
               onNewProject={() => setNewProjectOpen(true)}
               connection={connection}
               connectionError={connectionError}
-              selection={selection}
-              onSelect={setSelection}
+              selection={issuesOpen ? null : selection}
+              onSelect={select}
+              issuesOpen={issuesOpen}
+              onOpenIssues={() => setIssuesOpen(true)}
               onNewTask={() => openNewTask()}
               onNewTaskWithRepo={(repoId) => openNewTask(repoId)}
               onNewTaskInProject={(projectId) => openNewTask(undefined, projectId)}
@@ -393,7 +420,13 @@ export default function App() {
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel minSize={400}>
-                {task ? (
+                {issuesOpen ? (
+                  <IssuesView
+                    tasks={tasks}
+                    onOpenTask={(id) => select({ kind: "task", id })}
+                    onStartTask={(ticket) => setNewTask({ projectId: null, ticket })}
+                  />
+                ) : task ? (
                   <TaskWorkspace
                     task={task}
                     sidebarOpen={!sidebarCollapsed}
@@ -472,6 +505,7 @@ export default function App() {
         repos={repos}
         defaultProjectId={newTask?.projectId}
         defaultRepoIds={newTask?.repoIds}
+        ticket={newTask?.ticket}
         onCreated={(t) => {
           reveal(t.projectId);
           openNew({ kind: "task", id: t.id });

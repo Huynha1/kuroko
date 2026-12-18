@@ -271,6 +271,8 @@ export async function createTask(params: {
   projectId?: string | null;
   /** Folder/session name; derived from the title when not given. */
   name?: string;
+  /** A ticket the task is for (from the Issues page), kept apart from the title. */
+  ticketKey?: string | null;
 }): Promise<Task> {
   // No title: named from its first chat, like ⌘N's quick chats.
   let title = params.title.trim();
@@ -290,7 +292,10 @@ export async function createTask(params: {
     if (!repo) throw new Error("Repo not found");
     return repo;
   });
-  const derived = taskName(title);
+  const given = params.ticketKey?.trim().toUpperCase() || null;
+  if (given && !/^[A-Z][A-Z0-9_]*-\d+$/.test(given)) throw new Error("Not a ticket key.");
+  // A ticket given apart from the title still names the folder and branch: "PROJ-123-fix-checkout".
+  const derived = given && !taskName(title).ticketKey ? taskName(`${given} ${title}`) : taskName(title);
   const name = params.name ?? derived.name;
   const ticketKey = derived.ticketKey;
   if (!name) throw new Error("The title needs at least one letter or number.");
@@ -811,12 +816,28 @@ export function setTaskUrgent(taskId: string, urgent: boolean) {
   db.setTaskUrgent(taskId, urgent);
 }
 
+/**
+ * Links a task to a Jira ticket, or unlinks it (null). Its folder and branch keep their names;
+ * a branch not made yet uses the ticket only if a branch rule asks for one.
+ */
+export function setTaskTicket(taskId: string, ticketKey: string | null): Task {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  const key = ticketKey?.trim().toUpperCase() || null;
+  if (key && !/^[A-Z][A-Z0-9_]*-\d+$/.test(key)) throw new Error("Not a ticket key.");
+  db.setTaskTicket(task.id, key);
+  const updated = db.getTask(task.id)!;
+  writeTaskNotes(updated);
+  return updated;
+}
+
 export function renameTask(taskId: string, title: string): Task {
   const task = db.getTask(taskId);
   if (!task) throw new Error("Task not found");
   const t = title.trim();
   if (!t) throw new Error("Give the task a title.");
-  db.setTaskTitle(task.id, t, taskName(t).ticketKey);
+  // A ticket kept apart from the title (from the Issues page) stays unless the new title names one.
+  db.setTaskTitle(task.id, t, taskName(t).ticketKey ?? task.ticketKey);
   const updated = db.getTask(task.id)!;
   writeTaskNotes(updated);
   return updated;

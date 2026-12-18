@@ -235,11 +235,33 @@ export function moveSideTab(taskId: string, id: string, to: number) {
   setPanel(taskId, { ...p, tabs });
 }
 
+// Closed tabs ⌘⇧T can bring back, newest last, per task (while the app runs). Not a side chat
+// (it ends for good) or a terminal (closing one ends its shell).
+const CLOSED_MAX = 20;
+const closed = new Map<string, { tab: SideTab; index: number }[]>();
+
+/** Opens the side tab closed last again, where it was (a page at the address it had). */
+export function reopenSideTab(taskId: string): boolean {
+  const entry = closed.get(taskId)?.pop();
+  if (!entry) return false;
+  const p = panelOf(taskId);
+  const tab: SideTab = { ...entry.tab, id: `${entry.tab.kind}-${crypto.randomUUID().slice(0, 8)}` };
+  const tabs = [...p.tabs];
+  tabs.splice(Math.min(entry.index, tabs.length), 0, tab);
+  setPanel(taskId, { ...p, open: true, tabs, active: tab.id });
+  return true;
+}
+
 /** Closes a tab; a side chat ends for good. */
 export function closeSideTab(taskId: string, id: string) {
   const p = panelOf(taskId);
   const i = p.tabs.findIndex((t) => t.id === id);
   if (i < 0) return;
+  if (p.tabs[i].kind !== "chat" && p.tabs[i].kind !== "terminal") {
+    const list = closed.get(taskId) ?? [];
+    list.push({ tab: p.tabs[i], index: i });
+    closed.set(taskId, list.slice(-CLOSED_MAX));
+  }
   if (p.tabs[i].kind === "chat") endSideChat(id);
   if (p.tabs[i].kind === "browser") closeBrowserTab(`${taskId}:${id}`);
   const tabs = p.tabs.filter((t) => t.id !== id);

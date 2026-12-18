@@ -12,16 +12,6 @@ export interface QuickPrompt {
 const KEY = "kuroko.quickPrompts";
 const PICKS_KEY = "kuroko.chatPrompt";
 
-/** Shown until you change the list: examples to edit or remove. */
-const EXAMPLES: QuickPrompt[] = [
-  { id: "start-dev", name: "Start dev app", text: "Start the app's dev server in the background and tell me the URL it's on." },
-  {
-    id: "pr-comments",
-    name: "Address PR comments",
-    text: "Read the open review comments on this branch's pull request and address each one. Tell me what you changed for each, and which ones you think should be left as they are and why.",
-  },
-];
-
 function read<T>(key: string, fallback: T): T {
   try {
     const raw = localStorage.getItem(key);
@@ -32,7 +22,7 @@ function read<T>(key: string, fallback: T): T {
 }
 
 let state = {
-  prompts: read<QuickPrompt[]>(KEY, EXAMPLES),
+  prompts: read<QuickPrompt[]>(KEY, []),
   picks: read<Record<string, string>>(PICKS_KEY, {}),
 };
 const listeners = new Set<() => void>();

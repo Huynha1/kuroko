@@ -90,6 +90,10 @@ let keychain: Keychain = macKeychain;
 let testProfiles: GatewayProfile[] | null = null;
 /** The gateways in gateways.json, read each time (it may be edited by hand). */
 const profilesNow = () => testProfiles ?? loadProfiles();
+/** The Keychain in use (a stand-in in tests): Jira's token is kept there too. */
+export function theKeychain(): Keychain {
+  return keychain;
+}
 /** Tests: a stand-in Keychain, and gateways whose control plane is a local stand-in. */
 export function useForTests(opts: { keychain?: Keychain; profiles?: GatewayProfile[] }) {
   if (opts.keychain) keychain = opts.keychain;

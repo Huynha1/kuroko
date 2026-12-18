@@ -548,7 +548,7 @@ function PromptButton({ chat, onRun }: { chat: Chat; onRun: (text: string) => vo
           </button>
         </PopoverTrigger>
       </div>
-      <PopoverContent align="start" side="top" className="w-64 p-1 text-xs">
+      <PopoverContent align="start" side="top" className="w-64 gap-0 p-1 text-xs">
         <div className="px-2 pt-1 pb-1.5 text-[11px] text-muted-foreground">This chat's button sends</div>
         {store.prompts.length === 0 && <div className="px-2 py-1.5 text-muted-foreground">No saved prompts yet.</div>}
         {store.prompts.map((p) => (
@@ -565,7 +565,7 @@ function PromptButton({ chat, onRun }: { chat: Chat; onRun: (text: string) => vo
             {picked?.id === p.id && <Check className="size-3.5 shrink-0" />}
           </button>
         ))}
-        <div className="my-1 border-t" />
+        <div className="-mx-1 my-1 border-t" />
         {picked && (
           <button
             onClick={() => {

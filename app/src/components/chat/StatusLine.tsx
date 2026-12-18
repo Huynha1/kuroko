@@ -21,6 +21,7 @@ import {
   type StatusLineSettings,
 } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
+import { HOUR_MS, WEEK_MS, paceOf, paceText, portkeyWindowMs, type Pace } from "@/lib/pace";
 import { keyBadge, openGateway } from "@/lib/keyBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import { mcpProblems } from "@/lib/mcp";
@@ -29,7 +30,7 @@ import { useGlide } from "@/lib/glide";
 import { useTaskGit, type TaskChanges, type TaskGit } from "@/lib/taskChanges";
 import { useOpenLink } from "@/lib/links";
 import { usageWithPickedWindow } from "@/lib/contextWindows";
-import { GitBranch, GitPullRequest } from "lucide-react";
+import { GitBranch, GitPullRequest, TrendingUp } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { devUrl, openDevServer, upFor, whereRuns } from "@/lib/devServers";
 import type { DevServer } from "@/types";
@@ -93,7 +94,7 @@ export function StatusLine({
         ) : id === "mcp" ? (
           <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
         ) : id === "portkey" ? (
-          <Portkey sample={preview ? (preview.portkey ?? null) : undefined} />
+          <Portkey sample={preview ? (preview.portkey ?? null) : undefined} gauge={settings.gauges.portkey} />
         ) : id === "portkeyKey" ? (
           <PortkeyKey now={now} preview={!!preview} />
         ) : id === "dev" ? (
@@ -459,9 +460,9 @@ function segment(
     case "changes":
       return changes ? <ChangesFigure c={changes} /> : null;
     case "fiveHour":
-      return limits?.fiveHour ? <Limit label="5h" name="5-hour limit" w={limits.fiveHour} plan={limits.plan} now={now} gauge={s.gauges.fiveHour} /> : null;
+      return limits?.fiveHour ? <Limit label="5h" name="5-hour limit" w={limits.fiveHour} windowMs={5 * HOUR_MS} plan={limits.plan} now={now} gauge={s.gauges.fiveHour} /> : null;
     case "weekly":
-      return limits?.weekly ? <Limit label="wk" name="Weekly limit (all models)" w={limits.weekly} plan={limits.plan} now={now} gauge={s.gauges.weekly} /> : null;
+      return limits?.weekly ? <Limit label="wk" name="Weekly limit (all models)" w={limits.weekly} windowMs={WEEK_MS} plan={limits.plan} now={now} gauge={s.gauges.weekly} /> : null;
   }
   if (!u) return null;
   switch (id) {
@@ -594,29 +595,46 @@ function PullRequests({ prs, multiRepo }: { prs: TaskGit["prs"]; multiRepo: bool
   );
 }
 
-/** How full something is, as the user chose: a small bar, a ring, or nothing. Coloured by level. */
-function Meter({ percent, style }: { percent: number; style: GaugeStyle }) {
+/**
+ * How full something is, as the user chose: a small bar, a ring, or nothing. Coloured by level
+ * (`color`, else the usual levels). `tick`: how much of its window has gone by (0–1), marked on
+ * the gauge; filled past it is ahead of pace.
+ */
+function Meter({ percent, style, tick, color }: { percent: number; style: GaugeStyle; tick?: number; color?: { text: string; bar: string } }) {
   if (style === "none") return null;
+  const level = color ?? levelColor(percent);
   if (style === "ring") {
     const r = 5;
     const c = 2 * Math.PI * r;
     const shown = Math.max(Math.min(percent, 100), 3) / 100;
+    const a = tick != null ? 2 * Math.PI * tick : 0;
     return (
-      <svg viewBox="0 0 14 14" className={cn("size-3 shrink-0 -rotate-90", levelColor(percent).text)} aria-hidden>
+      <svg viewBox="0 0 14 14" className={cn("size-3 shrink-0 -rotate-90", level.text)} aria-hidden>
         <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" strokeOpacity="0.2" strokeWidth="2.5" />
         <circle cx="7" cy="7" r={r} fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeDasharray={`${c * shown} ${c}`} />
+        {tick != null && (
+          <line x1={7 + 3 * Math.cos(a)} y1={7 + 3 * Math.sin(a)} x2={7 + 7 * Math.cos(a)} y2={7 + 7 * Math.sin(a)} className="stroke-foreground/70" strokeWidth="1" />
+        )}
       </svg>
     );
   }
   return (
-    <span className="h-1 w-8 shrink-0 overflow-hidden rounded-full bg-muted" aria-hidden>
-      <span className={cn("block h-full rounded-full", levelColor(percent).bar)} style={{ width: `${Math.max(Math.min(percent, 100), 3)}%` }} />
+    <span className="relative h-1 w-8 shrink-0 rounded-full bg-muted" aria-hidden>
+      <span className={cn("block h-full rounded-full", level.bar)} style={{ width: `${Math.max(Math.min(percent, 100), 3)}%` }} />
+      {tick != null && <span className="absolute -top-0.5 h-2 w-px bg-foreground/70" style={{ left: `${Math.min(tick, 1) * 100}%` }} />}
     </span>
   );
 }
 
-function Limit({ label, name, w, plan, now, gauge }: { label: string; name: string; w: LimitWindow; plan: string | null; now: number; gauge: GaugeStyle }) {
+/** Ahead of pace (and not too early to say): an amber arrow. Nothing when on or under pace. */
+function AheadMark({ pace }: { pace: Pace | null }) {
+  if (!pace || pace.early || pace.pace !== "ahead") return null;
+  return <TrendingUp className="size-3 shrink-0 text-amber-400" aria-label="Ahead of pace" />;
+}
+
+function Limit({ label, name, w, windowMs, plan, now, gauge }: { label: string; name: string; w: LimitWindow; windowMs: number; plan: string | null; now: number; gauge: GaugeStyle }) {
   const left = formatCountdown(w.resetsAt, now);
+  const pace = paceOf(w.percent, w.resetsAt, windowMs, now);
   const resets = w.resetsAt
     ? new Date(w.resetsAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" })
     : null;
@@ -624,11 +642,12 @@ function Limit({ label, name, w, plan, now, gauge }: { label: string; name: stri
   return (
     <span
       className="flex items-center gap-1.5"
-      data-tip={`${name}${plan ? ` · ${plan[0].toUpperCase()}${plan.slice(1)} plan` : ""}: ${pct}% used${resets ? `\nResets ${resets}` : ""}\nAccount-wide: claude.ai and the CLI count too.${USAGE_HINT}`}
+      data-tip={`${name}${plan ? ` · ${plan[0].toUpperCase()}${plan.slice(1)} plan` : ""}: ${pct}% used${resets ? `\nResets ${resets}` : ""}${pace ? `\n${paceText(pace, w.percent)}` : ""}\nAccount-wide: claude.ai and the CLI count too.${USAGE_HINT}`}
     >
       <span className="text-muted-foreground/70">{label}</span>
-      <Meter percent={w.percent} style={gauge} />
+      <Meter percent={w.percent} style={gauge} tick={pace?.elapsed} />
       <span className={levelColor(w.percent).text}>{pct}%</span>
+      <AheadMark pace={pace} />
       {left && <span className="text-muted-foreground/70">{left}</span>}
     </span>
   );
@@ -643,7 +662,7 @@ export function formatDollars(n: number): string {
  * Portkey's weekly budget, on a Mac whose Claude Code goes through Portkey: "Portkey $140 / $346",
  * amber from 80%, red from 90%. Nothing when it isn't known. `sample`: Settings' preview.
  */
-function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
+function Portkey({ sample, gauge }: { sample?: PortkeyBudget | null; gauge: GaugeStyle }) {
   const live = usePortkeyBudget();
   const b = sample === undefined ? live : sample;
   if (!b) return null;
@@ -658,9 +677,11 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
   const resets = b.resetsAt
     ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : null;
+  const pace = paceOf(pct, b.resetsAt, portkeyWindowMs(b));
   const tip = [
     `Portkey budget ${periodWord(b)}: $${b.used.toFixed(2)} of $${b.limit.toLocaleString()} (${Math.round(pct)}%)`,
     resets ? `Resets ${resets}` : null,
+    pace ? paceText(pace, pct) : null,
     "This key's spend only.",
   ]
     .filter(Boolean)
@@ -668,8 +689,10 @@ function Portkey({ sample }: { sample?: PortkeyBudget | null }) {
   return (
     <span className="flex items-center gap-1" data-tip={tip + USAGE_HINT}>
       <span className="text-muted-foreground/70">Portkey</span>
+      <Meter percent={pct} style={gauge} tick={pace?.elapsed} color={budgetColor(pct)} />
       <span className={budgetColor(pct).text}>{formatDollars(b.used)}</span>
       <span className="text-muted-foreground/70">/ {formatDollars(b.limit)}</span>
+      <AheadMark pace={pace} />
     </span>
   );
 }
@@ -698,7 +721,7 @@ function DevServers({ task, servers, onShowTerminal, preview }: { task: Task; se
           {label}
         </span>
       </PopoverTrigger>
-      <PopoverContent side="top" align="start" className="w-80 p-1.5 text-xs">
+      <PopoverContent side="top" align="start" className="w-80 gap-0 p-1.5 text-xs">
         {servers.map((s) => (
           <div key={s.pid} className="flex items-center gap-2 rounded-md px-2 py-1.5">
             <span className="size-1.5 shrink-0 rounded-full bg-emerald-400" />
@@ -813,7 +836,7 @@ export function PreviewSegment({ id, chat, task, preview }: { id: SegmentId; cha
     return cmd && (cmd.command.trim() || cmd.label.trim()) ? <CommandText cmd={cmd} text={cmd.command.trim() ? (preview.scripts[cmd.id] ?? "") : ""} /> : null;
   }
   if (id === "mcp") return <Mcp chat={chat} sample={preview.mcp} />;
-  if (id === "portkey") return preview.portkey ? <Portkey sample={preview.portkey} /> : null;
+  if (id === "portkey") return preview.portkey ? <Portkey sample={preview.portkey} gauge={settings.gauges.portkey} /> : null;
   if (id === "portkeyKey") return <PortkeyKey now={now} preview />;
   if (id === "dev") return <DevServers task={task} servers={preview.dev ?? []} preview />;
   return <>{segment(id, chat.usage, preview.limits, task, settings, now, preview.git)}</>;
@@ -838,6 +861,7 @@ function formatKey(id: SegmentId, s: StatusLineSettings): string {
       return `${s.contextFormat}-${s.gauges.context}`;
     case "fiveHour":
     case "weekly":
+    case "portkey":
       return s.gauges[id];
     case "cost":
       return `${s.costFormat}-${s.costWarn}`;

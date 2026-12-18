@@ -15,9 +15,14 @@ import { RepoChecklist } from "@/components/RepoChecklist";
 import { Layers } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { daemon, errorText, previewTaskName } from "@/lib/daemon";
-import type { Project, Repo, Task } from "@/types";
+import { seedDraft } from "@/lib/draftSeed";
+import { ticketPrompt } from "@/lib/jira";
+import { cn } from "@/lib/utils";
+import type { JiraIssueDetail, Project, Repo, Task } from "@/types";
 
 const NO_PROJECT = "none";
+/** The project tasks from Jira tickets went in last: the next one starts there. */
+const TICKET_PROJECT_KEY = "kuroko.ticketProject";
 
 interface Props {
   open: boolean;
@@ -27,10 +32,12 @@ interface Props {
   defaultProjectId?: string | null;
   /** Pre-ticked repos, e.g. the repo you're looking at. Otherwise the project's defaults. */
   defaultRepoIds?: string[];
+  /** Starting from a Jira ticket (Issues): the title is its summary, its key kept apart, and the first message is ready to send. */
+  ticket?: JiraIssueDetail;
   onCreated: (task: Task) => void;
 }
 
-export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProjectId, defaultRepoIds, onCreated }: Props) {
+export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProjectId, defaultRepoIds, ticket, onCreated }: Props) {
   const [title, setTitle] = useState("");
   const [projectId, setProjectId] = useState<string>(NO_PROJECT);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -39,20 +46,23 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
 
   useEffect(() => {
     if (!open) return;
-    const pid = defaultProjectId && projects.some((p) => p.id === defaultProjectId) ? defaultProjectId : NO_PROJECT;
-    setTitle("");
+    const remembered = ticket ? localStorage.getItem(TICKET_PROJECT_KEY) : null;
+    const wanted = defaultProjectId ?? remembered;
+    const pid = wanted && projects.some((p) => p.id === wanted) ? wanted : NO_PROJECT;
+    setTitle(ticket?.summary ?? "");
     setError(null);
     setProjectId(pid);
     // Only a repo's own page starts with that repo ticked; otherwise agents add repos as they need them.
-    setSelected(new Set(defaultRepoIds ?? []));
+    setSelected(new Set(ticket ? [] : (defaultRepoIds ?? [])));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
   const changeProject = (id: string) => setProjectId(id);
 
-  const name = previewTaskName(title);
+  // From a ticket, the key leads the folder and branch name, though not the title.
+  const name = previewTaskName(ticket ? `${ticket.key} ${title}` : title);
   // Empty: the task is named from its first chat. Otherwise the title needs a letter or number.
-  const untitled = !title.trim();
+  const untitled = !title.trim() && !ticket;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -61,10 +71,20 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
     setError(null);
     try {
       const task = await daemon.createTask(
-        title,
+        ticket && !title.trim() ? ticket.summary : title,
         repos.filter((r) => selected.has(r.id)).map((r) => r.id),
         projectId === NO_PROJECT ? null : projectId,
+        ticket?.key ?? null,
       );
+      if (ticket) {
+        // The first chat's message box opens with the ticket in it, to edit and send.
+        seedDraft(task.id, "main", ticketPrompt(ticket));
+        try {
+          localStorage.setItem(TICKET_PROJECT_KEY, projectId);
+        } catch {
+          // not remembered
+        }
+      }
       onCreated(task);
       onOpenChange(false);
     } catch (err) {
@@ -79,19 +99,23 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
       <DialogContent className="sm:max-w-md">
         <form onSubmit={submit} className="space-y-4">
           <DialogHeader>
-            <DialogTitle>New task</DialogTitle>
-            <DialogDescription>
-              A task gets its own folder and branch. Its agents make the task's own copy of each repo they work on, so you don't have to pick any.
+            <DialogTitle>{ticket ? `Start task for ${ticket.key}` : "New task"}</DialogTitle>
+            {/* From a ticket, the dialog speaks for itself (screen readers still get a line). */}
+            <DialogDescription className={cn(ticket && "sr-only")}>
+              {ticket
+                ? "The first chat opens with the ticket ready to send."
+                : "A task gets its own folder and branch. Its agents make the task's own copy of each repo they work on, so you don't have to pick any."}
             </DialogDescription>
           </DialogHeader>
 
           <div className="space-y-2">
-            <Label htmlFor="task-title">Task or ticket</Label>
-            <div className="flex gap-2">
+            <Label htmlFor="task-title">{ticket ? "Title" : "Task or ticket"}</Label>
+            <div className="flex items-center gap-2">
+              {ticket && <span className="shrink-0 rounded-md bg-muted px-2 py-1 font-mono text-xs text-muted-foreground">{ticket.key}</span>}
               <Input
                 id="task-title"
                 autoFocus
-                placeholder="e.g. PROJ-123 Fix checkout total (or leave it empty)"
+                placeholder={ticket ? ticket.summary : "e.g. PROJ-123 Fix checkout total (or leave it empty)"}
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -127,6 +151,8 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
             </div>
           )}
 
+          {/* From a ticket: no repos to pick; agents add the ones they need as they go. */}
+          {!ticket && (
           <div className="space-y-2">
             <Label>
               Repos <span className="font-normal text-muted-foreground">(optional)</span>
@@ -138,6 +164,7 @@ export function NewTaskDialog({ open, onOpenChange, projects, repos, defaultProj
                 : "Copies of these are made now; agents add any others they need."}
             </p>
           </div>
+          )}
 
           {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
 
