@@ -449,14 +449,31 @@ export async function callTool(tool: Tool, args: Record<string, unknown>): Promi
   // The text first: it's usually the whole answer as JSON. Structured content must be an
   // object, so a list comes wrapped in one ({ "result": [...] }): unwrapped when it's alone.
   try {
-    return JSON.parse(text);
+    return peel(JSON.parse(text));
   } catch {}
   const sc = r.structuredContent;
   if (sc && typeof sc === "object" && !Array.isArray(sc)) {
     const values = Object.values(sc as Record<string, unknown>);
-    return values.length === 1 && values[0] && typeof values[0] === "object" ? values[0] : sc;
+    return peel(values.length === 1 && values[0] && typeof values[0] === "object" ? values[0] : sc);
   }
   return text;
+}
+
+/**
+ * Atlassian's tools wrap their answer in { data: ... } (sometimes as a JSON string): the answer
+ * inside. Jira's own answers (tickets, searches, moves) have no top-level "data".
+ */
+function peel(v: unknown, depth = 0): unknown {
+  if (depth > 3 || !v || typeof v !== "object" || Array.isArray(v) || !("data" in v)) return v;
+  let inner = (v as Record<string, unknown>).data;
+  if (typeof inner === "string" && /^\s*[[{]/.test(inner)) {
+    try {
+      inner = JSON.parse(inner);
+    } catch {
+      return v;
+    }
+  }
+  return inner && typeof inner === "object" ? peel(inner, depth + 1) : v;
 }
 
 /** What an answer looks like, for daemon.log when it can't be read: its shape, never its content. */

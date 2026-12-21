@@ -478,7 +478,9 @@ export async function myIssues(): Promise<JiraIssue[]> {
   let next: string | undefined;
   // Up to 200, in pages of 100 (the enhanced search pages by token).
   for (let page = 0; page < 2; page++) {
-    const r = obj(await o.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", LIST_FIELDS, 100, next));
+    const raw = await o.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", LIST_FIELDS, 100, next);
+    const r = obj(raw);
+    if (!Array.isArray(r.issues)) console.log(`[jira] the ticket search answered with no list of tickets: ${atlassian.shapeOf(raw)}`);
     for (const i of Array.isArray(r.issues) ? r.issues : []) {
       const issue = issueOf(i, o.site);
       if (issue) out.push(issue);

@@ -1,3 +1,4 @@
+import { bringToFront } from "@/lib/bringToFront";
 import { useEffect, useState } from "react";
 import { CheckCircle2, CircleAlert, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -47,6 +48,7 @@ export function JiraSettings() {
     setError(null);
     try {
       setJiraStatus(await daemon.jiraSignIn(siteGiven));
+      if (!siteGiven) bringToFront();
       setReplacing(false);
       setUseToken(false);
       setAskSite(false);

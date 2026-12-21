@@ -1,3 +1,4 @@
+import { bringToFront } from "@/lib/bringToFront";
 import { useEffect, useRef, useState } from "react";
 import { Check, Copy, ExternalLink, Loader2 } from "lucide-react";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -98,6 +99,7 @@ export function McpSignInDialog({
   // Connected: show it for a moment, then close.
   useEffect(() => {
     if (phase !== "done") return;
+    bringToFront();
     const t = setTimeout(onClose, 1_200);
     return () => clearTimeout(t);
   }, [phase, onClose]);

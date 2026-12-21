@@ -7,6 +7,12 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.54 (2026-12-21)
+
+- Signed in with Atlassian, Issues lists your tickets again: Atlassian's answers come wrapped in `{ data: … }`, which Kuroko now unwraps for every tool (search, ticket, moves, comments). If the search still finds no list, daemon.log says what it got (its shape only).
+
+- After you sign in to Jira (Atlassian) or an MCP server in your browser, Kuroko comes back to the front on its own.
+
 ## v0.1.53 (2026-12-21)
 
 - ⌘F in a browser tab uses the same find box as chats and terminals: a floating card at the top right, in a strip above the page.
