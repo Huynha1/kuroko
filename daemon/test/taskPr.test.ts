@@ -1,3 +1,4 @@
+import "./harness.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { failedRunIds, parsePr } from "../src/taskPr.ts";
