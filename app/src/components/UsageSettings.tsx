@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
-import { paceOf, paceText, portkeyWindowMs } from "@/lib/pace";
+import { paceOf, paceText, portkeyWindowMs, resetText } from "@/lib/pace";
 import { daemon, errorText } from "@/lib/daemon";
 import { budgetColor, periodWord, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
 import { smoothArea, smoothPath } from "@/lib/smoothPath";
@@ -512,7 +512,10 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
           </span>
         )}
         <span className="ml-auto tabular-nums text-muted-foreground">
-          {Math.round(pct)}% used{reset && ` · resets ${reset}`}
+          {Math.round(pct)}% used
+          {reset && (
+            <span title={`Resets ${reset}`}> · {resetText(b.resetsAt)!.replace(/^R/, "r")}</span>
+          )}
         </span>
       </div>
       <div className="relative h-1.5 rounded-full bg-muted">

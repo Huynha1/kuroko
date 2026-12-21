@@ -7,7 +7,6 @@ import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import { daemon, errorText } from "@/lib/daemon";
 import { findLinks, useOpenLink } from "@/lib/links";
-import { perfLog, since } from "@/lib/perfLog";
 
 type PtyEvent = { kind: "data"; data: string } | { kind: "exit" };
 
@@ -52,9 +51,6 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
   useEffect(() => {
     const container = containerRef.current;
     if (!container) return;
-    // Timings for the first 20 s of this terminal, logged once (numbers only, never what it shows).
-    const stats = newTermStats();
-
     const term = new Terminal({
       fontFamily: '"SF Mono", Menlo, Monaco, monospace',
       fontSize: Math.round(FONT_SIZE * zoomRef.current),
@@ -72,7 +68,6 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
     const links = watchLinks(term, (url) => openLinkRef.current(url));
     term.open(container);
     safeFit(fit, container);
-    stats.mark("opened");
 
     applyZoom.current = (z) => {
       term.options.fontSize = Math.round(FONT_SIZE * z);
@@ -89,18 +84,16 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       const size = `${term.cols}x${term.rows}`;
       if (size === sent) return;
       sent = size;
-      stats.resizes++;
       void invoke("pty_resize", { id: ptyId, cols: term.cols, rows: term.rows });
     };
 
     (async () => {
       try {
         const argv = await daemon.attachTerminal(taskId, session);
-        stats.mark("attach answered");
         if (disposed) return;
         const channel = new Channel<PtyEvent>();
         channel.onmessage = (e) => {
-          if (e.kind === "data") stats.write(term, e.data);
+          if (e.kind === "data") term.write(e.data);
           else term.write("\r\n\x1b[2m[terminal detached]\x1b[0m\r\n");
         };
         const id = await invoke<number>("pty_open", { argv, cols: term.cols, rows: term.rows, onEvent: channel });
@@ -109,7 +102,6 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
           return;
         }
         ptyId = id;
-        stats.mark(`pty open ${term.cols}x${term.rows}`);
         sent = `${term.cols}x${term.rows}`;
         // The pane may have changed size while we were attaching; resizes before
         // this point had no PTY to go to, so send the current size now.
@@ -155,11 +147,7 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
     });
     observer.observe(container);
 
-    const report = setTimeout(() => stats.report(term), 20_000);
-
     return () => {
-      clearTimeout(report);
-      stats.report(term);
       disposed = true;
       cancelAnimationFrame(frame);
       clearTimeout(settle);
@@ -271,53 +259,6 @@ function watchLinks(term: Terminal, open: (url: string) => void): { dispose: () 
       window.removeEventListener("keydown", onKey, true);
       window.removeEventListener("keyup", onKey, true);
       window.removeEventListener("blur", onBlur);
-    },
-  };
-}
-
-/**
- * What a terminal did in its first 20 s, for finding a slow one: when each step of opening it
- * finished, how much output came and how long xterm took over it, and the longest the page was
- * held up meanwhile. Numbers only.
- */
-function newTermStats() {
-  const t0 = performance.now();
-  const marks: string[] = [];
-  let messages = 0;
-  let bytes = 0;
-  let biggest = 0;
-  let slowestWrite = 0;
-  let done = false;
-  // How late a 100 ms timer ran: the page's longest hold-up while this terminal opened.
-  let longestLate = 0;
-  let lastTick = t0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    longestLate = Math.max(longestLate, now - lastTick - 100);
-    lastTick = now;
-  }, 100);
-  return {
-    resizes: 0,
-    mark(step: string) {
-      if (!done) marks.push(`${step} at ${since(t0)}`);
-    },
-    write(term: Terminal, data: string) {
-      if (done) return term.write(data);
-      messages++;
-      bytes += data.length;
-      biggest = Math.max(biggest, data.length);
-      const at = performance.now();
-      term.write(data, () => (slowestWrite = Math.max(slowestWrite, performance.now() - at)));
-    },
-    report(term: Terminal) {
-      if (done) return;
-      done = true;
-      clearInterval(timer);
-      perfLog(
-        `terminal: ${marks.join(", ")} ms; ${term.cols}x${term.rows}, ${this.resizes} resizes; ` +
-          `output ${messages} pieces, ${bytes} chars (biggest ${biggest}), slowest written in ${Math.round(slowestWrite)} ms; ` +
-          `page held up ${Math.round(Math.max(0, longestLate))} ms at most; reported at ${since(t0)} ms`,
-      );
     },
   };
 }

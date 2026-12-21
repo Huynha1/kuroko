@@ -183,7 +183,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
-  { section: "jira", label: "Jira", words: "jira tickets issues assigned api token connect" },
+  { section: "jira", label: "Jira", words: "jira tickets issues assigned api token connect status move transition pull request link" },
   { section: "prompts", label: "Saved prompts", words: "quick prompt button lightning start dev app pr comments custom" },
   { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
   { section: "claude", label: "Login", words: "account plan sign in email" },
@@ -408,7 +408,7 @@ export function SettingsView({
                 <>
                   <SectionTitle
                     title="Jira"
-                    description="See the tickets assigned to you under Issues in the sidebar, comment on them, and start a task from one in a click."
+                    description="See the tickets assigned to you under Issues in the sidebar, comment on them, change their status, and start a task from one in a click."
                   />
                   <JiraSettings />
                 </>

@@ -32,7 +32,7 @@ import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
 import { refreshPortkey } from "./portkey.ts";
 import { messageContent, readAttachment, saveAttachments } from "./attachments.ts";
-import { CHAT_MODES, NEW_CHAT_TITLE, type BackgroundTask, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type McpServer, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
+import { CHAT_MODES, NEW_CHAT_TITLE, type BackgroundTask, type ApprovalDecision, type ChatMode, type Effort, type ApprovalRequest, type Chat, type AttachmentInput, type ChatCommand, type ChatEntry, type ChatModel, type ChatEntryKind, type ChatStatus, type ContextUsage, type McpServer, type Repo, type Task, type TaskRepo, type TaskStatus } from "./protocol.ts";
 
 /** Close a chat's SDK process after this long without activity (resumed on the next message). */
 const IDLE_CLOSE_MS = 15 * 60_000;
@@ -651,6 +651,25 @@ export async function mcpReconnect(chatId: string, name: string) {
 
 export async function mcpToggle(chatId: string, name: string, enabled: boolean) {
   await ensureLive(chatId).query.toggleMcpServer(name, enabled);
+}
+
+/**
+ * What fills the chat's context window, as /context shows it: per kind (system prompt, tools,
+ * MCP tools, memory files, skills, messages…), and the MCP servers whose tools take the most.
+ * Claude Code's own estimate from the last reply ("summary"): no extra requests to the model.
+ * Sizes only, never what the messages say.
+ */
+export async function contextUsage(chatId: string): Promise<ContextUsage> {
+  const r = await ensureLive(chatId).query.getContextUsage({ detail: "summary" });
+  const servers = new Map<string, number>();
+  for (const t of r.mcpTools ?? []) if (t.isLoaded !== false) servers.set(t.serverName, (servers.get(t.serverName) ?? 0) + t.tokens);
+  return {
+    model: r.model,
+    totalTokens: r.totalTokens,
+    maxTokens: r.rawMaxTokens || r.maxTokens,
+    categories: r.categories.flatMap((c) => (c.kind === "deferred" || c.tokens <= 0 ? [] : [{ id: c.id ?? null, name: c.name, tokens: c.tokens, kind: c.kind }])),
+    mcpServers: [...servers].map(([name, tokens]) => ({ name, tokens })).sort((a, b) => b.tokens - a.tokens),
+  };
 }
 
 /** The models this chat can use, as Claude Code lists them (first: its default). */

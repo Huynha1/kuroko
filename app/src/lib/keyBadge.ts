@@ -1,4 +1,4 @@
-// The status line's Portkey key badge ("PaaS · 29 days left"), from Kuroko's own data: the
+// The status line's Portkey key badge ("Main · key expires in 29 days"), from Kuroko's own data: the
 // gateway in use, when its key was saved here, whether Portkey refuses it, and whether Claude
 // Code's key was changed outside Kuroko. A click opens Settings → Gateway at that gateway (and,
 // for a key that's expiring or refused, its Replace key dialog).
@@ -41,14 +41,25 @@ export function keyBadge(gateways: PortkeyGateway[], budget: PortkeyBudget | nul
   if (!Number.isFinite(saved)) return { text: g.name, tone: "ok", tip: `Claude Code goes through ${g.name}.\nClick for Settings → Gateway.`, target: at(false) };
   const days = Math.floor((now - saved) / DAY);
   const left = KEY_DAYS - days;
-  if (left <= 0) return { text: `${g.name} · expired`, tone: "bad", tip: `The ${g.name} key was saved ${days} days ago: Portkey keys last ${KEY_DAYS}.\nClick to replace it.`, target: at(true) };
+  if (left <= 0) return { text: `${g.name} · key expired`, tone: "bad", tip: `The ${g.name} key expired: it was saved ${days} days ago, and Portkey keys last ${KEY_DAYS}.\nClick to replace it.`, target: at(true) };
   const expiring = days >= WARN_FROM;
   return {
-    text: `${g.name} · ${left === 1 ? "1 day" : `${left} days`} left`,
+    text: `${g.name} · ${keyExpiresText(left).replace(/^K/, "k")}`,
     tone: expiring ? "warn" : "ok",
-    tip: `The ${g.name} key was saved ${days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`}; Portkey keys last ${KEY_DAYS} days.\nClick ${expiring ? "to replace it" : "for Settings → Gateway"}.`,
+    tip: `${keyExpiresText(left)} (the ${g.name} key, saved ${days === 0 ? "today" : days === 1 ? "yesterday" : `${days} days ago`}; Portkey keys last ${KEY_DAYS} days).\nThis is the key, not the budget: the budget resets on its own schedule.\nClick ${expiring ? "to replace it" : "for Settings → Gateway"}.`,
     target: at(expiring),
   };
+}
+
+/** "Key expires in 20 days", "… tomorrow", "… today". */
+export function keyExpiresText(daysLeft: number): string {
+  return daysLeft <= 0 ? "Key expired" : daysLeft === 1 ? "Key expires tomorrow" : `Key expires in ${daysLeft} days`;
+}
+
+/** Days until a key saved at `savedAt` expires (Portkey keys last 30 days); null if unknown. */
+export function keyDaysLeft(savedAt: string | null | undefined, now = Date.now()): number | null {
+  const saved = savedAt ? Date.parse(savedAt) : NaN;
+  return Number.isFinite(saved) ? KEY_DAYS - Math.floor((now - saved) / DAY) : null;
 }
 
 // ── Opening Settings → Gateway at a gateway ────────────────────────────────

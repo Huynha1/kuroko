@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowDownToLine, Bot, ChevronDown, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { withoutSiteName } from "@/lib/pageTitle";
 import { TabSiteIcon } from "@/components/SiteIcon";
 import { useReorder } from "@/lib/useReorder";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuTrigger } from "@/components/ui/context-menu";
@@ -65,6 +67,23 @@ function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = [
   if (tab.kind === "file") return tab.title || tab.file?.split("#")[0].split("/").pop() || "File";
   if (tab.kind === "vault") return tab.title || "Obsidian";
   return item.label;
+}
+
+/** A tab's second line on hover: where it is (a page's site, a file's path), or what kind it is. */
+function tabWhere(tab: SideTab): string | null {
+  if (tab.kind === "browser") {
+    try {
+      return tab.url ? new URL(tab.url).host.replace(/^www\./, "") : null;
+    } catch {
+      return tab.url ?? null;
+    }
+  }
+  if (tab.kind === "file" && tab.file) return parseFileLink(tab.file).path;
+  if (tab.kind === "doc") return "Note";
+  if (tab.kind === "vault") return "Obsidian";
+  if (tab.kind === "chat") return "Side chat (not saved)";
+  if (tab.kind === "past") return "Previous chat";
+  return null;
 }
 
 /**
@@ -371,13 +390,14 @@ function Tab({
   const chat = useSideChat(tab.id);
   const ran = useTerminalRan().get(tab.kind === "terminal" ? (tab.session ?? "") : "");
   const busy = tab.kind === "chat" && chat.busy;
-  const el = (
+  const where = tabWhere(tab);
+  const tabEl = (
     <div
       // Tabs share the bar when the panel is narrow: each shrinks (its name cut short, down to its
       // icon) rather than pushing the last ones out of sight.
       data-side-tab={tab.id}
       className={cn(tabClass(selected, "duration-200 animate-in fade-in-0"), "min-w-9 shrink overflow-hidden", iconOnly && "justify-center px-2.5", dragging && "rounded-sm bg-sidebar text-foreground shadow-lg ring-1 ring-sky-500/50")}
-      title={title}
+      aria-label={title}
       onMouseDown={(e) => {
         if (e.button === 1) {
           e.preventDefault();
@@ -395,7 +415,7 @@ function Tab({
     >
       {tab.kind === "browser" ? <TabSiteIcon url={tab.url ?? ""} /> : <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />}
       {ran && <span title={ranTip(ran)} className="-ml-1 size-1.5 shrink-0 -translate-y-1 rounded-full bg-sky-400 duration-200 animate-in zoom-in-50" />}
-      {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{title}</span>}
+      {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{tab.kind === "browser" ? withoutSiteName(title) : title}</span>}
       <button
         title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : tab.kind === "terminal" ? "Close (ends this terminal)" : "Close"}
         onClick={(e) => {
@@ -412,6 +432,18 @@ function Tab({
         <X className="size-3" />
       </button>
     </div>
+  );
+  // Its full name (and where it is) on hover, quickly: the system's own tooltip took over a second.
+  // Then straight away along the bar. Not while dragging. Over a web page, the page steps aside
+  // for it (BrowserView: data-covers-app on popups).
+  const el = (
+    <Tooltip delayDuration={200} open={dragging ? false : undefined}>
+      <TooltipTrigger asChild>{tabEl}</TooltipTrigger>
+      <TooltipContent side="bottom" align="start" sideOffset={4} className="max-w-80 flex-col items-start gap-0.5 text-left">
+        <span className="break-words">{title}</span>
+        {where && where !== title && <span className="break-all opacity-60">{where}</span>}
+      </TooltipContent>
+    </Tooltip>
   );
   // A file's tab: Show in Finder and Copy path on right-click.
   if (tab.kind === "file" && tab.file) {

@@ -61,3 +61,21 @@ export function paceText(p: Pace, percent: number): string {
   const rest = `About ${Math.round(p.leftAtReset)}% will be left when it resets.`;
   return `${p.pace === "under" ? "Under pace" : "On pace"}: ${used}, ${gone}. ${rest}`;
 }
+
+/**
+ * When a budget resets, in words, from the policy's own reset time (weekly or monthly alike):
+ * "Resets today" / "Resets tomorrow", "Resets Mon" within a week, else "Resets in 19 days".
+ */
+export function resetText(resetsAt: string | null, now = Date.now()): string | null {
+  const reset = resetsAt ? Date.parse(resetsAt) : NaN;
+  if (!Number.isFinite(reset)) return null;
+  const day = (t: number) => {
+    const d = new Date(t);
+    return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()) / DAY_MS;
+  };
+  const days = day(reset) - day(now);
+  if (days <= 0) return "Resets today";
+  if (days === 1) return "Resets tomorrow";
+  if (days < 7) return `Resets ${new Date(reset).toLocaleDateString(undefined, { weekday: "short" })}`;
+  return `Resets in ${days} days`;
+}

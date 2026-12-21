@@ -7,6 +7,7 @@
 
 import { existsSync } from "node:fs";
 import * as db from "./db.ts";
+import * as jira from "./jira.ts";
 import * as ship from "./ship.ts";
 import type { ShipStatus, TaskGitSummary } from "./protocol.ts";
 
@@ -34,7 +35,11 @@ export function summarize(status: ShipStatus): TaskGitSummary | null {
 
 /** Keeps a fresh read of a task; true if what the sidebar shows changed. */
 export function record(taskId: string, status: ShipStatus, full: boolean): boolean {
-  if (full) fullAt.set(taskId, Date.now());
+  if (full) {
+    fullAt.set(taskId, Date.now());
+    // Its pull requests as just read from GitHub: the ticket moves on when one opens or all merge.
+    void jira.taskPrs(taskId, db.getTask(taskId)?.ticketKey ?? null, status);
+  }
   const next = summarize(status);
   const before = summaries.get(taskId) ?? null;
   if (next) summaries.set(taskId, next);

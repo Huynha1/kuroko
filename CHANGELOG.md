@@ -7,6 +7,26 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.49 (2026-12-21)
+
+- A web page's tab leaves off the site's name at the end of its title ("… - Jira", "… | GitHub"), which its icon already shows, so more of the name fits. Hover for the full title.
+
+- Side panel tabs show their full name on hover much sooner (after a fifth of a second, then straight away as you move along the bar), with where each one is underneath: a page's site, a file's path, or what kind of tab it is.
+
+- Click the context figure on the status line to see what fills the window, as /context shows it: the system prompt, tools, MCP tools, memory files, skills, messages, the compaction reserve and what's free, each with its size and share, plus which MCP servers' tools take the most. It's Claude Code's own estimate, with no extra requests to the model.
+
+- The Portkey key and budget no longer read alike. The key badge says "Main · key expires in 20 days" (and the key's tooltip says it isn't the budget); Settings → Gateway shows the same beside the key's saved date. The budget says when it resets: "Resets in 19 days", or the day ("Resets Mon") within a week, from the policy's own reset time, weekly or monthly alike.
+
+- Change a Jira ticket's status in a click: from its status on the Issues page, or from the ticket chip in a task's header (which also opens it in Jira). The menu offers only the moves your Jira workflow allows from where the ticket is.
+
+- Tickets can move on their own as their task goes along, off until you set them in Settings → Jira: a status for when a task is started for a ticket (or linked to one), when its pull request opens (not as a draft), and when its pull requests are merged. A ticket only moves forward, never out of done, and stays put if your workflow doesn't allow the move. The pull request can also be added to the ticket's links. Editing and creating tickets is left to Claude, through a Jira MCP server.
+
+- The Issues button is always in the sidebar's footer, so Jira is easy to find: before Jira is connected, the Issues page offers to connect it.
+
+- Less timing work in the background, now that the Status Line freeze is fixed: the stall watcher no longer measures every message the background process sends the window, and terminals no longer time their first 20 seconds. Stalls over 2 seconds are still logged.
+
+- Release builds may run for up to 90 minutes, so one that has to compile everything from scratch isn't cut off.
+
 ## v0.1.48 (2026-12-18)
 
 - Focus is easier to see: while the side panel has focus, the chat side dims a little, and on the Issues page the ticket list dims while you're in a ticket. Focus back on the chat (or the list) and nothing is dimmed.

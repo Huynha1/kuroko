@@ -22,18 +22,20 @@ const expired: PortkeyBudget = { status: "expired", period: null, limit: null, u
 
 test("keyBadge: a fresh key shows the gateway and days left; a click opens its row", () => {
   const b = keyBadge([gw({ active: false, id: "other" }), gw()], null, now)!;
-  assert.equal(b.text, "Main · 29 days left");
+  assert.equal(b.text, "Main · key expires in 29 days");
+  assert.match(b.tip, /^Key expires in 29 days/);
+  assert.match(b.tip, /not the budget/);
   assert.equal(b.tone, "ok");
   assert.deepEqual(b.target, { gateway: "main", replace: false });
 });
 
 test("keyBadge: expiring from day 25, and expired, open Replace key", () => {
   const expiring = keyBadge([gw({ key: { last4: "abcd", savedAt: new Date(now - 26 * DAY).toISOString() } })], null, now)!;
-  assert.equal(expiring.text, "Main · 4 days left");
+  assert.equal(expiring.text, "Main · key expires in 4 days");
   assert.equal(expiring.tone, "warn");
   assert.deepEqual(expiring.target, { gateway: "main", replace: true });
   const old = keyBadge([gw({ key: { last4: "abcd", savedAt: new Date(now - 31 * DAY).toISOString() } })], null, now)!;
-  assert.equal(old.text, "Main · expired");
+  assert.equal(old.text, "Main · key expired");
   assert.equal(old.target.replace, true);
   // Portkey refusing the key (401/403) wins over its age.
   const refused = keyBadge([gw()], expired, now)!;

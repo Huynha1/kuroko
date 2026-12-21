@@ -26,7 +26,6 @@ import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
 import { daemon, deletesIn, errorText } from "@/lib/daemon";
 import { openUsage } from "@/components/UsageDialog";
 import { cn } from "@/lib/utils";
-import { useJiraStatus } from "@/lib/jira";
 import { GatewaySwitcher } from "@/components/GatewaySwitcher";
 import type { Connection } from "@/hooks/useDaemonState";
 import type { ApprovalRequest, Chat, Project, ProjectFilter, Repo, Selection, Task } from "@/types";
@@ -95,7 +94,6 @@ export function Sidebar({
 }: Props) {
   // Removed tasks linger a moment to animate out (lib/leaving.ts).
   const { items: allTasks, leaving } = useLeaving(liveTasks);
-  const jira = useJiraStatus();
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
   const activeProject = projects.find((p) => p.id === singleProject(projectFilter));
@@ -880,8 +878,8 @@ export function Sidebar({
         >
           <BarChart3 className="size-4" />
         </button>
-        {/* Jira's tickets assigned to you: only once Jira is connected (Settings → Jira). */}
-        {jira?.connected && onOpenIssues && (
+        {/* Jira's tickets assigned to you; before Jira is connected, the page offers to connect it. */}
+        {onOpenIssues && (
           <button
             onClick={onOpenIssues}
             title="Issues: your Jira tickets"
@@ -988,7 +986,6 @@ export function SidebarRail({
   /** The Issues page (shown once Jira is connected). */
   onIssues?: () => void;
 }) {
-  const jira = useJiraStatus();
   return (
     <div className="flex h-full flex-col items-center gap-1 bg-sidebar py-2 text-sidebar-foreground duration-200 animate-in fade-in-0">
       <RailButton title="Show sidebar (⌘B)" onClick={onExpand}>
@@ -1005,7 +1002,7 @@ export function SidebarRail({
         <FolderPlus className="size-4" />
       </RailButton>
       <div className="flex-1" />
-      {jira?.connected && onIssues && (
+      {onIssues && (
         <RailButton title="Issues: your Jira tickets" onClick={onIssues}>
           <Ticket className="size-4" />
         </RailButton>

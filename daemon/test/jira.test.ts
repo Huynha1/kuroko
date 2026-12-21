@@ -144,6 +144,70 @@ test("a refused token is remembered until a call succeeds or you reconnect", asy
   assert.equal((await jira.status()).refused, false);
 });
 
+/** A Jira with one ticket at `status`, which allows moving to each of `to` (ids 11, 12, …). */
+function workflow(status: { name: string; cat: string }, to: { name: string; cat: string }[]) {
+  reply = (url, method) => {
+    if (method === "GET" && url.endsWith("?fields=status")) return { status: 200, body: JSON.stringify({ fields: { status: { name: status.name, statusCategory: { key: status.cat } } } }) };
+    if (method === "GET" && url.endsWith("/transitions"))
+      return { status: 200, body: JSON.stringify({ transitions: to.map((t, i) => ({ id: String(11 + i), name: `Go ${t.name}`, to: { name: t.name, statusCategory: { key: t.cat } } })) }) };
+    return { status: 204, body: "" };
+  };
+}
+const posts = () => calls.filter((c) => c.method === "POST").map((c) => [c.url.replace("https://your-team.example.net/rest/api/3", ""), JSON.parse(c.body ?? "null")]);
+
+test("transitions: the ticket's status and the moves its workflow allows; moving posts the move's id", async () => {
+  workflow({ name: "To Do", cat: "new" }, [{ name: "In Progress", cat: "indeterminate" }, { name: "Done", cat: "done" }]);
+  const t = await jira.transitions("PROJ-7");
+  assert.deepEqual([t.status, t.statusCategory], ["To Do", "todo"]);
+  assert.deepEqual(t.transitions.map((x) => [x.id, x.to, x.toCategory]), [["11", "In Progress", "doing"], ["12", "Done", "done"]]);
+  calls.length = 0;
+  await jira.transition("PROJ-7", "11");
+  assert.deepEqual(posts(), [["/issue/PROJ-7/transitions", { transition: { id: "11" } }]]);
+  await assert.rejects(jira.transition("PROJ-7", "11; drop"), /move/);
+});
+
+test("moves are off by default; set, a task's ticket moves once per step, only forward", async () => {
+  assert.deepEqual((await jira.status()).moves, { start: null, review: null, done: null, linkPr: false });
+  workflow({ name: "To Do", cat: "new" }, [{ name: "In Progress", cat: "indeterminate" }]);
+  calls.length = 0;
+  await jira.taskStep("t1", "PROJ-7", "start");
+  assert.equal(calls.length, 0);
+
+  const s = await jira.setMoves({ start: "in progress", review: "In Review", done: "Done", linkPr: true });
+  assert.deepEqual(s.moves, { start: "in progress", review: "In Review", done: "Done", linkPr: true });
+  await jira.taskStep("t1", "PROJ-7", "start");
+  assert.deepEqual(posts(), [["/issue/PROJ-7/transitions", { transition: { id: "11" } }]]);
+  // Once: not again, nor back from a later step.
+  calls.length = 0;
+  await jira.taskStep("t1", "PROJ-7", "start");
+  assert.equal(calls.length, 0);
+
+  // Pull request opened: to review, and linked.
+  workflow({ name: "In Progress", cat: "indeterminate" }, [{ name: "In Review", cat: "indeterminate" }]);
+  const pr = (state: string) => ({ gh: "ready", repos: [{ pr: { number: 3, url: "https://github.example.com/o/r/pull/3", state, title: "x", branch: "b" } }] }) as never;
+  await jira.taskPrs("t1", "PROJ-7", pr("draft"));
+  assert.equal(calls.length, 0);
+  await jira.taskPrs("t1", "PROJ-7", pr("open"));
+  assert.deepEqual(posts(), [
+    ["/issue/PROJ-7/transitions", { transition: { id: "11" } }],
+    ["/issue/PROJ-7/remotelink", { globalId: "https://github.example.com/o/r/pull/3", object: { url: "https://github.example.com/o/r/pull/3", title: "Pull request o/r/pull/3" } }],
+  ]);
+  calls.length = 0;
+  await jira.taskStep("t1", "PROJ-7", "start");
+  assert.equal(calls.length, 0);
+});
+
+test("moves: a ticket already done, or with no move to the status, is left as it is", async () => {
+  workflow({ name: "Done", cat: "done" }, [{ name: "In Progress", cat: "indeterminate" }]);
+  calls.length = 0;
+  await jira.taskStep("t2", "PROJ-8", "start");
+  assert.deepEqual(posts(), []);
+  workflow({ name: "To Do", cat: "new" }, [{ name: "Blocked", cat: "indeterminate" }]);
+  calls.length = 0;
+  await jira.taskStep("t3", "PROJ-9", "start");
+  assert.deepEqual(posts(), []);
+});
+
 test("disconnect: the token leaves the Keychain and the site is forgotten", async () => {
   await jira.disconnect();
   assert.equal(store.size, 0);

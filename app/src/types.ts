@@ -429,6 +429,48 @@ export interface JiraStatus {
   savedAt: string | null;
   /** Jira refused the saved token last time (expired or revoked): connect again. */
   refused: boolean;
+  /** Where a task's ticket moves on its own (Settings → Jira); all off by default. */
+  moves: JiraMoves;
+}
+
+/** Statuses a task's ticket moves to on its own, by name; null: not moved then. Only forward. */
+export interface JiraMoves {
+  /** A task made for the ticket, or linked to it. */
+  start: string | null;
+  /** The task's pull request opened (not a draft). */
+  review: string | null;
+  /** Every pull request of the task merged. */
+  done: string | null;
+  /** Add the pull request to the ticket's links when it opens. */
+  linkPr: boolean;
+}
+
+/** A move Jira allows a ticket to make from where it is now. */
+export interface JiraTransition {
+  id: string;
+  name: string;
+  /** The status it goes to. */
+  to: string;
+  toCategory: "todo" | "doing" | "done";
+}
+
+/** A ticket's status now, and the moves it can make from it. */
+export interface JiraTransitions {
+  status: string;
+  statusCategory: "todo" | "doing" | "done";
+  transitions: JiraTransition[];
+}
+
+/** What fills a chat's context window (/context), by kind; sizes in tokens. */
+export interface ContextUsage {
+  model: string;
+  totalTokens: number;
+  /** The window it's measured against (where Claude Code compacts). */
+  maxTokens: number;
+  /** In Claude Code's order; empty kinds left out. */
+  categories: { id: string | null; name: string; tokens: number; kind: "used" | "free" | "buffer" }[];
+  /** MCP servers by how much of the window their tools take, most first. */
+  mcpServers: { name: string; tokens: number }[];
 }
 
 /** A Jira ticket, as the Issues page lists it. */

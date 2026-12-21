@@ -26,7 +26,7 @@ import { cn } from "@/lib/utils";
 import type { GatewayInput, ModelSettingCheck, ModelSettingsCheck, PortkeyGateway } from "@/types";
 import { modelName } from "@/components/chat/ChatControls";
 import { keyAge } from "@/lib/keyAge";
-import { takeGatewayFocus } from "@/lib/keyBadge";
+import { keyDaysLeft, keyExpiresText, takeGatewayFocus } from "@/lib/keyBadge";
 
 export function GatewaySection() {
   const { list: gateways, toAdd } = usePortkeyGateways();
@@ -246,7 +246,12 @@ function GatewayRow({
         {g.key ? (
           <>
             <span className="font-mono">••••{g.key.last4}</span>
-            {g.key.savedAt && <span>saved {new Date(g.key.savedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}</span>}
+            {g.key.savedAt && (
+              <span>
+                saved {new Date(g.key.savedAt).toLocaleDateString(undefined, { day: "numeric", month: "short" })}
+                {keyDaysLeft(g.key.savedAt) != null && ` · ${keyExpiresText(keyDaysLeft(g.key.savedAt)!).replace(/^K/, "k")}`}
+              </span>
+            )}
             {expired ? (
               <span className="flex items-center gap-1 text-red-400">
                 <TriangleAlert className="size-3" /> Expired: the gateway refused it

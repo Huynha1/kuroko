@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DAY_MS, HOUR_MS, WEEK_MS, paceOf, portkeyWindowMs } from "../src/lib/pace.ts";
+import { DAY_MS, HOUR_MS, WEEK_MS, paceOf, portkeyWindowMs, resetText } from "../src/lib/pace.ts";
 
 const now = Date.parse("2026-12-18T12:00:00Z");
 const resetIn = (ms: number) => new Date(now + ms).toISOString();
@@ -42,4 +42,19 @@ test("Portkey's window: start to reset, else by its period", () => {
   assert.equal(portkeyWindowMs({ ...base, period: "weekly", periodStart: resetIn(-2 * DAY_MS), resetsAt: resetIn(29 * DAY_MS) } as never), 31 * DAY_MS);
   assert.equal(portkeyWindowMs({ ...base, period: "monthly", periodStart: null, resetsAt: null } as never), 30 * DAY_MS);
   assert.equal(portkeyWindowMs({ ...base, period: "weekly", periodStart: null, resetsAt: null } as never), WEEK_MS);
+});
+
+// The budget's reset, in words, from the policy's own reset time: weekly and monthly alike.
+test("resetText: a weekly policy resetting within the week names the day", () => {
+  const now = new Date(2026, 11, 16, 10, 0).getTime(); // a Wednesday, local time
+  const monday = new Date(2026, 11, 21, 0, 0);
+  assert.equal(resetText(monday.toISOString(), now), `Resets ${monday.toLocaleDateString(undefined, { weekday: "short" })}`);
+  assert.equal(resetText(new Date(2026, 11, 16, 23, 0).toISOString(), now), "Resets today");
+  assert.equal(resetText(new Date(2026, 11, 17, 9, 0).toISOString(), now), "Resets tomorrow");
+});
+
+test("resetText: a monthly policy a while off counts the days; no reset time, no text", () => {
+  const now = new Date(2026, 11, 13, 10, 0).getTime();
+  assert.equal(resetText(new Date(2027, 0, 1, 0, 0).toISOString(), now), "Resets in 19 days");
+  assert.equal(resetText(null, now), null);
 });

@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, JiraComment, JiraIssue, JiraIssueDetail, JiraStatus, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, ContextUsage, JiraComment, JiraIssue, JiraIssueDetail, JiraMoves, JiraStatus, JiraTransitions, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -26,14 +26,23 @@ export const daemon = {
   shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
   /** The base branch's commits each repo hasn't got yet (what a rebase would bring in), newest first. */
   shipIncoming: (taskId: string) => request<IncomingCommits[]>("ship.incoming", { taskId }),
-  // Jira (read-only). The token goes in once, to be checked and kept in the Keychain; it never comes back.
+  // Jira. The token goes in once, to be checked and kept in the Keychain; it never comes back.
   jiraStatus: () => request<JiraStatus>("jira.status"),
+  /** What fills the chat's context window, as /context shows it (Claude Code's estimate; sizes only). */
+  chatContextUsage: (chatId: string) => request<ContextUsage>("chats.contextUsage", { chatId }),
   jiraConnect: (site: string, email: string, token: string) => request<JiraStatus>("jira.connect", { site, email, token }),
   jiraDisconnect: () => request<null>("jira.disconnect"),
   jiraIssues: () => request<JiraIssue[]>("jira.issues"),
   jiraIssue: (key: string) => request<JiraIssueDetail>("jira.issue", { key }),
-  /** Posts a comment on the ticket, as you (the one change Kuroko makes in Jira). */
+  /** Posts a comment on the ticket, as you. */
   jiraComment: (key: string, text: string) => request<JiraComment>("jira.comment", { key, text }),
+  /** The ticket's status, and the moves its workflow allows from it. */
+  jiraTransitions: (key: string) => request<JiraTransitions>("jira.transitions", { key }),
+  /** Moves the ticket (a move from jiraTransitions), as you; its status after. */
+  jiraTransition: (key: string, id: string) => request<JiraTransitions>("jira.transition", { key, id }),
+  /** Every status name the Jira site has (suggestions for the moves in Settings). */
+  jiraStatuses: () => request<string[]>("jira.statuses"),
+  jiraSetMoves: (moves: JiraMoves) => request<JiraStatus>("jira.setMoves", { moves }),
   /** Links a task to a ticket, or unlinks it (null). */
   setTaskTicket: (taskId: string, ticketKey: string | null) => request<Task>("tasks.setTicket", { taskId, ticketKey }),
   /** Stops a dev server running in the background (not one in a terminal). */

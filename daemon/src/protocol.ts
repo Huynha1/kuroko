@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 65;
+export const PROTOCOL_VERSION = 66;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -560,6 +560,18 @@ export type Event =
 
 // ── Repos' git state and pull requests, for the header (ship.ts) ──────────────────────────────
 
+/** What fills a chat's context window (/context), by kind; sizes in tokens. */
+export interface ContextUsage {
+  model: string;
+  totalTokens: number;
+  /** The window it's measured against (where Claude Code compacts). */
+  maxTokens: number;
+  /** In Claude Code's order; empty kinds left out. */
+  categories: { id: string | null; name: string; tokens: number; kind: "used" | "free" | "buffer" }[];
+  /** MCP servers by how much of the window their tools take, most first. */
+  mcpServers: { name: string; tokens: number }[];
+}
+
 /** gh: installed and logged in, not installed, or not logged in. */
 export type GhState = "ready" | "missing" | "logged-out";
 
@@ -636,6 +648,40 @@ export interface JiraStatus {
   savedAt: string | null;
   /** Jira refused the saved token last time (expired or revoked): connect again. */
   refused: boolean;
+  /** Where a task's ticket moves on its own (Settings → Jira); all off by default. */
+  moves: JiraMoves;
+}
+
+/**
+ * Statuses a task's ticket moves to on its own, by name ("In Progress"); null: not moved then.
+ * Only forward (start → review → done), never out of a done status.
+ */
+export interface JiraMoves {
+  /** A task made for the ticket, or a task linked to it. */
+  start: string | null;
+  /** The task's pull request opened (not a draft). */
+  review: string | null;
+  /** Every pull request of the task merged. */
+  done: string | null;
+  /** Add the pull request to the ticket's links when it opens. */
+  linkPr: boolean;
+}
+
+/** A move Jira allows a ticket to make from where it is now. */
+export interface JiraTransition {
+  id: string;
+  /** The move's name ("Start progress"), often the status it goes to. */
+  name: string;
+  /** The status it goes to. */
+  to: string;
+  toCategory: "todo" | "doing" | "done";
+}
+
+/** A ticket's status now, and the moves it can make from it. */
+export interface JiraTransitions {
+  status: string;
+  statusCategory: "todo" | "doing" | "done";
+  transitions: JiraTransition[];
 }
 
 /** A Jira ticket, as the Issues page lists it. */

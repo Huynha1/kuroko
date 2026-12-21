@@ -408,7 +408,7 @@ const SAMPLE_FILES: Record<string, string> = {
 
 // Jira, for the Issues page: sample tickets on a made-up site.
 const JIRA_SITE = "https://your-team.example.net";
-const jiraIssue = (key: string, summary: string, status: string, statusCategory: "todo" | "doing", priority: string | null, type: string, project: string, daysAgo: number) => ({
+const jiraIssue = (key: string, summary: string, status: string, statusCategory: "todo" | "doing" | "done", priority: string | null, type: string, project: string, daysAgo: number) => ({
   key,
   summary,
   status,
@@ -419,6 +419,13 @@ const jiraIssue = (key: string, summary: string, status: string, statusCategory:
   updated: new Date(Date.now() - daysAgo * 86_400_000).toISOString(),
   url: `${JIRA_SITE}/browse/${key}`,
 });
+const JIRA_WORKFLOW: { to: string; toCategory: "todo" | "doing" | "done" }[] = [
+  { to: "To Do", toCategory: "todo" },
+  { to: "In Progress", toCategory: "doing" },
+  { to: "In Review", toCategory: "doing" },
+  { to: "Done", toCategory: "done" },
+];
+let jiraMoves: { start: string | null; review: string | null; done: string | null; linkPr: boolean } = { start: null, review: null, done: null, linkPr: false };
 const JIRA_ISSUES = [
   jiraIssue("PAY-412", "Fix checkout total rounding", "In Progress", "doing", "High", "Bug", "Payments", 0),
   jiraIssue("PAY-431", "Show saved cards on the payment step", "In Review", "doing", "Medium", "Story", "Payments", 1),
@@ -464,7 +471,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
   switch (method) {
     case "jira.status":
       // ?jira=refused: the saved token was refused (expired).
-      return { connected: true, site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused" };
+      return { connected: true, site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused", moves: jiraMoves };
     case "jira.issues":
       return JIRA_ISSUES;
     case "jira.issue": {
@@ -477,6 +484,43 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       (JIRA_COMMENTS[String(p.key)] ??= []).push(c);
       return c;
     }
+    case "chats.contextUsage":
+      return {
+        model: "claude-opus-5-5",
+        totalTokens: 157_000,
+        maxTokens: 400_000,
+        categories: [
+          { id: "system_prompt", name: "System prompt", tokens: 4_600, kind: "used" },
+          { id: "system_tools", name: "System tools", tokens: 28_000, kind: "used" },
+          { id: "mcp_tools", name: "MCP tools", tokens: 81_000, kind: "used" },
+          { id: "mcp_instructions", name: "MCP server instructions", tokens: 1_000, kind: "used" },
+          { id: "memory_files", name: "Memory files", tokens: 152, kind: "used" },
+          { id: "skills", name: "Skills", tokens: 2_200, kind: "used" },
+          { id: "messages", name: "Messages", tokens: 40_000, kind: "used" },
+          { id: "autocompact_buffer", name: "Autocompact buffer", tokens: 33_000, kind: "buffer" },
+          { id: "free_space", name: "Free space", tokens: 210_000, kind: "free" },
+        ],
+        mcpServers: [
+          { name: "github", tokens: 52_000 },
+          { name: "jira", tokens: 21_000 },
+          { name: "figma", tokens: 8_000 },
+        ],
+      };
+    case "jira.transitions":
+    case "jira.transition": {
+      const i = JIRA_ISSUES.find((x) => x.key === p.key)!;
+      const all = JIRA_WORKFLOW;
+      if (method === "jira.transition") {
+        const to = all[Number(p.id) - 1];
+        Object.assign(i, { status: to.to, statusCategory: to.toCategory });
+      }
+      return { status: i.status, statusCategory: i.statusCategory, transitions: all.flatMap((t, n) => (t.to === i.status ? [] : [{ id: String(n + 1), name: t.to, ...t }])) };
+    }
+    case "jira.statuses":
+      return JIRA_WORKFLOW.map((t) => t.to).concat("Selected for Development").sort();
+    case "jira.setMoves":
+      jiraMoves = p.moves as typeof jiraMoves;
+      return handle("jira.status", {});
     case "tasks.setTicket":
       return Object.assign(findTask(p.taskId), { ticketKey: (p.ticketKey as string) || null });
     case "state":

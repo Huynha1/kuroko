@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, Link2, Loader2, Play, RefreshCw, Search, Ticket } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Link2, Loader2, Play, RefreshCw, Search, Ticket } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -11,6 +11,7 @@ import { refreshJira, useJiraStatus } from "@/lib/jira";
 import { openExternally } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { formatWhen } from "@/lib/duration";
+import { JiraStatusMenu, STATUS_COLOR } from "@/components/JiraStatusMenu";
 import type { JiraComment, JiraIssue, JiraIssueDetail, Task } from "@/types";
 
 const GROUPS: { id: JiraIssue["statusCategory"]; label: string }[] = [
@@ -26,12 +27,6 @@ const PRIORITY_COLOR: Record<string, string> = {
   lowest: "text-muted-foreground",
 };
 
-const STATUS_COLOR: Record<JiraIssue["statusCategory"], string> = {
-  todo: "bg-muted text-muted-foreground",
-  doing: "bg-sky-500/15 text-sky-300",
-  done: "bg-emerald-500/15 text-emerald-300",
-};
-
 // Kept while the app runs: going back to Issues shows the last list (and tickets read) at once.
 let cached: JiraIssue[] | null = null;
 const details = new Map<string, JiraIssueDetail>();
@@ -42,8 +37,8 @@ const commentDrafts = new Map<string, string>();
 const recheck = () => void refreshJira();
 
 /**
- * Issues (sidebar, bottom left; once Jira is connected): your open Jira tickets, by status, and
- * the one picked, its description and acceptance criteria formatted. "Start task" makes a task
+ * Issues (sidebar, bottom left; offers to connect Jira until it is): your open Jira tickets, by status, and
+ * the one picked, its description and acceptance criteria formatted, its status one click to change. "Start task" makes a task
  * for it, its first message ready to send; a ticket that already has an open task offers that.
  */
 export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; onStartTask: (t: JiraIssueDetail) => void; onOpenTask: (id: string) => void }) {
@@ -78,6 +73,15 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
     if (connected) void load();
   }, [connected, load]);
 
+  /** A ticket moved (its status menu): the list and its open ticket show the new status. */
+  const moved = (key: string, status: string, statusCategory: JiraIssue["statusCategory"]) => {
+    const next = (issues ?? []).map((i) => (i.key === key ? { ...i, status, statusCategory } : i));
+    cached = next;
+    setIssues(next);
+    const d = details.get(key);
+    if (d) details.set(key, { ...d, status, statusCategory });
+  };
+
   const pick = (key: string | null) => {
     lastSelected = key;
     setSelected(key);
@@ -105,9 +109,9 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
       <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center duration-300 animate-in fade-in-0">
         <Ticket className="size-7 text-muted-foreground/60" />
         <p className="text-sm font-medium">Jira isn't connected</p>
-        <p className="max-w-72 text-xs leading-relaxed text-muted-foreground">Connect it to see the tickets assigned to you here.</p>
+        <p className="max-w-72 text-xs leading-relaxed text-muted-foreground">Connect it to see the tickets assigned to you here, comment on them, and start a task from one.</p>
         <Button size="sm" onClick={() => window.dispatchEvent(new CustomEvent("ao:settings", { detail: "jira" }))}>
-          Open Settings → Jira
+          Connect Jira
         </Button>
       </div>
     );
@@ -202,7 +206,7 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
           {/* The ticket */}
           <div className="min-w-0 flex-1" onPointerDown={() => setTicketFocused(true)} onFocus={() => setTicketFocused(true)}>
             {current ? (
-              <TicketPane key={current.key} issue={current} task={taskFor.get(current.key)} tasks={tasks} onStartTask={onStartTask} onOpenTask={onOpenTask} />
+              <TicketPane key={current.key} issue={current} task={taskFor.get(current.key)} tasks={tasks} onStartTask={onStartTask} onOpenTask={onOpenTask} onMoved={moved} />
             ) : (
               <p className="py-16 text-center text-sm text-muted-foreground">Pick a ticket.</p>
             )}
@@ -224,12 +228,14 @@ function TicketPane({
   tasks,
   onStartTask,
   onOpenTask,
+  onMoved,
 }: {
   issue: JiraIssue;
   task: Task | undefined;
   tasks: Task[];
   onStartTask: (t: JiraIssueDetail) => void;
   onOpenTask: (id: string) => void;
+  onMoved: (key: string, status: string, category: JiraIssue["statusCategory"]) => void;
 }) {
   const [detail, setDetail] = useState<JiraIssueDetail | null>(details.get(issue.key) ?? null);
   const [error, setError] = useState<string | null>(null);
@@ -269,7 +275,12 @@ function TicketPane({
           <button onClick={() => openExternally(issue.url)} title="Open in Jira" className="font-mono text-muted-foreground hover:text-foreground hover:underline">
             {issue.key}
           </button>
-          <span className={cn("rounded px-1.5 py-0.5 font-medium", STATUS_COLOR[issue.statusCategory])}>{issue.status}</span>
+          <JiraStatusMenu ticketKey={issue.key} onMoved={(now) => onMoved(issue.key, now.status, now.statusCategory)}>
+            <button title="Change status" className={cn("flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium transition-opacity hover:opacity-80", STATUS_COLOR[issue.statusCategory])}>
+              {issue.status}
+              <ChevronDown className="size-3 opacity-70" />
+            </button>
+          </JiraStatusMenu>
           {issue.priority && <span className={PRIORITY_COLOR[issue.priority.toLowerCase()] ?? "text-muted-foreground"}>{issue.priority}</span>}
           {issue.type && <span className="text-muted-foreground">{issue.type}</span>}
           {issue.project && <span className="text-muted-foreground">· {issue.project}</span>}

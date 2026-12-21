@@ -21,7 +21,7 @@ import {
   type StatusLineSettings,
 } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
-import { HOUR_MS, WEEK_MS, paceOf, paceText, portkeyWindowMs, type Pace } from "@/lib/pace";
+import { HOUR_MS, WEEK_MS, paceOf, paceText, portkeyWindowMs, resetText, type Pace } from "@/lib/pace";
 import { keyBadge, openGateway } from "@/lib/keyBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import { mcpProblems } from "@/lib/mcp";
@@ -30,11 +30,11 @@ import { useGlide } from "@/lib/glide";
 import { useTaskGit, type TaskChanges, type TaskGit } from "@/lib/taskChanges";
 import { useOpenLink } from "@/lib/links";
 import { usageWithPickedWindow } from "@/lib/contextWindows";
-import { GitBranch, GitPullRequest, TrendingUp } from "lucide-react";
+import { GitBranch, GitPullRequest, Loader2, TrendingUp } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { devUrl, openDevServer, upFor, whereRuns } from "@/lib/devServers";
 import type { DevServer } from "@/types";
-import type { Chat, ChatUsage, LimitWindow, McpServer, PlanLimits, PortkeyBudget, PullRequest, Task } from "@/types";
+import type { Chat, ChatUsage, ContextUsage, LimitWindow, McpServer, PlanLimits, PortkeyBudget, PullRequest, Task } from "@/types";
 
 /** Opens Settings at the status line section (handled in App.tsx). */
 export function openStatusLineSettings() {
@@ -91,6 +91,8 @@ export function StatusLine({
           ) : (
             <Script chat={chat} task={task} cmd={cmd} onShowTerminal={onShowTerminal} />
           )
+        ) : id === "context" && !preview ? (
+          <ContextBreakdown chat={chat}>{segment(id, usageWithPickedWindow(chat) ?? freshUsage(chat.model), limits, task, settings, now, git)}</ContextBreakdown>
         ) : id === "mcp" ? (
           <Mcp chat={chat} onOpen={onOpenMcp} sample={preview?.mcp} />
         ) : id === "portkey" ? (
@@ -659,7 +661,7 @@ export function formatDollars(n: number): string {
 }
 
 /**
- * Portkey's weekly budget, on a Mac whose Claude Code goes through Portkey: "Portkey $140 / $346",
+ * Portkey's budget (weekly or monthly, as its policy says), on a Mac whose Claude Code goes through Portkey: "Portkey $140 / $346",
  * amber from 80%, red from 90%. Nothing when it isn't known. `sample`: Settings' preview.
  */
 function Portkey({ sample, gauge }: { sample?: PortkeyBudget | null; gauge: GaugeStyle }) {
@@ -680,7 +682,7 @@ function Portkey({ sample, gauge }: { sample?: PortkeyBudget | null; gauge: Gaug
   const pace = paceOf(pct, b.resetsAt, portkeyWindowMs(b));
   const tip = [
     `Portkey budget ${periodWord(b)}: $${b.used.toFixed(2)} of $${b.limit.toLocaleString()} (${Math.round(pct)}%)`,
-    resets ? `Resets ${resets}` : null,
+    resets ? `${resetText(b.resetsAt)} (${resets})` : null,
     pace ? paceText(pace, pct) : null,
     "This key's spend only.",
   ]
@@ -697,7 +699,7 @@ function Portkey({ sample, gauge }: { sample?: PortkeyBudget | null; gauge: Gaug
   );
 }
 
-/** The Portkey key badge: the gateway in use and its key's days left (lib/keyBadge.ts); a click opens Settings → Gateway. */
+/** The Portkey key badge: the gateway in use and when its key expires (lib/keyBadge.ts); a click opens Settings → Gateway. */
 /**
  * The task's dev servers ("● Dev :7936"): a click lists them, each to open in the side panel,
  * and to show its terminal or (one Claude started in the background) stop it.
@@ -814,7 +816,7 @@ function Context({ u, s }: { u: ChatUsage; s: StatusLineSettings }) {
   return (
     <span
       className="flex items-center gap-1.5"
-      data-tip={fresh ? "Context: nothing used yet. The model's window shows after the first reply.\nClaude Code compacts the conversation when it gets close to full." : `Context: ${u.contextTokens.toLocaleString()}${u.contextWindow ? ` of ${u.contextWindow.toLocaleString()} tokens` : " tokens"}${percent ? ` (${percent})` : ""}\nClaude Code compacts the conversation when it gets close to full.`}
+      data-tip={fresh ? "Context: nothing used yet. The model's window shows after the first reply.\nClaude Code compacts the conversation when it gets close to full.\nClick for what fills it." : `Context: ${u.contextTokens.toLocaleString()}${u.contextWindow ? ` of ${u.contextWindow.toLocaleString()} tokens` : " tokens"}${percent ? ` (${percent})` : ""}\nClaude Code compacts the conversation when it gets close to full.\nClick for what fills it.`}
     >
       {pct != null && <Meter percent={pct} style={s.gauges.context} />}
       {percent && s.contextFormat !== "tokens" && <span className={levelColor(pct!).text}>{percent}</span>}
@@ -824,6 +826,118 @@ function Context({ u, s }: { u: ChatUsage; s: StatusLineSettings }) {
         </span>
       )}
     </span>
+  );
+}
+
+// What each kind of context is drawn in: fixed per kind, so a colour always means the same thing.
+const CONTEXT_COLOR: Record<string, string> = {
+  system_prompt: "bg-sky-400",
+  system_tools: "bg-indigo-400",
+  mcp_tools: "bg-emerald-400",
+  mcp_instructions: "bg-amber-400",
+  custom_agents: "bg-orange-400",
+  memory_files: "bg-rose-400",
+  skills: "bg-teal-400",
+  messages: "bg-violet-400",
+  autocompact_buffer: "bg-muted-foreground/45",
+  compact_buffer: "bg-muted-foreground/45",
+  free_space: "bg-muted-foreground/15",
+};
+const colorOf = (c: ContextUsage["categories"][number]) =>
+  CONTEXT_COLOR[c.id ?? ""] ?? (c.kind === "free" ? CONTEXT_COLOR.free_space : c.kind === "buffer" ? CONTEXT_COLOR.autocompact_buffer : "bg-slate-400");
+
+/**
+ * The context figure, clickable: what fills the window, as /context shows it (system prompt,
+ * tools, MCP tools, memory files, skills, messages, the compaction reserve and what's free),
+ * and which MCP servers' tools take the most. Read when opened; sizes only.
+ */
+function ContextBreakdown({ chat, children }: { chat: Chat; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const [data, setData] = useState<ContextUsage | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  if (!children) return null;
+  const read = () => {
+    setError(null);
+    daemon.chatContextUsage(chat.id).then(setData, (err) => setError(errorText(err)));
+  };
+  const total = data ? data.categories.reduce((n, c) => n + c.tokens, 0) || data.maxTokens : 0;
+  const pct = (n: number, of: number) => {
+    const p = (n / of) * 100;
+    return p > 0 && p < 0.1 ? "<0.1%" : `${p.toFixed(1)}%`;
+  };
+  return (
+    <Popover
+      open={open}
+      onOpenChange={(o) => {
+        setOpen(o);
+        if (o) read();
+      }}
+    >
+      <PopoverTrigger asChild>
+        <span role="button" className="flex">
+          {children}
+        </span>
+      </PopoverTrigger>
+      <PopoverContent side="top" align="start" className="w-80 gap-0 p-3 text-xs tabular-nums">
+        <div className="mb-2 flex items-baseline justify-between gap-2">
+          <span className="text-sm font-medium">Context usage</span>
+          {data && (
+            <span className="text-muted-foreground">
+              {formatTokens(data.totalTokens)} / {formatTokens(data.maxTokens)} ({Math.round((data.totalTokens / data.maxTokens) * 100)}%)
+            </span>
+          )}
+        </div>
+        {error && <p className="rounded-md bg-destructive/10 px-2 py-1.5 text-destructive">{error}</p>}
+        {!data && !error && (
+          <div className="flex items-center gap-2 py-2 text-muted-foreground">
+            <Loader2 className="size-3.5 animate-spin" /> Asking Claude Code…
+          </div>
+        )}
+        {data && (
+          <>
+            {/* One bar, each kind its share of the window; a 2px gap between them. */}
+            <div className="mb-3 flex h-2 gap-0.5 overflow-hidden rounded-full">
+              {data.categories.map((c, i) => (
+                <div
+                  key={`${c.name}-${i}`}
+                  className={cn("h-full first:rounded-l-full last:rounded-r-full", colorOf(c))}
+                  style={{ flexGrow: c.tokens, flexBasis: 0, minWidth: c.tokens > 0 ? 2 : 0 }}
+                  title={`${c.name}: ${c.tokens.toLocaleString()} tokens`}
+                />
+              ))}
+            </div>
+            <table className="w-full">
+              <tbody>
+                {data.categories.map((c, i) => (
+                  <tr key={`${c.name}-${i}`} className={cn(c.kind === "free" && "text-muted-foreground")}>
+                    <td className="py-0.5 pr-2">
+                      <span className="flex items-center gap-2">
+                        <span className={cn("size-2 shrink-0 rounded-full", colorOf(c))} />
+                        {c.name}
+                      </span>
+                    </td>
+                    <td className="py-0.5 pr-3 text-right">{formatTokens(c.tokens)}</td>
+                    <td className="w-12 py-0.5 text-right text-muted-foreground">{pct(c.tokens, total)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            {data.mcpServers.length > 0 && (
+              <div className="mt-3 border-t pt-2">
+                <p className="mb-1 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">MCP tools by server</p>
+                {data.mcpServers.slice(0, 6).map((s) => (
+                  <div key={s.name} className="flex justify-between gap-2 py-0.5">
+                    <span className="min-w-0 truncate">{s.name}</span>
+                    <span className="text-muted-foreground">{formatTokens(s.tokens)}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+            <p className="mt-3 text-[11px] text-muted-foreground">Claude Code's estimate for {data.model}, as /context shows it.</p>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 

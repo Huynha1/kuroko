@@ -1,6 +1,8 @@
 // Jira Cloud: the tickets assigned to you, for the Issues page, one ticket's text and comments,
-// for reading it and "Start task". The one change it makes is a comment you write and post on
-// the Issues page; nothing else about a ticket is changed.
+// for reading it and "Start task". What it changes in Jira, as you: a comment you post, a status
+// you pick, and (if turned on in Settings → Jira) a task's ticket moving along as the task does
+// (started, pull request opened, merged) with its pull request linked. Editing or creating
+// tickets is left to Claude, through the Jira MCP server if you have one.
 //
 // - The site and email live only on this Mac, in ~/.agent-orchestrator/jira.json, written by
 //   Settings → Jira. The API token is in the Keychain (service "kuroko-jira"), written through
@@ -10,10 +12,10 @@
 // - Never logged: the token, ticket text, or the site's address.
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { claudeEnv, gatewayFetch } from "./gateway.ts";
 import { theKeychain } from "./portkeyGateways.ts";
-import { STATE_DIR, type JiraComment, type JiraIssue, type JiraIssueDetail, type JiraStatus } from "./protocol.ts";
+import { STATE_DIR, type JiraComment, type JiraIssue, type JiraIssueDetail, type JiraMoves, type JiraStatus, type JiraTransitions, type ShipStatus } from "./protocol.ts";
 
 const FILE = join(STATE_DIR, "jira.json");
 const SERVICE = "kuroko-jira";
@@ -23,15 +25,28 @@ interface Config {
   site: string;
   email: string;
   savedAt: string;
+  moves: JiraMoves;
+}
+
+const NO_MOVES: JiraMoves = { start: null, review: null, done: null, linkPr: false };
+
+function movesOf(raw: unknown): JiraMoves {
+  const m = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const name = (v: unknown) => (typeof v === "string" && v.trim() ? v.trim().slice(0, 100) : null);
+  return { start: name(m.start), review: name(m.review), done: name(m.done), linkPr: m.linkPr === true };
 }
 
 function readConfig(file = FILE): Config | null {
   try {
     const c = JSON.parse(readFileSync(file, "utf8")) as Partial<Config>;
-    return typeof c.site === "string" && typeof c.email === "string" ? { site: c.site, email: c.email, savedAt: c.savedAt ?? "" } : null;
+    return typeof c.site === "string" && typeof c.email === "string" ? { site: c.site, email: c.email, savedAt: c.savedAt ?? "", moves: movesOf(c.moves) } : null;
   } catch {
     return null;
   }
+}
+
+function writeConfig(c: Config) {
+  writeFileSync(file(), `${JSON.stringify(c, null, 2)}\n`);
 }
 
 let testFile: string | null = null;
@@ -102,9 +117,9 @@ async function signedIn(): Promise<{ site: string; email: string; token: string 
 
 export async function status(): Promise<JiraStatus> {
   const c = readConfig(file());
-  if (!c) return { connected: false, site: null, email: null, tokenLast4: null, savedAt: null, refused: false };
+  if (!c) return { connected: false, site: null, email: null, tokenLast4: null, savedAt: null, refused: false, moves: NO_MOVES };
   const token = await theKeychain().get(SERVICE);
-  return { connected: !!token, site: c.site, email: c.email, tokenLast4: token ? token.slice(-4) : null, savedAt: c.savedAt || null, refused: !!token && refused };
+  return { connected: !!token, site: c.site, email: c.email, tokenLast4: token ? token.slice(-4) : null, savedAt: c.savedAt || null, refused: !!token && refused, moves: c.moves };
 }
 
 /** Checks the token against the site (who it signs in as), then keeps all three. */
@@ -122,7 +137,8 @@ export async function connect(rawSite: string, rawEmail: string, rawToken: strin
   }
   await theKeychain().set(SERVICE, token);
   refused = false;
-  writeFileSync(file(), `${JSON.stringify({ site, email, savedAt: new Date().toISOString() }, null, 2)}\n`);
+  // Reconnecting keeps the moves set before.
+  writeConfig({ site, email, savedAt: new Date().toISOString(), moves: readConfig(file())?.moves ?? NO_MOVES });
   return status();
 }
 
@@ -131,6 +147,15 @@ export async function disconnect(): Promise<void> {
   await theKeychain().remove(SERVICE);
   refused = false;
   if (existsSync(file())) unlinkSync(file());
+  if (existsSync(movedFile())) unlinkSync(movedFile());
+}
+
+/** Settings → Jira: where a task's ticket moves on its own. */
+export async function setMoves(raw: unknown): Promise<JiraStatus> {
+  const c = readConfig(file());
+  if (!c) throw new Error("Jira isn't connected. Connect it in Settings → Jira.");
+  writeConfig({ ...c, moves: movesOf(raw) });
+  return status();
 }
 
 type Fields = Record<string, unknown>;
@@ -186,7 +211,7 @@ export async function myIssues(): Promise<JiraIssue[]> {
 
 /** One ticket, with its description and acceptance criteria as plain text. */
 export async function issue(key: string): Promise<JiraIssueDetail> {
-  if (!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key)) throw new Error("Not a ticket key.");
+  if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
   const { site, email, token } = await signedIn();
   const r = obj(await callSaved(site, email, token, "GET", `/rest/api/3/issue/${encodeURIComponent(key)}?expand=names`));
   const base = issueOf(r, site);
@@ -212,7 +237,7 @@ function commentOf(raw: unknown): JiraComment | null {
 
 /** Posts a comment on a ticket, as you: its paragraphs and lines kept, as plain text. */
 export async function addComment(key: string, raw: string): Promise<JiraComment> {
-  if (!/^[A-Za-z][A-Za-z0-9_]*-\d+$/.test(key)) throw new Error("Not a ticket key.");
+  if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
   const text = raw.trim();
   if (!text) throw new Error("Write a comment first.");
   if (text.length > 30_000) throw new Error("That comment is too long for Jira.");
@@ -221,6 +246,132 @@ export async function addComment(key: string, raw: string): Promise<JiraComment>
   const c = commentOf(r);
   if (!c) throw new Error("Jira didn't say whether the comment was posted. Check the ticket in Jira.");
   return c;
+}
+
+const KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
+const categoryOf = (raw: unknown): "todo" | "doing" | "done" => {
+  const k = strOf(obj(raw).key);
+  return k === "new" ? "todo" : k === "done" ? "done" : "doing";
+};
+
+/** A ticket's status, and the moves Jira allows from it (its workflow decides). */
+export async function transitions(key: string): Promise<JiraTransitions> {
+  if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
+  const { site, email, token } = await signedIn();
+  const k = encodeURIComponent(key);
+  const [issueRaw, listRaw] = await Promise.all([
+    callSaved(site, email, token, "GET", `/rest/api/3/issue/${k}?fields=status`),
+    callSaved(site, email, token, "GET", `/rest/api/3/issue/${k}/transitions`),
+  ]);
+  const st = obj(obj(obj(issueRaw).fields).status);
+  const list = Array.isArray(obj(listRaw).transitions) ? (obj(listRaw).transitions as unknown[]) : [];
+  return {
+    status: strOf(st.name) ?? "",
+    statusCategory: categoryOf(st.statusCategory),
+    transitions: list.flatMap((raw) => {
+      const t = obj(raw);
+      const id = strOf(t.id);
+      const to = obj(t.to);
+      const toName = strOf(to.name);
+      return id && toName ? [{ id, name: strOf(t.name) ?? toName, to: toName, toCategory: categoryOf(to.statusCategory) }] : [];
+    }),
+  };
+}
+
+/** Moves a ticket (a move from `transitions`); its status after. */
+export async function transition(key: string, id: string): Promise<JiraTransitions> {
+  if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
+  if (!/^\d+$/.test(id)) throw new Error("Not a move Jira offered.");
+  const { site, email, token } = await signedIn();
+  await callSaved(site, email, token, "POST", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, { transition: { id } });
+  return transitions(key);
+}
+
+/** Every status name your Jira has, for Settings → Jira's suggestions. */
+export async function statusNames(): Promise<string[]> {
+  const { site, email, token } = await signedIn();
+  const r = await callSaved(site, email, token, "GET", "/rest/api/3/status");
+  const names = new Set<string>();
+  for (const s of Array.isArray(r) ? r : []) {
+    const n = strOf(obj(s).name);
+    if (n) names.add(n);
+  }
+  return [...names].sort((a, b) => a.localeCompare(b));
+}
+
+// ── Moving a task's ticket along with the task ─────────────────────────────────────────────
+
+type Stage = "start" | "review" | "done";
+const RANK: Record<Stage, number> = { start: 1, review: 2, done: 3 };
+
+/** Per task, how far its ticket has been moved (so each move happens once, and only forward). */
+const movedFile = () => join(dirname(file()), "jira-moved.json");
+function readMoved(): Record<string, { key: string; stage: Stage }> {
+  try {
+    return JSON.parse(readFileSync(movedFile(), "utf8"));
+  } catch {
+    return {};
+  }
+}
+function recordMoved(taskId: string, key: string, stage: Stage) {
+  const all = readMoved();
+  all[taskId] = { key, stage };
+  writeFileSync(movedFile(), `${JSON.stringify(all, null, 2)}\n`);
+}
+
+const moving = new Set<string>();
+
+/**
+ * Moves a task's ticket to the status Settings → Jira gives for this step, once: not back to an
+ * earlier step, not out of a done status, and not if your Jira doesn't allow the move from where
+ * it is (left as it is, and noted in daemon.log). Opening a pull request also links it, if set.
+ */
+export async function taskStep(taskId: string, key: string | null, stage: Stage, prUrl?: string): Promise<void> {
+  if (!key || !KEY_RE.test(key) || moving.has(taskId)) return;
+  const c = readConfig(file());
+  if (!c) return;
+  const target = c.moves[stage];
+  const link = stage === "review" && c.moves.linkPr && prUrl;
+  if (!target && !link) return;
+  const before = readMoved()[taskId];
+  if (before?.key === key && RANK[before.stage] >= RANK[stage]) return;
+  moving.add(taskId);
+  try {
+    const { site, email, token } = await signedIn();
+    const k = encodeURIComponent(key);
+    if (target) {
+      const now = await transitions(key);
+      const same = (s: string) => s.trim().toLowerCase() === target.toLowerCase();
+      if (now.statusCategory !== "done" && !same(now.status)) {
+        const move = now.transitions.find((t) => same(t.to));
+        if (move) await callSaved(site, email, token, "POST", `/rest/api/3/issue/${k}/transitions`, { transition: { id: move.id } });
+        else console.log(`[jira] a ticket wasn't moved for step "${stage}": its workflow has no move to that status from where it is`);
+      }
+    }
+    if (link) {
+      // globalId: linking the same pull request again updates the link instead of adding one.
+      await callSaved(site, email, token, "POST", `/rest/api/3/issue/${k}/remotelink`, {
+        globalId: prUrl,
+        object: { url: prUrl, title: `Pull request ${prUrl.replace(/^https:\/\/[^/]+\//, "")}` },
+      });
+    }
+    recordMoved(taskId, key, stage);
+  } catch (e) {
+    // Not recorded: tried again at the next step or read. The message never holds ticket text.
+    console.log(`[jira] moving a ticket for step "${stage}" failed: ${e instanceof Error ? e.message : "unknown"}`);
+  } finally {
+    moving.delete(taskId);
+  }
+}
+
+/** A read of a task's pull requests (ship.status): moves its ticket on when one opens, or all are merged. */
+export function taskPrs(taskId: string, key: string | null, ship: ShipStatus): Promise<void> {
+  if (!key) return Promise.resolve();
+  const prs = ship.repos.flatMap((r) => (r.pr ? [r.pr] : []));
+  if (!prs.length) return Promise.resolve();
+  if (prs.every((p) => p.state === "merged")) return taskStep(taskId, key, "done");
+  const open = prs.find((p) => p.state === "open");
+  return open ? taskStep(taskId, key, "review", open.url) : Promise.resolve();
 }
 
 /** Plain text as Jira's rich text: a paragraph per blank-line-separated block, its lines kept. */

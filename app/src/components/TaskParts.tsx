@@ -11,6 +11,7 @@ import {
   PanelRight,
   Check,
   GitBranch,
+  ArrowUpRight,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
@@ -22,6 +23,7 @@ import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { useJiraStatus } from "@/lib/jira";
+import { JiraStatusMenu } from "@/components/JiraStatusMenu";
 import { openExternally } from "@/lib/links";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
@@ -378,15 +380,29 @@ export function TaskRepos({ task, repos }: { task: Task; repos: Repo[] }) {
 }
 
 /** The task's Jira ticket, beside its title: opens the ticket when Jira is connected. */
+/** The task's ticket: with Jira connected, a click shows its status, to move it or open it in Jira. */
 function TicketChip({ ticketKey }: { ticketKey: string }) {
   const jira = useJiraStatus();
   const site = jira?.connected ? jira.site : null;
   const cls = "shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground";
   if (!site) return <span className={cls}>{ticketKey}</span>;
   return (
-    <button onClick={() => openExternally(`${site}/browse/${encodeURIComponent(ticketKey)}`)} title="Open in Jira" className={cn(cls, "transition-colors hover:text-foreground")}>
-      {ticketKey}
-    </button>
+    <JiraStatusMenu
+      ticketKey={ticketKey}
+      footer={
+        <button
+          onClick={() => openExternally(`${site}/browse/${encodeURIComponent(ticketKey)}`)}
+          className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
+        >
+          <span className="flex-1">Open in Jira</span>
+          <ArrowUpRight className="size-3 text-muted-foreground" />
+        </button>
+      }
+    >
+      <button title="Ticket status" className={cn(cls, "transition-colors hover:text-foreground")}>
+        {ticketKey}
+      </button>
+    </JiraStatusMenu>
   );
 }
 

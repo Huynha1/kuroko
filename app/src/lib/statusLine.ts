@@ -20,7 +20,7 @@ export const SEGMENTS: { id: BuiltinSegment; label: string; description: string 
   { id: "fiveHour", label: "5-hour limit", description: "Your Claude plan's 5-hour window: how much is used, when it resets, and whether you're on pace" },
   { id: "weekly", label: "Weekly limit", description: "Your Claude plan's weekly limit (all models): when it resets, and whether you're on pace" },
   { id: "portkey", label: "Portkey budget", description: "Your Portkey spend limit, weekly or monthly (when Claude Code goes through Portkey): spent of the cap, when it resets, and whether you're on pace" },
-  { id: "portkeyKey", label: "Portkey key", description: "The gateway in use and its key's days left (e.g. \"Main · 29 days left\"), or that the key was changed outside Kuroko; click for Settings → Gateway" },
+  { id: "portkeyKey", label: "Portkey key", description: "The gateway in use and when its key expires (e.g. \"Main · key expires in 29 days\"), or that the key was changed outside Kuroko; click for Settings → Gateway" },
   { id: "cost", label: "Cost", description: "Estimated cost of this Claude session (list prices)" },
   { id: "tokens", label: "Tokens", description: "Tokens in (including cache) and out, this session" },
   { id: "cache", label: "Cache", description: "Cache reads and writes, this session" },
@@ -292,7 +292,7 @@ export function usePortkeyGateways(): { list: PortkeyGateway[]; toAdd: string | 
 
 /** "this week" / "this month". */
 export function periodWord(b: PortkeyBudget): string {
-  return b.period === "monthly" ? "this month" : "this week";
+  return b.period === "monthly" ? "this month" : b.period === "weekly" ? "this week" : "this period";
 }
 
 // ── Portkey's budget (fed from the daemon's snapshots) ─────────────────────────

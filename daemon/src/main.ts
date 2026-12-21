@@ -246,8 +246,8 @@ async function handle(req: Request): Promise<unknown> {
       return null;
     }
 
-    case "tasks.create":
-      return mutate(() =>
+    case "tasks.create": {
+      const task = await mutate(() =>
         tasks.createTask({
           // May be empty: the task is then named from its first chat.
           title: typeof p.title === "string" ? p.title : "",
@@ -256,6 +256,10 @@ async function handle(req: Request): Promise<unknown> {
           ticketKey: typeof p.ticketKey === "string" && p.ticketKey ? p.ticketKey : null,
         }),
       );
+      // A task for a ticket: the ticket moves to "started", if Settings → Jira says where.
+      void jira.taskStep(task.id, task.ticketKey, "start");
+      return task;
+    }
 
     case "tasks.createChat":
       return mutate(() => tasks.createChat());
@@ -298,8 +302,11 @@ async function handle(req: Request): Promise<unknown> {
     case "tasks.rename":
       return mutate(async () => tasks.renameTask(str(p, "taskId"), str(p, "title")));
 
-    case "tasks.setTicket":
-      return mutate(async () => tasks.setTaskTicket(str(p, "taskId"), typeof p.ticketKey === "string" && p.ticketKey ? p.ticketKey : null));
+    case "tasks.setTicket": {
+      const task = await mutate(async () => tasks.setTaskTicket(str(p, "taskId"), typeof p.ticketKey === "string" && p.ticketKey ? p.ticketKey : null));
+      void jira.taskStep(task.id, task.ticketKey, "start");
+      return task;
+    }
 
     case "tasks.setProject":
       return mutate(() =>
@@ -390,6 +397,14 @@ async function handle(req: Request): Promise<unknown> {
       return jira.issue(str(p, "key"));
     case "jira.comment":
       return jira.addComment(str(p, "key"), String(p.text ?? ""));
+    case "jira.transitions":
+      return jira.transitions(str(p, "key"));
+    case "jira.transition":
+      return jira.transition(str(p, "key"), str(p, "id"));
+    case "jira.statuses":
+      return jira.statusNames();
+    case "jira.setMoves":
+      return jira.setMoves(p.moves);
 
     case "ship.incoming":
       return ship.incoming(str(p, "taskId"));
@@ -532,6 +547,9 @@ async function handle(req: Request): Promise<unknown> {
     case "chats.mcpToggle":
       await chats.mcpToggle(str(p, "chatId"), str(p, "name"), p.enabled === true);
       return null;
+
+    case "chats.contextUsage":
+      return chats.contextUsage(str(p, "chatId"));
 
     case "chats.models":
       return chats.models(str(p, "chatId"));
