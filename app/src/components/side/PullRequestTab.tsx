@@ -1,0 +1,542 @@
+import { useCallback, useEffect, useState } from "react";
+import {
+  ArrowUpRight,
+  Check,
+  CircleDashed,
+  CircleDot,
+  GitMerge,
+  GitPullRequest,
+  GitPullRequestClosed,
+  GitPullRequestDraft,
+  Loader2,
+  MoreHorizontal,
+  RefreshCw,
+  RotateCcw,
+  UserPlus,
+  X,
+} from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
+import { Markdown } from "@/components/chat/Markdown";
+import { daemon, errorText } from "@/lib/daemon";
+import { openExternally } from "@/lib/links";
+import { formatWhen } from "@/lib/duration";
+import { cn } from "@/lib/utils";
+import type { TaskPr, TaskPrAction, TaskPrCheck, TaskPullRequests } from "@/types";
+
+// The task's pull request in the side panel: its description, checks, reviews and conversation,
+// and what you can do to it. Read through `gh` when the tab opens, after each action, and on refresh.
+
+/** Kept per task between visits, so the tab shows at once and refreshes behind. */
+const cache = new Map<string, TaskPullRequests>();
+const commentDrafts = new Map<string, string>();
+const MERGE_KEY = "kuroko.pr.mergeMethod";
+
+type Method = "squash" | "merge" | "rebase";
+const METHODS: { id: Method; label: string; hint: string }[] = [
+  { id: "squash", label: "Squash and merge", hint: "One commit on the base branch" },
+  { id: "merge", label: "Merge commit", hint: "Every commit, plus a merge commit" },
+  { id: "rebase", label: "Rebase and merge", hint: "Every commit, replayed on the base" },
+];
+
+const STATE_ICON = { open: GitPullRequest, draft: GitPullRequestDraft, merged: GitMerge, closed: GitPullRequestClosed };
+const STATE_COLOR = { open: "text-emerald-400", draft: "text-muted-foreground", merged: "text-violet-400", closed: "text-red-400" };
+const STATE_LABEL = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
+
+export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; active: boolean; onChanged?: () => void }) {
+  const [data, setData] = useState<TaskPullRequests | null>(() => cache.get(taskId) ?? null);
+  const [repoId, setRepoId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [busy, setBusy] = useState<TaskPrAction["kind"] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const r = await daemon.taskPullRequests(taskId);
+      cache.set(taskId, r);
+      setData(r);
+      setError(null);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoading(false);
+    }
+  }, [taskId]);
+  useEffect(() => {
+    if (active) void load();
+  }, [active, load]);
+
+  const pr = data?.prs.find((p) => p.repoId === repoId) ?? data?.prs[0] ?? null;
+
+  const act = async (action: TaskPrAction): Promise<boolean> => {
+    if (!pr || busy) return false;
+    setBusy(action.kind);
+    setError(null);
+    try {
+      await daemon.taskPullRequestAction(taskId, pr.repoId, pr.number, action);
+      await load();
+      onChanged?.();
+      return true;
+    } catch (err) {
+      setError(errorText(err));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  if (!data) {
+    return (
+      <div className="flex h-full items-center justify-center gap-2 text-sm text-muted-foreground">
+        {error ? <span className="px-6 text-center text-destructive">{error}</span> : <><Loader2 className="size-4 animate-spin" /> Reading the pull request…</>}
+      </div>
+    );
+  }
+  if (data.gh !== "ready") {
+    return (
+      <p className="p-6 text-center text-sm leading-relaxed text-muted-foreground">
+        {data.gh === "missing" ? "GitHub's gh isn't installed: brew install gh, then gh auth login." : "gh isn't signed in to GitHub: run gh auth login, then refresh."}
+      </p>
+    );
+  }
+  if (!pr) {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
+        <GitPullRequest className="size-6 text-muted-foreground/60" />
+        <p className="text-sm text-muted-foreground">This task's branch has no pull request yet.</p>
+        <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void load()} disabled={loading}>
+          <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
+        </Button>
+      </div>
+    );
+  }
+
+  const Icon = STATE_ICON[pr.state];
+  const live = pr.state === "open" || pr.state === "draft";
+  const failed = pr.checks.filter((c) => c.state === "fail").length;
+
+  return (
+    <div className="h-full overflow-y-auto">
+      <div className="mx-auto max-w-3xl px-5 py-4">
+        {data.prs.length > 1 && (
+          <div className="mb-3 flex flex-wrap gap-1">
+            {data.prs.map((p) => (
+              <button
+                key={p.repoId}
+                onClick={() => setRepoId(p.repoId)}
+                className={cn("rounded-md px-2 py-0.5 text-xs", p.repoId === pr.repoId ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60")}
+              >
+                {p.repoName} #{p.number}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {/* Title and where it goes. */}
+        <div className="flex items-start gap-2">
+          <h2 className="min-w-0 flex-1 text-base leading-snug font-semibold">
+            {pr.title} <span className="font-normal text-muted-foreground">#{pr.number}</span>
+          </h2>
+          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => void load()} disabled={loading} title="Refresh" aria-label="Refresh">
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+          </Button>
+          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => openExternally(pr.url)} title="Open on GitHub" aria-label="Open on GitHub">
+            <ArrowUpRight className="size-3.5" />
+          </Button>
+        </div>
+        <div className="mt-1.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          <span className={cn("flex items-center gap-1 rounded-full border px-2 py-0.5 font-medium", STATE_COLOR[pr.state])}>
+            <Icon className="size-3.5" /> {STATE_LABEL[pr.state]}
+          </span>
+          <span className="font-mono">
+            {pr.branch} → {pr.base}
+          </span>
+          <span className="tabular-nums">
+            <span className="text-emerald-400">+{pr.additions}</span> <span className="text-red-400">−{pr.deletions}</span> · {pr.changedFiles} file{pr.changedFiles === 1 ? "" : "s"}
+          </span>
+        </div>
+
+        {/* What you can do. */}
+        {live ? (
+          <div className="mt-3 flex flex-wrap items-center gap-1.5">
+            {pr.state === "draft" ? (
+              <Button size="sm" className="h-7 text-xs" onClick={() => void act({ kind: "ready" })} disabled={!!busy}>
+                {busy === "ready" ? <Loader2 className="size-3 animate-spin" /> : <Check className="size-3.5" />} Ready for review
+              </Button>
+            ) : (
+              <MergeButton pr={pr} busy={busy} onMerge={(method, auto) => act({ kind: "merge", method, auto })} onCancelAuto={() => act({ kind: "cancelAutoMerge" })} />
+            )}
+            {pr.state === "open" && (
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void act({ kind: "draft" })} disabled={!!busy}>
+                {busy === "draft" ? <Loader2 className="size-3 animate-spin" /> : <GitPullRequestDraft className="size-3.5" />} Mark as draft
+              </Button>
+            )}
+            {pr.behind && (
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void act({ kind: "updateBranch" })} disabled={!!busy} title={`Merge ${pr.base} into ${pr.branch}`}>
+                {busy === "updateBranch" ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3.5" />} Update branch
+              </Button>
+            )}
+            <MoreMenu pr={pr} busy={!!busy} failed={failed} onAct={act} />
+          </div>
+        ) : (
+          pr.state === "closed" && (
+            <div className="mt-3">
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void act({ kind: "reopen" })} disabled={!!busy}>
+                {busy === "reopen" ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3.5" />} Reopen
+              </Button>
+            </div>
+          )
+        )}
+        {error && <p className="mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+
+        {/* Where it stands: review, conflicts, auto-merge. */}
+        {live && <Standing pr={pr} />}
+
+        <Checks checks={pr.checks} failed={failed} busy={busy === "rerun"} onRerun={() => void act({ kind: "rerun" })} live={live} />
+        <Reviewers pr={pr} busy={busy === "reviewers"} live={live} onAdd={(who) => act({ kind: "reviewers", reviewers: who })} />
+
+        <section className="mt-6">
+          <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Description</h3>
+          {pr.body.trim() ? (
+            <Markdown text={pr.body} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+          ) : (
+            <p className="text-sm text-muted-foreground">No description.</p>
+          )}
+        </section>
+
+        <Conversation pr={pr} taskId={taskId} busy={busy === "comment"} onComment={(body) => act({ kind: "comment", body })} />
+      </div>
+    </div>
+  );
+}
+
+function Standing({ pr }: { pr: TaskPr }) {
+  const items: { icon: typeof Check; text: string; className: string }[] = [];
+  if (pr.mergeable === "conflicts") items.push({ icon: X, text: `Conflicts with ${pr.base}: resolve them in the task (ask the agent) and push`, className: "text-red-400" });
+  if (pr.behind) items.push({ icon: CircleDot, text: `${pr.base} has moved on: update the branch before merging`, className: "text-amber-400" });
+  if (pr.review === "approved") items.push({ icon: Check, text: "Approved", className: "text-emerald-400" });
+  else if (pr.review === "changes") items.push({ icon: CircleDot, text: "Changes requested", className: "text-amber-400" });
+  else if (pr.review === "waiting" && pr.state === "open") items.push({ icon: CircleDashed, text: "Waiting for a review", className: "text-muted-foreground" });
+  if (pr.autoMerge) items.push({ icon: GitMerge, text: "Merges on its own once checks and reviews pass", className: "text-violet-400" });
+  if (!items.length) return null;
+  return (
+    <ul className="mt-3 space-y-1 text-xs">
+      {items.map((i) => (
+        <li key={i.text} className={cn("flex items-center gap-1.5", i.className)}>
+          <i.icon className="size-3.5 shrink-0" /> {i.text}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function MergeButton({ pr, busy, onMerge, onCancelAuto }: { pr: TaskPr; busy: TaskPrAction["kind"] | null; onMerge: (m: Method, auto: boolean) => Promise<boolean>; onCancelAuto: () => Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  const [method, setMethodState] = useState<Method>(() => {
+    try {
+      const v = localStorage.getItem(MERGE_KEY);
+      return v === "merge" || v === "rebase" ? v : "squash";
+    } catch {
+      return "squash";
+    }
+  });
+  const setMethod = (m: Method) => {
+    setMethodState(m);
+    try {
+      localStorage.setItem(MERGE_KEY, m);
+    } catch {}
+  };
+  if (pr.autoMerge) {
+    return (
+      <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void onCancelAuto()} disabled={!!busy}>
+        {busy === "cancelAutoMerge" ? <Loader2 className="size-3 animate-spin" /> : <X className="size-3.5" />} Cancel auto-merge
+      </Button>
+    );
+  }
+  const ready = pr.mergeable !== "conflicts" && pr.checks.every((c) => c.state !== "fail" && c.state !== "pending") && pr.review !== "changes";
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button size="sm" className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500" disabled={!!busy || pr.mergeable === "conflicts"}>
+          {busy === "merge" ? <Loader2 className="size-3 animate-spin" /> : <GitMerge className="size-3.5" />} Merge…
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" className="w-72 p-2">
+        <p className="px-1 pb-2 text-xs text-muted-foreground">
+          Merge #{pr.number} into <span className="font-mono">{pr.base}</span>
+        </p>
+        <div className="space-y-0.5">
+          {METHODS.map((m) => (
+            <button key={m.id} onClick={() => setMethod(m.id)} className={cn("flex w-full items-start gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted", method === m.id && "bg-muted")}>
+              <span className={cn("mt-1 size-2.5 shrink-0 rounded-full border", method === m.id && "border-violet-400 bg-violet-400")} />
+              <span>
+                <span className="block text-sm">{m.label}</span>
+                <span className="block text-[11px] text-muted-foreground">{m.hint}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <div className="mt-2 flex flex-col gap-1.5 border-t pt-2">
+          {!ready && <p className="px-1 text-[11px] leading-snug text-amber-400">Checks or reviews aren't all through yet. Merge when ready waits for them; merging now may be refused by the repo's rules.</p>}
+          <Button
+            size="sm"
+            className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500"
+            onClick={() => void onMerge(method, false).then((ok) => ok && setOpen(false))}
+            disabled={!!busy}
+          >
+            Confirm {METHODS.find((m) => m.id === method)!.label.toLowerCase()}
+          </Button>
+          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void onMerge(method, true).then((ok) => ok && setOpen(false))} disabled={!!busy} title="GitHub merges it once checks and reviews pass (the repo must allow auto-merge)">
+            Merge when ready
+          </Button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function MoreMenu({ pr, busy, failed, onAct }: { pr: TaskPr; busy: boolean; failed: number; onAct: (a: TaskPrAction) => Promise<boolean> }) {
+  const [open, setOpen] = useState(false);
+  const [closing, setClosing] = useState(false);
+  const item = "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-sm hover:bg-muted disabled:opacity-50";
+  return (
+    <>
+      <Popover open={open} onOpenChange={setOpen}>
+        <PopoverTrigger asChild>
+          <Button size="sm" variant="ghost" className="h-7 px-2" disabled={busy} title="More" aria-label="More actions">
+            <MoreHorizontal className="size-4" />
+          </Button>
+        </PopoverTrigger>
+        <PopoverContent align="start" className="w-56 p-1">
+          <button className={item} disabled={!failed} onClick={() => (setOpen(false), void onAct({ kind: "rerun" }))}>
+            <RotateCcw className="size-3.5" /> Re-run failed checks
+          </button>
+          <button className={item} onClick={() => (setOpen(false), void onAct({ kind: "updateBranch" }))}>
+            <RefreshCw className="size-3.5" /> Update branch from {pr.base}
+          </button>
+          <button className={item} onClick={() => (setOpen(false), navigator.clipboard.writeText(pr.url).catch(() => {}))}>
+            <ArrowUpRight className="size-3.5" /> Copy link
+          </button>
+          <div className="my-1 h-px bg-border" />
+          <button className={cn(item, "text-red-400")} onClick={() => (setOpen(false), setClosing(true))}>
+            <GitPullRequestClosed className="size-3.5" /> Close pull request…
+          </button>
+        </PopoverContent>
+      </Popover>
+      <AlertDialog open={closing} onOpenChange={setClosing}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Close #{pr.number} without merging?</AlertDialogTitle>
+            <AlertDialogDescription>The branch and its commits stay; you can reopen it from this tab or on GitHub.</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <Button variant="destructive" onClick={() => (setClosing(false), void onAct({ kind: "close" }))} autoFocus>
+              Close pull request
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </>
+  );
+}
+
+const CHECK_ICON: Record<TaskPrCheck["state"], { icon: typeof Check; className: string }> = {
+  pass: { icon: Check, className: "text-emerald-400" },
+  fail: { icon: X, className: "text-red-400" },
+  pending: { icon: CircleDot, className: "text-amber-400" },
+  skipped: { icon: CircleDashed, className: "text-muted-foreground" },
+};
+
+function Checks({ checks, failed, busy, onRerun, live }: { checks: TaskPrCheck[]; failed: number; busy: boolean; onRerun: () => void; live: boolean }) {
+  if (!checks.length) return null;
+  const order = { fail: 0, pending: 1, pass: 2, skipped: 3 };
+  const sorted = [...checks].sort((a, b) => order[a.state] - order[b.state]);
+  const passed = checks.filter((c) => c.state === "pass").length;
+  return (
+    <section className="mt-6">
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Checks</h3>
+        <span className="text-xs text-muted-foreground">
+          {passed}/{checks.length} passing{failed ? ` · ${failed} failing` : ""}
+        </span>
+        {live && failed > 0 && (
+          <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs" onClick={onRerun} disabled={busy}>
+            {busy ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />} Re-run failed
+          </Button>
+        )}
+      </div>
+      <ul className="rounded-md border">
+        {sorted.map((c, i) => {
+          const s = CHECK_ICON[c.state];
+          return (
+            <li key={`${c.name}:${i}`} className={cn("flex items-center gap-2 px-3 py-1.5 text-xs", i > 0 && "border-t")}>
+              <s.icon className={cn("size-3.5 shrink-0", s.className)} />
+              <span className="min-w-0 flex-1 truncate">
+                {c.workflow && <span className="text-muted-foreground">{c.workflow} / </span>}
+                {c.name}
+              </span>
+              {c.url && (
+                <button onClick={() => openExternally(c.url!)} className="shrink-0 text-muted-foreground hover:text-foreground" title={c.state === "fail" ? "Open its log" : "Open"}>
+                  {c.state === "fail" ? "Log" : <ArrowUpRight className="size-3.5" />}
+                </button>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </section>
+  );
+}
+
+const REVIEW_STATE: Record<string, { label: string; className: string }> = {
+  APPROVED: { label: "approved", className: "text-emerald-400" },
+  CHANGES_REQUESTED: { label: "asked for changes", className: "text-amber-400" },
+  COMMENTED: { label: "commented", className: "text-muted-foreground" },
+  DISMISSED: { label: "review dismissed", className: "text-muted-foreground" },
+};
+
+function Reviewers({ pr, busy, live, onAdd }: { pr: TaskPr; busy: boolean; live: boolean; onAdd: (who: string[]) => Promise<boolean> }) {
+  const [adding, setAdding] = useState(false);
+  const [who, setWho] = useState("");
+  // Each reviewer's latest verdict (a comment doesn't replace an approval).
+  const latest = new Map<string, { state: string; at: string }>();
+  for (const r of pr.reviews) {
+    const had = latest.get(r.author);
+    if (!had || r.state !== "COMMENTED" || had.state === "COMMENTED") latest.set(r.author, { state: r.state, at: r.at });
+  }
+  const submit = async () => {
+    const list = who.split(/[\s,]+/).filter(Boolean);
+    if (list.length && (await onAdd(list))) {
+      setWho("");
+      setAdding(false);
+    }
+  };
+  return (
+    <section className="mt-6">
+      <div className="mb-2 flex items-center gap-2">
+        <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Reviewers</h3>
+        {live && !adding && (
+          <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs" onClick={() => setAdding(true)}>
+            <UserPlus className="size-3" /> Request review
+          </Button>
+        )}
+      </div>
+      {adding && (
+        <form
+          className="mb-2 flex gap-1.5"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submit();
+          }}
+        >
+          <Input autoFocus value={who} onChange={(e) => setWho(e.target.value)} placeholder="GitHub usernames or org/team, comma-separated" className="h-7 text-xs" />
+          <Button size="sm" type="submit" className="h-7 text-xs" disabled={busy || !who.trim()}>
+            {busy ? <Loader2 className="size-3 animate-spin" /> : "Request"}
+          </Button>
+          <Button size="sm" type="button" variant="ghost" className="h-7 px-2" onClick={() => setAdding(false)} aria-label="Cancel">
+            <X className="size-3.5" />
+          </Button>
+        </form>
+      )}
+      {latest.size === 0 && pr.reviewRequests.length === 0 ? (
+        <p className="text-xs text-muted-foreground">No reviewers yet.</p>
+      ) : (
+        <ul className="space-y-1 text-xs">
+          {[...latest].map(([author, r]) => {
+            const s = REVIEW_STATE[r.state] ?? { label: r.state.toLowerCase(), className: "text-muted-foreground" };
+            return (
+              <li key={author} className="flex items-center gap-2">
+                <span className="font-medium">{author}</span>
+                <span className={s.className}>{s.label}</span>
+                {r.at && <span className="ml-auto text-muted-foreground">{formatWhen(r.at)}</span>}
+              </li>
+            );
+          })}
+          {pr.reviewRequests
+            .filter((r) => !latest.has(r))
+            .map((r) => (
+              <li key={r} className="flex items-center gap-2">
+                <span className="font-medium">{r}</span>
+                <span className="text-muted-foreground">asked, no review yet</span>
+              </li>
+            ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
+function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: string; busy: boolean; onComment: (body: string) => Promise<boolean> }) {
+  const draftKey = `${taskId}:${pr.repoId}`;
+  const [text, setTextState] = useState(() => commentDrafts.get(draftKey) ?? "");
+  const setText = (t: string) => {
+    setTextState(t);
+    if (t) commentDrafts.set(draftKey, t);
+    else commentDrafts.delete(draftKey);
+  };
+  const post = async () => {
+    if (!text.trim() || busy) return;
+    if (await onComment(text)) setText("");
+  };
+  // Reviews with words in them read as comments too.
+  const items = [
+    ...pr.comments.map((c) => ({ ...c, verdict: null as string | null })),
+    ...pr.reviews.filter((r) => r.body.trim()).map((r) => ({ author: r.author, body: r.body, at: r.at, path: null, line: null, url: null, verdict: r.state })),
+  ].sort((a, b) => a.at.localeCompare(b.at));
+  return (
+    <section className="mt-8">
+      <h3 className="mb-3 text-xs font-medium tracking-wide text-muted-foreground uppercase">
+        Conversation {items.length > 0 && <span className="font-normal">{items.length}</span>}
+      </h3>
+      {items.length > 0 && (
+        <ul className="mb-4 space-y-4">
+          {items.map((c, i) => (
+            <li key={`${c.at}:${i}`} className="flex gap-3">
+              <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-muted-foreground uppercase">{c.author.slice(0, 2)}</span>
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                  <span className="font-medium">{c.author}</span>
+                  {c.verdict && REVIEW_STATE[c.verdict] && <span className={REVIEW_STATE[c.verdict].className}>{REVIEW_STATE[c.verdict].label}</span>}
+                  {c.path && (
+                    <button onClick={() => c.url && openExternally(c.url)} className="truncate font-mono text-muted-foreground hover:text-foreground" title="Open on GitHub">
+                      {c.path}
+                      {c.line ? `:${c.line}` : ""}
+                    </button>
+                  )}
+                  {c.at && <span className="text-muted-foreground">{formatWhen(c.at)}</span>}
+                </div>
+                <Markdown text={c.body} drafts={false} className="mt-0.5 [&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div className="rounded-lg border focus-within:ring-1 focus-within:ring-sky-500/70">
+        <Textarea
+          value={text}
+          onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && e.metaKey) {
+              e.preventDefault();
+              void post();
+            }
+          }}
+          placeholder="Comment on the pull request…"
+          rows={2}
+          className="min-h-14 resize-none border-0 bg-transparent text-sm shadow-none focus-visible:ring-0 dark:bg-transparent"
+        />
+        <div className="flex items-center justify-end gap-2 px-2 pb-2">
+          <span className="text-[11px] text-muted-foreground">⌘↩</span>
+          <Button size="sm" className="h-7 text-xs" onClick={() => void post()} disabled={!text.trim() || busy}>
+            {busy ? <Loader2 className="size-3 animate-spin" /> : "Comment"}
+          </Button>
+        </div>
+      </div>
+    </section>
+  );
+}

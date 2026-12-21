@@ -8,6 +8,9 @@
 
 import { claudeInfo, updateClaude } from "./claudeCode.ts";
 import { repoPullRequests } from "./repoPrs.ts";
+import { myPullRequests } from "./myPrs.ts";
+import { taskPrAction, taskPullRequests } from "./taskPr.ts";
+import type { TaskPrAction } from "./protocol.ts";
 import { gatewayModels } from "./gateway.ts";
 import { checkModel, checkModelSettings, forgetModelChecks } from "./modelCheck.ts";
 import { searchSuggestions, siteIcon } from "./suggest.ts";
@@ -211,6 +214,15 @@ async function handle(req: Request): Promise<unknown> {
 
     case "repos.pullRequests":
       return repoPullRequests(str(p, "repoId"));
+
+    case "github.myPullRequests":
+      return myPullRequests();
+
+    case "tasks.pullRequests":
+      return taskPullRequests(str(p, "taskId"));
+
+    case "tasks.pullRequestAction":
+      return taskPrAction(str(p, "taskId"), str(p, "repoId"), Number(p.number), prActionOf(p.action));
 
     case "projects.create":
       return mutate(async () =>
@@ -798,6 +810,29 @@ function scheduleState() {
 /** Settings → Usage's range; the last 7 days unless it's one of the others. */
 function usageRange(v: unknown): UsageRange {
   return v === "day" || v === "month" || v === "quarter" || v === "all" ? v : "week";
+}
+
+/** A pull request action from the app, checked field by field. */
+function prActionOf(v: unknown): TaskPrAction {
+  const a = (v && typeof v === "object" ? v : {}) as Record<string, unknown>;
+  switch (a.kind) {
+    case "ready":
+    case "draft":
+    case "rerun":
+    case "updateBranch":
+    case "cancelAutoMerge":
+    case "close":
+    case "reopen":
+      return { kind: a.kind };
+    case "comment":
+      return { kind: "comment", body: typeof a.body === "string" ? a.body : "" };
+    case "reviewers":
+      return { kind: "reviewers", reviewers: Array.isArray(a.reviewers) ? a.reviewers.filter((r): r is string => typeof r === "string") : [] };
+    case "merge":
+      return { kind: "merge", method: a.method === "merge" || a.method === "rebase" ? a.method : "squash", auto: a.auto === true };
+    default:
+      throw new Error("Unknown pull request action");
+  }
 }
 
 function str(params: Record<string, unknown>, key: string): string {

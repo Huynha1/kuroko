@@ -1814,6 +1814,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   }}
                   onError={onError}
                   chatNeedsYou={taskChats.some((c) => unread.has(c.id) || c.status === "needs_approval")}
+                  hasPullRequest={!!shipStatus?.repos.some((r) => r.pr)}
+                  onPullRequestChanged={() => void refreshShip()}
                 />
               </div>
             </LinkOpenerContext.Provider>

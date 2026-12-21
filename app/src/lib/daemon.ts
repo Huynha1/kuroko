@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, ContextUsage, JiraComment, JiraIssue, JiraIssueDetail, JiraMoves, JiraSprintView, JiraStatus, JiraTransitions, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, MyPullRequests, TaskPrAction, TaskPullRequests, ShipStatus, IncomingCommits, ContextUsage, JiraComment, JiraIssue, JiraIssueDetail, JiraMoves, JiraSprintView, JiraStatus, JiraTransitions, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -67,6 +67,9 @@ export const daemon = {
   repoInfo: (repoId: string) => request<RepoInfo>("repos.info", { repoId }),
   /** Your open pull requests in the repo, and ones merged this week (read with gh). */
   repoPullRequests: (repoId: string) => request<RepoPullRequests>("repos.pullRequests", { repoId }),
+  myPullRequests: () => request<MyPullRequests>("github.myPullRequests"),
+  taskPullRequests: (taskId: string) => request<TaskPullRequests>("tasks.pullRequests", { taskId }),
+  taskPullRequestAction: (taskId: string, repoId: string, number: number, action: TaskPrAction) => request<void>("tasks.pullRequestAction", { taskId, repoId, number, action }),
   createProject: (title: string, description: string, defaultRepoIds: string[]) =>
     request<Project>("projects.create", { title, description, defaultRepoIds }),
   updateProject: (projectId: string, changes: { title?: string; defaultRepoIds?: string[]; branchTemplate?: string }) =>

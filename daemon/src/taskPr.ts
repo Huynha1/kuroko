@@ -1,0 +1,179 @@
+// The Pull request tab in a task's side panel: each repo's pull request for the task's branch, in
+// full (description, checks, reviews, comments), and what you can do to it (ready / draft, comment,
+// ask for reviewers, re-run failed checks, update the branch, merge, close / reopen). All through `gh`,
+// read when the tab opens or something changes; nothing in the background.
+
+import * as db from "./db.ts";
+import { failure, gh, ghState } from "./ship.ts";
+import type { GhState, Task, TaskPr, TaskPrAction, TaskPrCheck } from "./protocol.ts";
+
+const FIELDS =
+  "number,url,title,body,state,isDraft,baseRefName,headRefName,mergeable,mergeStateStatus,reviewDecision,author,statusCheckRollup,reviews,comments,additions,deletions,changedFiles,reviewRequests,autoMergeRequest,createdAt";
+
+function requireTask(taskId: string): Task {
+  const task = db.getTask(taskId);
+  if (!task) throw new Error("Task not found");
+  return task;
+}
+
+function repoPath(repoId: string): string {
+  const repo = db.getRepo(repoId);
+  if (!repo) throw new Error("Repo not found");
+  return repo.repoPath;
+}
+
+const str = (v: unknown): string => (typeof v === "string" ? v : "");
+const loginOf = (v: unknown): string => str((v as { login?: unknown } | null)?.login);
+
+/** One check of the rollup: a check run (status, conclusion) or a commit status (state). */
+function checkOf(c: Record<string, unknown>): TaskPrCheck {
+  const raw = (str(c.state) || (str(c.status) === "COMPLETED" ? str(c.conclusion) : "PENDING") || "PENDING").toUpperCase();
+  const state: TaskPrCheck["state"] = ["SUCCESS", "NEUTRAL"].includes(raw)
+    ? "pass"
+    : raw === "SKIPPED"
+      ? "skipped"
+      : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"].includes(raw)
+        ? "fail"
+        : "pending";
+  const url = str(c.detailsUrl) || str(c.targetUrl) || null;
+  return { name: str(c.name) || str(c.context) || "Check", workflow: str(c.workflowName) || null, state, url };
+}
+
+/** GitHub Actions run ids of the failed checks (from their links), to re-run them. */
+export function failedRunIds(checks: TaskPrCheck[]): string[] {
+  return [...new Set(checks.flatMap((c) => (c.state === "fail" && c.url ? [c.url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? ""] : [])).filter(Boolean))];
+}
+
+export function parsePr(repoId: string, repoName: string, raw: Record<string, unknown>, inline: unknown[]): TaskPr {
+  const state = str(raw.state);
+  const checks = (Array.isArray(raw.statusCheckRollup) ? raw.statusCheckRollup : []).map((c) => checkOf(c as Record<string, unknown>));
+  return {
+    repoId,
+    repoName,
+    number: Number(raw.number),
+    url: str(raw.url),
+    title: str(raw.title),
+    body: str(raw.body),
+    state: state === "MERGED" ? "merged" : state === "CLOSED" ? "closed" : raw.isDraft ? "draft" : "open",
+    author: loginOf(raw.author),
+    base: str(raw.baseRefName),
+    branch: str(raw.headRefName),
+    createdAt: str(raw.createdAt),
+    additions: Number(raw.additions) || 0,
+    deletions: Number(raw.deletions) || 0,
+    changedFiles: Number(raw.changedFiles) || 0,
+    review: raw.reviewDecision === "APPROVED" ? "approved" : raw.reviewDecision === "CHANGES_REQUESTED" ? "changes" : raw.reviewDecision === "REVIEW_REQUIRED" ? "waiting" : null,
+    mergeable: raw.mergeable === "MERGEABLE" ? "yes" : raw.mergeable === "CONFLICTING" ? "conflicts" : "unknown",
+    behind: raw.mergeStateStatus === "BEHIND",
+    autoMerge: !!raw.autoMergeRequest,
+    checks,
+    reviewRequests: (Array.isArray(raw.reviewRequests) ? raw.reviewRequests : []).map((r) => loginOf(r) || str((r as { name?: unknown }).name)).filter(Boolean),
+    reviews: (Array.isArray(raw.reviews) ? raw.reviews : [])
+      .map((r) => r as Record<string, unknown>)
+      .filter((r) => r.state !== "PENDING")
+      .map((r) => ({ author: loginOf(r.author), state: str(r.state), body: str(r.body), at: str(r.submittedAt) })),
+    comments: [
+      ...(Array.isArray(raw.comments) ? raw.comments : []).map((c) => c as Record<string, unknown>).map((c) => ({ author: loginOf(c.author), body: str(c.body), at: str(c.createdAt), path: null, line: null, url: str(c.url) || null })),
+      ...inline.map((c) => c as Record<string, unknown>).map((c) => ({
+        author: loginOf(c.user),
+        body: str(c.body),
+        at: str(c.created_at),
+        path: str(c.path) || null,
+        line: typeof c.line === "number" ? c.line : typeof c.original_line === "number" ? c.original_line : null,
+        url: str(c.html_url) || null,
+      })),
+    ].sort((a, b) => a.at.localeCompare(b.at)),
+  };
+}
+
+/** The pull request a repo has for the task: the newest branch's first. */
+async function findPr(cwd: string, task: Task): Promise<number | null> {
+  const branches = [task.branch, ...task.branches.filter((b) => b !== task.branch)].filter(Boolean);
+  for (const b of branches) {
+    const list = JSON.parse(await gh(cwd, "pr", "list", "--head", b, "--state", "all", "--limit", "1", "--json", "number")) as { number: number }[];
+    if (list[0]) return list[0].number;
+  }
+  return null;
+}
+
+export async function taskPullRequests(taskId: string): Promise<{ gh: GhState; prs: TaskPr[] }> {
+  const task = requireTask(taskId);
+  const state = await ghState();
+  if (state !== "ready") return { gh: state, prs: [] };
+  const prs = await Promise.all(
+    task.repos.map(async (r): Promise<TaskPr | null> => {
+      const repo = db.getRepo(r.repoId);
+      if (!repo) return null;
+      try {
+        const n = await findPr(repo.repoPath, task);
+        if (n === null) return null;
+        const [view, inline] = await Promise.all([
+          gh(repo.repoPath, "pr", "view", String(n), "--json", FIELDS),
+          gh(repo.repoPath, "api", `repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`).catch(() => "[]"),
+        ]);
+        const comments = JSON.parse(inline) as unknown;
+        return parsePr(repo.id, repo.name, JSON.parse(view) as Record<string, unknown>, Array.isArray(comments) ? comments : []);
+      } catch (e) {
+        console.log(`[prs] couldn't read the task's pull request in a repo: ${failure(e).slice(0, 200)}`);
+        return null;
+      }
+    }),
+  );
+  return { gh: state, prs: prs.filter((p): p is TaskPr => !!p) };
+}
+
+/** Does one thing to a task's pull request. Merging and closing are confirmed in the app first. */
+export async function taskPrAction(taskId: string, repoId: string, number: number, action: TaskPrAction): Promise<void> {
+  const task = requireTask(taskId);
+  if (!task.repos.some((r) => r.repoId === repoId)) throw new Error("That repo isn't part of this task.");
+  if (!Number.isInteger(number) || number <= 0) throw new Error("No pull request number.");
+  const cwd = repoPath(repoId);
+  const n = String(number);
+  try {
+    switch (action.kind) {
+      case "ready":
+        await gh(cwd, "pr", "ready", n);
+        break;
+      case "draft":
+        await gh(cwd, "pr", "ready", n, "--undo");
+        break;
+      case "comment": {
+        const body = action.body.trim();
+        if (!body) throw new Error("The comment is empty.");
+        await gh(cwd, "pr", "comment", n, "--body", body);
+        break;
+      }
+      case "reviewers": {
+        const who = action.reviewers.map((r) => r.trim().replace(/^@/, "")).filter((r) => /^[\w.-]+(\/[\w.-]+)?$/.test(r));
+        if (!who.length) throw new Error("Give a GitHub username (or org/team).");
+        await gh(cwd, "pr", "edit", n, "--add-reviewer", who.join(","));
+        break;
+      }
+      case "rerun": {
+        const view = JSON.parse(await gh(cwd, "pr", "view", n, "--json", "statusCheckRollup")) as { statusCheckRollup?: Record<string, unknown>[] };
+        const ids = failedRunIds((view.statusCheckRollup ?? []).map(checkOf));
+        if (!ids.length) throw new Error("No failed GitHub Actions runs to re-run (other checks re-run from their own site).");
+        for (const id of ids) await gh(cwd, "run", "rerun", id, "--failed");
+        break;
+      }
+      case "updateBranch":
+        await gh(cwd, "pr", "update-branch", n);
+        break;
+      case "merge":
+        await gh(cwd, "pr", "merge", n, `--${action.method}`, ...(action.auto ? ["--auto"] : []));
+        break;
+      case "cancelAutoMerge":
+        await gh(cwd, "pr", "merge", n, "--disable-auto");
+        break;
+      case "close":
+        await gh(cwd, "pr", "close", n);
+        break;
+      case "reopen":
+        await gh(cwd, "pr", "reopen", n);
+        break;
+    }
+  } catch (e) {
+    throw new Error(failure(e));
+  }
+  console.log(`[prs] ${action.kind} on a task's pull request: done`);
+}

@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 68;
+export const PROTOCOL_VERSION = 69;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -512,6 +512,85 @@ export interface RepoPullRequest {
 export interface RepoPullRequests {
   gh: GhState;
   prs: RepoPullRequest[];
+}
+
+/** The Pull request tab: a task's pull request in one repo, in full. */
+export interface TaskPrCheck {
+  name: string;
+  workflow: string | null;
+  state: "pass" | "fail" | "pending" | "skipped";
+  /** Its log or page (null: none). */
+  url: string | null;
+}
+
+export interface TaskPrComment {
+  author: string;
+  body: string;
+  at: string;
+  /** A review comment on a line of a file (null: on the conversation). */
+  path: string | null;
+  line: number | null;
+  url: string | null;
+}
+
+export interface TaskPr {
+  repoId: string;
+  repoName: string;
+  number: number;
+  url: string;
+  title: string;
+  body: string;
+  state: "open" | "draft" | "merged" | "closed";
+  author: string;
+  base: string;
+  branch: string;
+  createdAt: string;
+  additions: number;
+  deletions: number;
+  changedFiles: number;
+  review: "approved" | "changes" | "waiting" | null;
+  mergeable: "yes" | "conflicts" | "unknown";
+  /** Its base branch has moved on (and the repo wants it up to date). */
+  behind: boolean;
+  autoMerge: boolean;
+  checks: TaskPrCheck[];
+  /** Asked for, no review yet. */
+  reviewRequests: string[];
+  reviews: { author: string; state: string; body: string; at: string }[];
+  comments: TaskPrComment[];
+}
+
+export interface TaskPullRequests {
+  gh: GhState;
+  prs: TaskPr[];
+}
+
+export type TaskPrAction =
+  | { kind: "ready" }
+  | { kind: "draft" }
+  | { kind: "comment"; body: string }
+  | { kind: "reviewers"; reviewers: string[] }
+  | { kind: "rerun" }
+  | { kind: "updateBranch" }
+  | { kind: "merge"; method: "squash" | "merge" | "rebase"; auto: boolean }
+  | { kind: "cancelAutoMerge" }
+  | { kind: "close" }
+  | { kind: "reopen" };
+
+/** The Pull requests page: one of yours, or one you're involved in, on any repo. */
+export interface MyPullRequest extends RepoPullRequest {
+  /** owner/name on GitHub. */
+  repo: string;
+  /** Who opened it (their GitHub login). */
+  author: string;
+  updatedAt: string;
+  /** review: waiting on your review; mine: yours, open; involved: others' you've reviewed, commented on or been mentioned in; merged: yours, this week. */
+  group: "review" | "mine" | "involved" | "merged";
+}
+
+export interface MyPullRequests {
+  gh: GhState;
+  prs: MyPullRequest[];
 }
 
 /** Settings → About: the Claude Code chats run (yours when it's at least as new as Kuroko's own). */

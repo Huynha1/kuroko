@@ -17,7 +17,7 @@ async function git(cwd: string, ...args: string[]): Promise<string> {
 }
 
 /** The first useful line of a failed command (git's and gh's own words). */
-function failure(err: unknown): string {
+export function failure(err: unknown): string {
   const e = err as { stderr?: string; stdout?: string; message?: string };
   const text = `${e.stderr ?? ""}\n${e.stdout ?? ""}`.trim() || e.message || String(err);
   const lines = text.split("\n").map((l) => l.trim()).filter((l) => l && !/^hint:/.test(l));

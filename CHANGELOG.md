@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.57 (2026-12-21)
+
+- New Pull request tab in a task's side panel (offered in + once the task's branch has one): the description, every check (a failed one opens its log), reviewers and their verdicts, and the conversation with line comments. From it: mark ready for review or back to draft, merge (squash, merge commit or rebase, or merge when ready), cancel auto-merge, update the branch, re-run failed checks, request reviewers, comment, close (confirmed first) or reopen.
+
+- New Pull requests page, next to Issues in the sidebar: your pull requests on GitHub across every repo, read through `gh`. Groups: waiting on your review, yours, others' you're involved in, and yours merged this week. Each shows its review and checks, opens on GitHub, and links to its task (by branch) and its Jira ticket (a key in the title or branch).
+
+- Sprint view: when Jira's answer doesn't carry the Sprint field Kuroko expected, it now asks for every field and finds the Sprint field by its value, so sites where the field has a different id (or Atlassian sends sprints in a shorter form) find their active sprint.
+
 ## v0.1.56 (2026-12-21)
 
 - Issues has a Status filter beside the search box, in Mine and in Sprint: tick the statuses to show (In Progress, In Review, To Do…), with how many tickets each has. Each view remembers its own.

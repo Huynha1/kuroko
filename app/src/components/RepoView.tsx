@@ -174,7 +174,7 @@ export function RepoView({ repo, tasks, onOpenTask, onNewTask, onRemoved, onErro
 }
 
 /** What a pull request is waiting on, in a word or two, with its colour. */
-function prParts(pr: RepoPullRequest): { label: string; className: string; icon: typeof Check }[] {
+export function prParts(pr: RepoPullRequest): { label: string; className: string; icon: typeof Check }[] {
   if (pr.state === "merged") return [{ label: "Merged", className: "text-violet-400", icon: GitMerge }];
   const parts: { label: string; className: string; icon: typeof Check }[] = [];
   if (pr.state === "draft") parts.push({ label: "Draft", className: "text-muted-foreground", icon: GitPullRequestDraft });

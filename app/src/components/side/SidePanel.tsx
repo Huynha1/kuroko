@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Bot, ChevronDown, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowDownToLine, Bot, ChevronDown, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, GitPullRequest, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { withoutSiteName } from "@/lib/pageTitle";
@@ -27,6 +27,7 @@ import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { TicketIcon } from "@/components/JiraIcon";
 import { TicketTab } from "@/components/IssuesView";
+import { PullRequestTab } from "@/components/side/PullRequestTab";
 import { VaultView } from "@/components/side/VaultView";
 import { ranTip, setVisibleTerminals, useTerminalRan } from "@/lib/terminalActivity";
 
@@ -39,6 +40,7 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
   { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
   { kind: "vault", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Plus, hint: "Your Obsidian vault's notes, read-only" },
   { kind: "ticket", label: "Ticket", icon: TicketIcon as unknown as typeof Plus, hint: "The task's Jira ticket: read it, comment, change its status" },
+  { kind: "pr", label: "Pull request", icon: GitPullRequest, hint: "The task's pull request: checks, reviews, comments; merge, draft, re-run" },
   { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
   { kind: "previous", label: "Previous chats", icon: History, hint: "This task's earlier chats: read one, or switch back to it" },
 ];
@@ -55,8 +57,10 @@ const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? (k
 let hasPrevious = false;
 /** Whether the open task has a Jira ticket (set the same way): Ticket is offered only then. */
 let hasTicket = false;
+/** Whether the task's branch has a pull request (set the same way): Pull request is offered only then. */
+let hasPr = false;
 /** What the + menu and the empty panel offer: Previous chats only once there are some. */
-const visibleItems = () => SIDE_ITEMS.filter((i) => (i.kind !== "previous" || hasPrevious) && (i.kind !== "ticket" || hasTicket));
+const visibleItems = () => SIDE_ITEMS.filter((i) => (i.kind !== "previous" || hasPrevious) && (i.kind !== "ticket" || hasTicket) && (i.kind !== "pr" || hasPr));
 
 /** A tab's name: side chats and terminals numbered from the second, a browser by its page. */
 function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = []): string {
@@ -72,6 +76,7 @@ function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = [
   if (tab.kind === "file") return tab.title || tab.file?.split("#")[0].split("/").pop() || "File";
   if (tab.kind === "vault") return tab.title || "Obsidian";
   if (tab.kind === "ticket") return task.ticketKey ?? "Ticket";
+  if (tab.kind === "pr") return "Pull request";
   return item.label;
 }
 
@@ -90,6 +95,7 @@ function tabWhere(tab: SideTab): string | null {
   if (tab.kind === "chat") return "Side chat (not saved)";
   if (tab.kind === "past") return "Previous chat";
   if (tab.kind === "ticket") return "Jira ticket";
+  if (tab.kind === "pr") return "GitHub pull request";
   return null;
 }
 
@@ -114,6 +120,8 @@ export function SidePanel({
   onPageFocus,
   onError,
   chatNeedsYou,
+  hasPullRequest = false,
+  onPullRequestChanged,
 }: {
   task: Task;
   chats: Chat[];
@@ -140,6 +148,10 @@ export function SidePanel({
   onError: (message: string) => void;
   /** Full screen hides the task's chats: one of them finished or waits on you. */
   chatNeedsYou: boolean;
+  /** The task's branch has a pull request (the + menu offers Pull request only then). */
+  hasPullRequest?: boolean;
+  /** Something was done to it from the tab: the header reads it again. */
+  onPullRequestChanged?: () => void;
 }) {
   const panel = usePanel(task.id);
   // The side panel's terminal on screen: a command Claude runs there needs no dot.
@@ -150,6 +162,7 @@ export function SidePanel({
   }, [shownSession]);
   hasPrevious = previousCount > 0;
   hasTicket = !!task.ticketKey;
+  hasPr = hasPullRequest;
   // ⌘F in a side chat, Changes, Files, Notes, Agents or a previous chat: find in the tab
   // showing (terminals and browsers here have their own find).
   const [findOpen, closeFind, findNonce] = useFindRequest(`side:${task.id}`);
@@ -351,6 +364,8 @@ export function SidePanel({
                   ) : (
                     <p className="p-6 text-center text-sm text-muted-foreground">This task has no Jira ticket now.</p>
                   )
+                ) : t.kind === "pr" ? (
+                  <PullRequestTab taskId={task.id} active={t.id === panel.active} onChanged={onPullRequestChanged} />
                 ) : t.kind === "agents" ? (
                   <AgentsView task={task} chats={chats} approvals={approvals} active={t.id === panel.active} />
                 ) : (

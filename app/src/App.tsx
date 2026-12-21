@@ -19,6 +19,7 @@ import { RemoveTaskDialog } from "@/components/RemoveTaskDialog";
 import { CompleteTaskDialog } from "@/components/CompleteTaskDialog";
 import { UpdateNotice } from "@/components/UpdateNotice";
 import { IssuesView } from "@/components/IssuesView";
+import { PullRequestsView } from "@/components/PullRequestsView";
 import { useOrderedProjects } from "@/lib/projectOrder";
 import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
@@ -99,22 +100,25 @@ export default function App() {
   }, [selection]);
   const [projectFilter, setProjectFilter] = useState<ProjectFilter>(loadFilter);
   const [newTask, setNewTask] = useState<{ projectId?: string | null; repoIds?: string[]; ticket?: JiraIssueDetail } | null>(null);
-  // The Issues page (Jira) in place of the open task; choosing anything in the sidebar leaves it.
-  // Remembered across reloads, like the open task.
-  const [issuesOpen, setIssuesOpen] = useState(() => {
+  // The Issues page (Jira) or the Pull requests page (GitHub) in place of the open task; choosing
+  // anything in the sidebar leaves it. Remembered across reloads, like the open task.
+  const [page, setPage] = useState<"issues" | "prs" | null>(() => {
     try {
-      return localStorage.getItem(ISSUES_KEY) === "1";
+      const v = localStorage.getItem(ISSUES_KEY);
+      return v === "1" ? "issues" : v === "prs" ? "prs" : null;
     } catch {
-      return false;
+      return null;
     }
   });
   useEffect(() => {
     try {
-      localStorage.setItem(ISSUES_KEY, issuesOpen ? "1" : "0");
+      localStorage.setItem(ISSUES_KEY, page === "issues" ? "1" : page === "prs" ? "prs" : "0");
     } catch {
       // only remembered until the next reload
     }
-  }, [issuesOpen]);
+  }, [page]);
+  const issuesOpen = page === "issues";
+  const setIssuesOpen = (open: boolean) => setPage(open ? "issues" : null);
   const select = (s: Selection) => {
     setIssuesOpen(false);
     setSelection(s);
@@ -385,6 +389,7 @@ export default function App() {
                 onSearch={openSearch}
                 onSettings={openSettings}
                 onIssues={() => setIssuesOpen(true)}
+                onPullRequests={() => setPage("prs")}
               />
             ) : (
             <Sidebar
@@ -401,10 +406,12 @@ export default function App() {
               onNewProject={() => setNewProjectOpen(true)}
               connection={connection}
               connectionError={connectionError}
-              selection={issuesOpen ? null : selection}
+              selection={page ? null : selection}
               onSelect={select}
               issuesOpen={issuesOpen}
               onOpenIssues={() => setIssuesOpen(true)}
+              prsOpen={page === "prs"}
+              onOpenPullRequests={() => setPage("prs")}
               onNewTask={() => openNewTask()}
               onNewTaskWithRepo={(repoId) => openNewTask(repoId)}
               onNewTaskInProject={(projectId) => openNewTask(undefined, projectId)}
@@ -426,6 +433,8 @@ export default function App() {
                     onOpenTask={(id) => select({ kind: "task", id })}
                     onStartTask={(ticket) => setNewTask({ projectId: null, ticket })}
                   />
+                ) : page === "prs" ? (
+                  <PullRequestsView tasks={tasks} onOpenTask={(id) => select({ kind: "task", id })} />
                 ) : task ? (
                   <TaskWorkspace
                     task={task}

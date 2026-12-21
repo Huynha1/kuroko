@@ -515,6 +515,14 @@ export async function myIssues(): Promise<JiraIssue[]> {
 /** The Sprint field's id (a custom field: its id differs between sites), per site. */
 const sprintFields = new Map<string, string>();
 
+/** The Sprint field's id among a ticket's fields, known by its value: a list of sprints. */
+function sprintFieldIn(fields: Record<string, unknown>): string | null {
+  const isSprint = (x: unknown) =>
+    (typeof x === "string" && /Sprint@.*\bstate=/.test(x)) ||
+    (!!x && typeof x === "object" && "state" in x && "id" in x && /^(active|closed|future)$/i.test(String((x as Record<string, unknown>).state)));
+  return Object.keys(fields).find((k) => Array.isArray(fields[k]) && (fields[k] as unknown[]).length > 0 && (fields[k] as unknown[]).every(isSprint)) ?? null;
+}
+
 async function sprintField(o: Ops): Promise<string | null> {
   const known = sprintFields.get(o.site);
   if (known) return known;
@@ -532,15 +540,7 @@ async function sprintField(o: Ops): Promise<string | null> {
   let how = "by name";
   // ...or by its value: a list of sprints ({ id, name, state, boardId }).
   if (!id) {
-    const fields = obj(raw.fields);
-    id = Object.keys(fields).find((k) => {
-      const v = fields[k];
-      return (
-        Array.isArray(v) &&
-        v.length > 0 &&
-        v.every((x) => (x && typeof x === "object" && "state" in x && ("boardId" in x || "goal" in x || "startDate" in x)) || (typeof x === "string" && /Sprint@.*\bstate=/.test(x)))
-      );
-    }) ?? null;
+    id = sprintFieldIn(obj(raw.fields));
     how = "by its value";
   }
   // ...or where Jira Cloud nearly always keeps it.
@@ -570,9 +570,28 @@ async function sprintsIn(o: Ops, field: string, jql: string): Promise<JiraSprint
   const r = obj(raw);
   if (!Array.isArray(r.issues)) console.log(`[jira] sprint search answered with no list of tickets: ${atlassian.shapeOf(raw)}`);
   const count = new Map<number, { sprint: JiraSprint; n: number }>();
-  const list = Array.isArray(r.issues) ? r.issues : [];
-  const withField = list.filter((i) => Array.isArray(obj(obj(i).fields)[field])).length;
+  let list = Array.isArray(r.issues) ? r.issues : [];
+  let withField = list.filter((i) => Array.isArray(obj(obj(i).fields)[field])).length;
   console.log(`[jira] sprint search: ${list.length} ticket(s), ${withField} with the sprint field`);
+  if (list.length && !withField) {
+    // The field guessed (or found) isn't the one: ask for every field and spot the Sprint field by its value.
+    const wide = obj(await o.search(jql, ["*navigable"], 20));
+    const wideList = Array.isArray(wide.issues) ? wide.issues : [];
+    const found = wideList.map((i) => sprintFieldIn(obj(obj(i).fields))).find((f) => f) ?? null;
+    const f0 = obj(obj(wideList[0]).fields);
+    const lists = Object.keys(f0).filter((k) => Array.isArray(f0[k]) && (f0[k] as unknown[]).length);
+    console.log(
+      `[jira] sprint field ${found ? "found by its value in a wider search" : "still not found"}: ${wideList.length} ticket(s), ${Object.keys(f0).length} field(s) each; lists: ${lists.map((k) => `${k} (${atlassian.shapeOf(f0[k])})`).join("; ") || "none"}`,
+    );
+    if (found && found !== field) {
+      sprintFields.set(o.site, found);
+      field = found;
+      const again = obj(await o.search(jql, [field], 100));
+      list = Array.isArray(again.issues) ? again.issues : [];
+      withField = list.filter((i) => Array.isArray(obj(obj(i).fields)[field])).length;
+      console.log(`[jira] sprint search again: ${list.length} ticket(s), ${withField} with the sprint field`);
+    }
+  }
   for (const i of list) {
     for (const s of activeSprints(obj(obj(i).fields)[field])) {
       const had = count.get(s.id);
@@ -593,7 +612,7 @@ export async function sprint(sprintId?: number): Promise<JiraSprintView> {
     // Nothing of yours in a sprint: the active sprints of the projects you have tickets in.
     const mine = obj(await o.search("assignee = currentUser() ORDER BY updated DESC", ["project"], 50));
     const projects = [...new Set((Array.isArray(mine.issues) ? mine.issues : []).flatMap((i) => strOf(obj(obj(obj(i).fields).project).key) ?? []))].slice(0, 10);
-    if (projects.length) sprints = await sprintsIn(o, field, `project in (${projects.map((p) => `"${p}"`).join(", ")}) AND sprint in openSprints()`);
+    if (projects.length) sprints = await sprintsIn(o, sprintFields.get(o.site) ?? field, `project in (${projects.map((p) => `"${p}"`).join(", ")}) AND sprint in openSprints()`);
     console.log(`[jira] sprint view: ${sprints.length} active sprint(s) in your ${projects.length} project(s)`);
   }
   const chosen = sprints.find((s) => s.id === sprintId) ?? sprints[0] ?? null;

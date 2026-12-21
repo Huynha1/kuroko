@@ -1206,6 +1206,71 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return { using: "yours", yours: { version: "2.1.338", path: "/Users/you/.local/bin/claude" }, bundled: "2.1.335", latest: "2.1.340" };
     case "claude.update":
       return new Promise((r) => setTimeout(() => r({ message: "Successfully updated from 2.1.338 to version 2.1.340", info: { using: "yours", yours: { version: "2.1.340", path: "/Users/you/.local/bin/claude" }, bundled: "2.1.335", latest: "2.1.340" } }), 1500));
+    case "tasks.pullRequests": {
+      // Sample: the task's pull request with a failing check, a review asking for changes and a line comment.
+      const t = tasks.find((x) => x.id === p.taskId);
+      const r = t?.repos[0];
+      if (!t || !r) return { gh: "ready", prs: [] };
+      const at = (h: number) => new Date(Date.now() - h * 3_600_000).toISOString();
+      return {
+        gh: "ready",
+        prs: [
+          {
+            repoId: r.repoId,
+            repoName: repos.find((x) => x.id === r.repoId)?.name ?? "web-app",
+            number: 142,
+            url: "https://github.com/example/web-app/pull/142",
+            title: t.title,
+            body: "## What\n\nFixes the checkout total when a discount and a gift card are both used.\n\n## Testing\n\n- [x] Unit tests\n- [ ] Tried it on staging",
+            state: "open",
+            author: "you",
+            base: "main",
+            branch: t.branch || "fix-total",
+            createdAt: at(30),
+            additions: 184,
+            deletions: 37,
+            changedFiles: 6,
+            review: "changes",
+            mergeable: "yes",
+            behind: true,
+            autoMerge: false,
+            checks: [
+              { name: "test", workflow: "CI", state: "fail", url: "https://github.com/example/web-app/actions/runs/1/job/2" },
+              { name: "lint", workflow: "CI", state: "pass", url: "https://github.com/example/web-app/actions/runs/1/job/3" },
+              { name: "build", workflow: "CI", state: "pass", url: "https://github.com/example/web-app/actions/runs/1/job/4" },
+              { name: "preview", workflow: "Deploy", state: "pending", url: null },
+            ],
+            reviewRequests: ["jo-r"],
+            reviews: [{ author: "sam-k", state: "CHANGES_REQUESTED", body: "Nearly there: one case left (see the line comment).", at: at(5) }],
+            comments: [
+              { author: "sam-k", body: "This rounds before the gift card is taken off; it should round after.", at: at(5.1), path: "src/checkout/total.ts", line: 48, url: "https://github.com/example/web-app/pull/142#discussion_r1" },
+              { author: "you", body: "Good catch, fixing.", at: at(4), path: null, line: null, url: null },
+            ],
+          },
+        ],
+      };
+    }
+    case "tasks.pullRequestAction":
+      return undefined;
+    case "github.myPullRequests": {
+      // Sample: two waiting on your review, yours (one from a task's branch), one you commented on, one merged.
+      const day = 86_400_000;
+      const ago = (d: number) => new Date(Date.now() - d * day).toISOString();
+      const t = tasks.find((x) => x.branch);
+      const pr = (repo: string, number: number, rest: Record<string, unknown>) => ({ url: `https://github.com/${repo}/pull/${number}`, number, repo, branch: "", state: "open", review: null, checks: null, mergedAt: null, author: "you", updatedAt: ago(0.1), ...rest });
+      return {
+        gh: "ready",
+        prs: [
+          pr("example/payments", 512, { title: "PAY-447 Retry failed refunds with backoff", branch: "pay-447-refund-retry", author: "sam-k", review: "waiting", checks: "pass", group: "review", updatedAt: ago(0.05) }),
+          pr("example/web-app", 148, { title: "Move the settings page to the new layout", branch: "settings-layout", author: "jo-r", review: "waiting", checks: "pending", group: "review", updatedAt: ago(1) }),
+          pr("example/web-app", 142, { title: t?.title ?? "Fix the checkout total", branch: t?.branch ?? "fix-total", review: "changes", checks: "pass", group: "mine", updatedAt: ago(0.2) }),
+          pr("example/payments", 509, { title: "PAY-431 Show card fees before paying", branch: "pay-431-card-fees", review: "approved", checks: "fail", group: "mine", updatedAt: ago(2) }),
+          pr("example/web-app", 141, { title: "Bump the payments SDK", branch: "chore/bump-payments", state: "draft", group: "mine", updatedAt: ago(3) }),
+          pr("example/platform", 77, { title: "Cache the feature flags per region", branch: "flags-cache", author: "alex-m", review: "approved", checks: "pass", group: "involved", updatedAt: ago(1.5) }),
+          pr("example/web-app", 137, { title: "Tidy the order emails", branch: "order-emails", state: "merged", mergedAt: ago(2), group: "merged", updatedAt: ago(2) }),
+        ],
+      };
+    }
     case "repos.pullRequests": {
       // Sample: the first two tasks on the repo have pull requests, plus two opened by hand.
       const on = tasks.filter((t) => t.repos.some((r) => r.repoId === p.repoId) && t.branch);

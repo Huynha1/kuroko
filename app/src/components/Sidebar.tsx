@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { JiraIcon } from "@/components/JiraIcon";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, GitPullRequest, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -58,6 +58,8 @@ interface Props {
   /** The Issues page (Jira): open now, and how to open it. */
   issuesOpen?: boolean;
   onOpenIssues?: () => void;
+  prsOpen?: boolean;
+  onOpenPullRequests?: () => void;
   onError: (message: string) => void;
   /** Task ids whose title is being generated (shown shimmering). */
   naming?: string[];
@@ -88,6 +90,8 @@ export function Sidebar({
   onOpenSettings,
   issuesOpen,
   onOpenIssues,
+  prsOpen,
+  onOpenPullRequests,
   onError,
   naming = [],
   chats = [],
@@ -894,6 +898,20 @@ export function Sidebar({
             <JiraIcon className="size-4" />
           </button>
         )}
+        {/* Your pull requests on GitHub, across repos, and those waiting on your review. */}
+        {onOpenPullRequests && (
+          <button
+            onClick={onOpenPullRequests}
+            title="Pull requests: yours on GitHub, and those waiting on your review"
+            aria-label="Pull requests"
+            className={cn(
+              "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+              prsOpen && "bg-sidebar-accent text-foreground",
+            )}
+          >
+            <GitPullRequest className="size-4" />
+          </button>
+        )}
         {/* Which gateway Claude Code goes through, and a menu to switch (with gateways set up). */}
         <GatewaySwitcher />
         <span className="flex-1" />
@@ -978,6 +996,7 @@ export function SidebarRail({
   onSearch,
   onSettings,
   onIssues,
+  onPullRequests,
 }: {
   connection: Connection;
   onExpand: () => void;
@@ -987,6 +1006,7 @@ export function SidebarRail({
   onSettings: () => void;
   /** The Issues page (shown once Jira is connected). */
   onIssues?: () => void;
+  onPullRequests?: () => void;
 }) {
   return (
     <div className="flex h-full flex-col items-center gap-1 bg-sidebar py-2 text-sidebar-foreground duration-200 animate-in fade-in-0">
@@ -1007,6 +1027,11 @@ export function SidebarRail({
       {onIssues && (
         <RailButton title="Issues: your Jira tickets" onClick={onIssues}>
           <JiraIcon className="size-4" />
+        </RailButton>
+      )}
+      {onPullRequests && (
+        <RailButton title="Pull requests" onClick={onPullRequests}>
+          <GitPullRequest className="size-4" />
         </RailButton>
       )}
       <RailButton title="Usage" onClick={openUsage}>

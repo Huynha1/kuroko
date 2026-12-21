@@ -1,0 +1,205 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, RefreshCw, Search, SquareTerminal } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { ScrollArea } from "@/components/ui/scroll-area";
+import { prParts } from "@/components/RepoView";
+import { TicketIcon } from "@/components/JiraIcon";
+import { daemon, errorText } from "@/lib/daemon";
+import { useJiraStatus } from "@/lib/jira";
+import { openExternally } from "@/lib/links";
+import { cn } from "@/lib/utils";
+import type { GhState, MyPullRequest, Task } from "@/types";
+
+// Your pull requests on GitHub, across every repo: what's waiting on your review, yours, others'
+// you're involved in, and yours merged this week. Read through `gh` when the page opens.
+
+const GROUPS: { id: MyPullRequest["group"]; title: string }[] = [
+  { id: "review", title: "Waiting on your review" },
+  { id: "mine", title: "Yours" },
+  { id: "involved", title: "You're involved in" },
+  { id: "merged", title: "Merged this week" },
+];
+
+/** Kept between visits, so the page shows at once and refreshes behind. */
+let cached: { gh: GhState; prs: MyPullRequest[] } | null = null;
+
+/** A Jira key in the title or branch ("PAY-431 Fix…", "pay-431-fix-…"). */
+function ticketKeyOf(pr: MyPullRequest): string | null {
+  const m = pr.title.match(/\b([A-Z][A-Z0-9]+-\d+)\b/) ?? pr.branch.match(/(?:^|[/_-])([a-z][a-z0-9]+-\d+)(?=$|[/_-])/i);
+  return m ? m[1].toUpperCase() : null;
+}
+
+function ago(iso: string): string {
+  const ms = Date.now() - Date.parse(iso);
+  if (!Number.isFinite(ms)) return "";
+  const min = Math.round(ms / 60_000);
+  if (min < 60) return `${Math.max(min, 1)}m`;
+  const h = Math.round(min / 60);
+  if (h < 24) return `${h}h`;
+  return `${Math.round(h / 24)}d`;
+}
+
+export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenTask: (id: string) => void }) {
+  const [data, setData] = useState(cached);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const jira = useJiraStatus();
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const r = await daemon.myPullRequests();
+      cached = r;
+      setData(r);
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+  useEffect(() => void load(), [load]);
+
+  // Tasks by branch: a pull request from a task's branch opens that task.
+  const taskFor = useMemo(() => {
+    const m = new Map<string, Task>();
+    for (const t of tasks) for (const b of t.branches.length ? t.branches : [t.branch]) if (b && !m.has(b)) m.set(b, t);
+    return m;
+  }, [tasks]);
+
+  const q = query.trim().toLowerCase();
+  const shown = (data?.prs ?? []).filter((p) => !q || [p.title, p.repo, p.author, p.branch, `#${p.number}`].some((s) => s.toLowerCase().includes(q)));
+  const site = jira?.connected && jira.site ? (jira.site.startsWith("http") ? jira.site : `https://${jira.site}`).replace(/\/+$/, "") : null;
+
+  if (data && data.gh !== "ready") {
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center duration-300 animate-in fade-in-0">
+        <GitPullRequest className="size-7 text-muted-foreground/60" />
+        <p className="text-sm font-medium">{data.gh === "missing" ? "GitHub's gh isn't installed" : "gh isn't signed in to GitHub"}</p>
+        <p className="max-w-80 text-xs leading-relaxed text-muted-foreground">
+          {data.gh === "missing" ? "Install it (brew install gh), then sign in with gh auth login." : "Run gh auth login in a terminal, then refresh."}
+        </p>
+        <Button size="sm" variant="outline" onClick={() => void load()} disabled={loading}>
+          Refresh
+        </Button>
+      </div>
+    );
+  }
+
+  const row = (p: MyPullRequest) => {
+    const task = taskFor.get(p.branch);
+    const key = ticketKeyOf(p);
+    const parts = prParts(p);
+    const Icon = p.state === "merged" ? GitMerge : p.state === "draft" ? GitPullRequestDraft : GitPullRequest;
+    return (
+      <li key={p.url}>
+        <div
+          role="button"
+          tabIndex={0}
+          onClick={() => openExternally(p.url)}
+          onKeyDown={(e) => e.key === "Enter" && openExternally(p.url)}
+          title={`Open #${p.number} on GitHub`}
+          className={cn("group flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60", p.state === "merged" && "opacity-70")}
+        >
+          <Icon className={cn("mt-0.5 size-4 shrink-0", p.state === "merged" ? "text-violet-400" : p.state === "draft" ? "text-muted-foreground" : "text-emerald-400")} />
+          <div className="min-w-0 flex-1">
+            <div className="flex items-baseline gap-2">
+              <span className="min-w-0 truncate text-sm">{p.title}</span>
+              <span className="ml-auto shrink-0 text-[11px] text-muted-foreground tabular-nums">{ago(p.updatedAt)}</span>
+            </div>
+            <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-[11px] text-muted-foreground">
+              <span className="font-mono">
+                {p.repo} #{p.number}
+              </span>
+              {p.group !== "mine" && p.group !== "merged" && p.author && <span>by {p.author}</span>}
+              {parts.map((x) => (
+                <span key={x.label} className={cn("flex items-center gap-0.5", x.className)}>
+                  <x.icon className="size-3" />
+                  {x.label}
+                </span>
+              ))}
+              {task && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onOpenTask(task.id);
+                  }}
+                  title={`Open the task "${task.title}"`}
+                  className="flex max-w-48 items-center gap-1 rounded-full border px-1.5 py-px hover:bg-muted hover:text-foreground"
+                >
+                  <SquareTerminal className="size-3 shrink-0" />
+                  <span className="truncate">{task.title}</span>
+                </button>
+              )}
+              {key && site && (
+                <button
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    openExternally(`${site}/browse/${encodeURIComponent(key)}`);
+                  }}
+                  title={`Open ${key} in Jira`}
+                  className="flex items-center gap-1 rounded-full border px-1.5 py-px font-mono hover:bg-muted hover:text-foreground"
+                >
+                  <TicketIcon className="size-3" />
+                  {key}
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </li>
+    );
+  };
+
+  return (
+    <div className="flex h-full flex-col">
+      <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
+        <GitPullRequest className="size-4 shrink-0 text-muted-foreground" />
+        <span className="text-sm font-medium">Pull requests</span>
+        <span className="truncate text-xs text-muted-foreground">on GitHub{data ? ` · ${data.prs.filter((p) => p.group !== "merged").length} open` : ""}</span>
+        <div className="flex-1" />
+        <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => void load()} disabled={loading} title="Refresh" aria-label="Refresh">
+          <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+        </Button>
+      </header>
+      {error && <p className="mx-4 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+      {!data ? (
+        !error && (
+          <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+            <Loader2 className="size-4 animate-spin" /> Reading your pull requests…
+          </div>
+        )
+      ) : data.prs.length === 0 ? (
+        <p className="py-16 text-center text-sm text-muted-foreground">No open pull requests of yours, none waiting on you, and nothing merged this week.</p>
+      ) : (
+        <>
+          <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-3 pb-1">
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+              <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by title, repo, branch or person" className="h-7 pl-7 text-xs" />
+            </div>
+          </div>
+          <ScrollArea className="min-h-0 flex-1">
+            <div className="mx-auto w-full max-w-3xl space-y-4 px-4 pt-2 pb-6">
+              {shown.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground">Nothing matches "{query.trim()}".</p>}
+              {GROUPS.map((g) => {
+                const list = shown.filter((p) => p.group === g.id);
+                if (!list.length) return null;
+                return (
+                  <section key={g.id}>
+                    <h3 className={cn("mb-1 px-2 text-[11px] font-medium tracking-wide uppercase", g.id === "review" ? "text-sky-400" : "text-muted-foreground")}>
+                      {g.title} · {list.length}
+                    </h3>
+                    <ul>{list.map(row)}</ul>
+                  </section>
+                );
+              })}
+            </div>
+          </ScrollArea>
+        </>
+      )}
+    </div>
+  );
+}
