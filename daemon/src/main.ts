@@ -76,6 +76,8 @@ side.setSideListener((e) => broadcast(e));
 
 // The plan's 5-hour and weekly limits, for the status line.
 limits.startPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0, openQuery: chats.anyOpenQuery });
+// An MCP server added outside Kuroko: open chats pick it up on their next message.
+mcp.watchConfig(() => chats.applySettings());
 portkey.startPortkeyPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0 });
 gateways.startGatewayPolling({ changed: () => scheduleState(), hasClients: () => clients.size > 0 });
 

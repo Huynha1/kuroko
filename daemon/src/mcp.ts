@@ -6,7 +6,9 @@
 // CLI and other apps see the same list.
 
 import { spawn } from "node:child_process";
+import { readFileSync, watchFile } from "node:fs";
 import { homedir } from "node:os";
+import { join } from "node:path";
 import { query, type Query, type SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
 import { claudeExecutable } from "./claudeCode.ts";
 import type { McpServer } from "./protocol.ts";
@@ -206,4 +208,56 @@ export function claude(args: string[]): Promise<string> {
       else reject(new Error(out.trim().split("\n").slice(-3).join("\n") || `claude exited with ${code}`));
     });
   });
+}
+
+// ── Servers added outside Kuroko ──────────────────────────────────────────────
+// Claude Code reads its MCP servers only when it starts, so a server added from elsewhere (a
+// company's marketplace page, `claude mcp add` in a terminal, a plugin) didn't show in a chat
+// already open. These files are watched (their modified time, every few seconds); when the
+// servers in them change, `changed` runs: open chats restart on their next message, resumed
+// with their history, and so load the new list.
+
+const CONFIG_DIR = process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), ".claude");
+const WATCHED = [
+  // Changes often (Claude Code keeps its state there too): only its servers are compared.
+  process.env.CLAUDE_CONFIG_DIR ? join(CONFIG_DIR, ".claude.json") : join(homedir(), ".claude.json"),
+  join(CONFIG_DIR, "settings.json"),
+  join(CONFIG_DIR, "plugins", "installed_plugins.json"),
+];
+
+/** The MCP-related parts of a config file, as one string to compare. */
+function serversIn(file: string): string {
+  let json: Record<string, unknown>;
+  try {
+    json = JSON.parse(readFileSync(file, "utf8"));
+  } catch {
+    return "";
+  }
+  if (file.endsWith("installed_plugins.json")) return JSON.stringify(json);
+  const pick = (o: unknown) => {
+    const r = o && typeof o === "object" ? (o as Record<string, unknown>) : {};
+    return [r.mcpServers, r.enabledMcpjsonServers, r.disabledMcpjsonServers, r.enableAllProjectMcpServers, r.disabledMcpServers, r.enabledPlugins];
+  };
+  const projects = json.projects && typeof json.projects === "object" ? Object.entries(json.projects as Record<string, unknown>).map(([k, v]) => [k, pick(v)]) : [];
+  return JSON.stringify([pick(json), projects]);
+}
+
+export function watchConfig(changed: () => void) {
+  const seen = new Map(WATCHED.map((f) => [f, serversIn(f)]));
+  let timer: NodeJS.Timeout | null = null;
+  for (const f of WATCHED) {
+    watchFile(f, { interval: 3000, persistent: false }, () => {
+      const now = serversIn(f);
+      if (now === seen.get(f)) return;
+      seen.set(f, now);
+      // Settled first: installing often writes more than once.
+      if (timer) clearTimeout(timer);
+      timer = setTimeout(() => {
+        timer = null;
+        console.log("[mcp] Claude Code's MCP servers changed: chats load them on their next message");
+        close();
+        changed();
+      }, 2000);
+    });
+  }
 }

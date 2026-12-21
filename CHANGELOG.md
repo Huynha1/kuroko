@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.51 (2026-12-21)
+
+- The Issues button (bottom left), the Issues page and Settings → Jira show Jira's logo once Jira is connected, taken from your Jira site like a browser tab's icon. Before that, the ticket icon stays.
+
+- Jira: Sign in with Atlassian no longer fails at the end with "The Keychain didn't save the key". Atlassian's sign-in is longer than macOS's Keychain tool takes in one go, so it's now kept in pieces.
+
+- An MCP server added outside Kuroko (a company marketplace page, `claude mcp add` in a terminal, a plugin) now shows in chats that are already open, not only in new ones: they pick it up on their next message or when you open /mcp, keeping their history.
+
 ## v0.1.50 (2026-12-21)
 
 - Jira: **Sign in with Atlassian**. Settings → Jira opens Atlassian in your browser to approve Kuroko, as you would for other AI tools, so there's no API token to make or paste. Kuroko then works through Atlassian's MCP server. If your account has more than one Jira site, pick it there. The API token stays as a fallback, for companies that block the sign-in.

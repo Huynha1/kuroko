@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { ArrowUpRight, ChevronDown, Link2, Loader2, Play, RefreshCw, Search, Ticket } from "lucide-react";
+import { JiraIcon } from "@/components/JiraIcon";
+import { ArrowUpRight, ChevronDown, Link2, Loader2, Play, RefreshCw, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -107,7 +108,7 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
   if (jira && !connected) {
     return (
       <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center duration-300 animate-in fade-in-0">
-        <Ticket className="size-7 text-muted-foreground/60" />
+        <JiraIcon className="size-7 text-muted-foreground/60" />
         <p className="text-sm font-medium">Jira isn't connected</p>
         <p className="max-w-72 text-xs leading-relaxed text-muted-foreground">Connect it to see the tickets assigned to you here, comment on them, and start a task from one.</p>
         <Button size="sm" onClick={() => window.dispatchEvent(new CustomEvent("ao:settings", { detail: "jira" }))}>
@@ -122,7 +123,7 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
-        <Ticket className="size-4 shrink-0 text-muted-foreground" />
+        <JiraIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="text-sm font-medium">Issues</span>
         <span className="text-xs text-muted-foreground">assigned to you{issues ? ` · ${issues.length}` : ""}</span>
         <div className="flex-1" />

@@ -1,11 +1,12 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { JiraIcon } from "@/components/JiraIcon";
 import { GatewaySection } from "@/components/GatewaySettings";
 import { ChoiceRow, Toggle } from "@/components/SettingsList";
 import { getVersion } from "@tauri-apps/api/app";
 import { homeDir, join } from "@tauri-apps/api/path";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
-import { Ticket, Zap, BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
+import { Zap, BarChart3, Bell, Bot, BookOpen, Boxes, Play, FolderOpen, HardDrive, Gauge, Globe, Plug, Info, Keyboard, Palette, RefreshCw, Search, X } from "lucide-react";
 import { checkForUpdate, recheckUpdate, restartToUpdate, updatesEnabled, useUpdate } from "@/lib/updates";
 import { setProjectSort, useProjectSort } from "@/lib/projectOrder";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -38,7 +39,7 @@ import { CHIMES, chime, setChimeId, setSoundOn, setSoundVolume, useSoundSettings
 type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "prompts" | "mcp" | "statusline" | "browser" | "obsidian" | "jira" | "storage" | "about";
 
 /** The sidebar, in groups: how the app looks and tells you things; how Claude runs; the workspace around a chat; the app itself. */
-const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: string }[] = [
+const SECTIONS: { id: Section; label: string; icon: React.ComponentType<{ className?: string }>; group: string }[] = [
   { id: "appearance", label: "Appearance", icon: Palette, group: "General" },
   { id: "notifications", label: "Notifications", icon: Bell, group: "General" },
   { id: "shortcuts", label: "Keyboard shortcuts", icon: Keyboard, group: "General" },
@@ -51,7 +52,7 @@ const SECTIONS: { id: Section; label: string; icon: typeof Keyboard; group: stri
   { id: "statusline", label: "Status line", icon: Gauge, group: "Workspace" },
   { id: "browser", label: "Browser", icon: Globe, group: "Workspace" },
   { id: "obsidian", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Keyboard, group: "Workspace" },
-  { id: "jira", label: "Jira", icon: Ticket, group: "Workspace" },
+  { id: "jira", label: "Jira", icon: JiraIcon, group: "Workspace" },
   { id: "storage", label: "Storage & folders", icon: HardDrive, group: "Workspace" },
   { id: "about", label: "About", icon: Info, group: "Kuroko" },
 ];

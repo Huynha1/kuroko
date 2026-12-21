@@ -477,6 +477,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return handle("jira.status", {});
     case "jira.status":
       // ?jira=refused: the saved token was refused (expired).
+      if (new URLSearchParams(location.search).get("jira") === "off") return { connected: false, auth: null, site: null, email: null, tokenLast4: null, savedAt: null, refused: false, moves: jiraMoves, sites: [] };
       return { connected: true, auth: new URLSearchParams(location.search).get("jira") === "token" ? "token" : "atlassian", sites: [{ id: "c1", url: JIRA_SITE, name: "Your team" }, { id: "c2", url: "https://other-team.example.net", name: "Other team" }], site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused", moves: jiraMoves };
     case "jira.issues":
       return JIRA_ISSUES;

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { JiraIcon } from "@/components/JiraIcon";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, Ticket, X } from "lucide-react";
+import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -889,7 +890,7 @@ export function Sidebar({
               issuesOpen && "bg-sidebar-accent text-foreground",
             )}
           >
-            <Ticket className="size-4" />
+            <JiraIcon className="size-4" />
           </button>
         )}
         {/* Which gateway Claude Code goes through, and a menu to switch (with gateways set up). */}
@@ -1004,7 +1005,7 @@ export function SidebarRail({
       <div className="flex-1" />
       {onIssues && (
         <RailButton title="Issues: your Jira tickets" onClick={onIssues}>
-          <Ticket className="size-4" />
+          <JiraIcon className="size-4" />
         </RailButton>
       )}
       <RailButton title="Usage" onClick={openUsage}>

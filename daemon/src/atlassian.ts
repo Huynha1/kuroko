@@ -5,8 +5,8 @@
 // - Sign-in is OAuth 2.1 with PKCE: Kuroko registers itself with the server (dynamic client
 //   registration), opens the approval page in your browser, and takes the answer on a
 //   one-off page on this Mac (http://localhost:<port>/callback) that closes once it's used.
-// - The tokens are kept in the Keychain (service "kuroko-jira-atlassian"), written through
-//   `security -i`'s stdin, and only ever sent to Atlassian's sign-in server and MCP server.
+// - The tokens are kept in the Keychain (service "kuroko-jira-atlassian", in pieces), written
+//   through `security -i`'s stdin, and only ever sent to Atlassian's sign-in server and MCP server.
 // - Requests go through gatewayFetch, so a work network that inspects HTTPS works.
 // - Never logged: tokens, the sign-in link, ticket text. Tool and parameter names are, to
 //   find out what the server expects if it changes.
@@ -42,8 +42,42 @@ interface Saved {
   expiresAt: number;
 }
 
+// `security -i` reads a command line of at most about 4,096 characters, and the tokens are
+// longer: so they're kept in pieces, SERVICE holding "pieces:N" and SERVICE-1…N the text.
+const PIECE = 3000;
+const MAX_PIECES = 20;
+
+async function readPieces(): Promise<string | null> {
+  const k = theKeychain();
+  const head = await k.get(SERVICE);
+  const n = head ? /^pieces:(\d+)$/.exec(head) : null;
+  if (!n) return head; // kept whole (before pieces), or nothing
+  let out = "";
+  for (let i = 1; i <= Number(n[1]); i++) {
+    const part = await k.get(`${SERVICE}-${i}`);
+    if (!part) return null;
+    out += part;
+  }
+  return out;
+}
+
+async function writePieces(text: string): Promise<void> {
+  const k = theKeychain();
+  const parts = text.match(new RegExp(`.{1,${PIECE}}`, "g")) ?? [];
+  if (parts.length > MAX_PIECES) throw new Error("Atlassian's sign-in is too large to keep in the Keychain.");
+  for (let i = 0; i < parts.length; i++) await k.set(`${SERVICE}-${i + 1}`, parts[i]);
+  await k.set(SERVICE, `pieces:${parts.length}`);
+  for (let i = parts.length + 1; i <= MAX_PIECES; i++) if (!(await k.get(`${SERVICE}-${i}`))) break; else await k.remove(`${SERVICE}-${i}`);
+}
+
+async function removePieces(): Promise<void> {
+  const k = theKeychain();
+  await k.remove(SERVICE);
+  for (let i = 1; i <= MAX_PIECES; i++) if (!(await k.get(`${SERVICE}-${i}`))) break; else await k.remove(`${SERVICE}-${i}`);
+}
+
 async function readSaved(): Promise<Saved | null> {
-  const raw = await theKeychain().get(SERVICE);
+  const raw = await readPieces();
   if (!raw) return null;
   try {
     const s = JSON.parse(Buffer.from(raw, "base64").toString("utf8")) as Saved;
@@ -54,7 +88,7 @@ async function readSaved(): Promise<Saved | null> {
 }
 
 // Base64: one plain line for the Keychain, whatever the tokens hold.
-const writeSaved = (s: Saved) => theKeychain().set(SERVICE, Buffer.from(JSON.stringify(s)).toString("base64"));
+const writeSaved = (s: Saved) => writePieces(Buffer.from(JSON.stringify(s)).toString("base64"));
 
 export async function hasTokens(): Promise<boolean> {
   return !!(await readSaved());
@@ -64,7 +98,7 @@ export async function forget(): Promise<void> {
   cancelSignIn();
   session = null;
   tools = null;
-  await theKeychain().remove(SERVICE);
+  await removePieces();
 }
 
 // ── Sign-in ─────────────────────────────────────────────────────────────────────────────────
