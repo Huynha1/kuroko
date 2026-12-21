@@ -1250,8 +1250,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         zoomFocused(code === "Equal" ? 1 : code === "Minus" ? -1 : 0);
       } else if (code === "KeyW" && !shift && !alt) {
         handled(); // always swallow ⌘W so it never closes the window
-        // The chat is the task (one chat per task): closing it removes the task, asking first.
-        if (selected?.data.kind === "chat" && focusedTabKind() === "chat") return onRemove();
+        // The chat is the task (one chat per task): ⌘W leaves it alone. Removing the task is ⌘⌫.
+        if (selected?.data.kind === "chat" && focusedTabKind() === "chat") return;
         if (!tabset || !selected || selected.disableClose) return;
         // If this closes the pane's last tab, focus moves to a neighbouring pane.
         const neighbour = (["left", "up", "right", "down"] as Direction[])

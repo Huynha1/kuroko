@@ -11,7 +11,7 @@ import { closeBrowserTab } from "@/lib/browserPark";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault" | "file";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault" | "file" | "ticket";
 export interface SideTab {
   id: string;
   kind: SideKind;

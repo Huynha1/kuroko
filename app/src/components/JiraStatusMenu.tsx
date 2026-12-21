@@ -112,7 +112,7 @@ export function JiraStatusMenu({
             ))}
           </>
         )}
-        {footer && <div className="-mx-1 mt-1 border-t px-1 pt-1">{footer}</div>}
+        {footer && <div className="-mx-1 mt-1 border-t px-1 pt-1" onClick={() => setOpen(false)}>{footer}</div>}
       </PopoverContent>
     </Popover>
   );

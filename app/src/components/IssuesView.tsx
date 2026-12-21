@@ -328,23 +328,126 @@ function TicketPane({
               </div>
             )
           ) : (
-            <>
-              <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Description</h3>
-              {detail.description ? (
-                <Markdown text={detail.description} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
-              ) : (
-                <p className="text-sm text-muted-foreground">No description.</p>
-              )}
-              {detail.acceptanceCriteria && (
-                <>
-                  <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Acceptance criteria</h3>
-                  <div className="rounded-lg border bg-muted/20 px-4 py-3">
-                    <Markdown text={detail.acceptanceCriteria} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
-                  </div>
-                </>
-              )}
-              <Comments ticketKey={issue.key} comments={detail.comments} onPosted={commented} />
-            </>
+            <TicketBody detail={detail} onCommented={commented} />
+          )}
+        </div>
+      </div>
+    </ScrollArea>
+  );
+}
+
+/** A ticket's description, acceptance criteria and comments (with a box to post one). */
+function TicketBody({ detail, onCommented }: { detail: JiraIssueDetail; onCommented: (c: JiraComment) => void }) {
+  return (
+    <>
+      <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Description</h3>
+      {detail.description ? (
+        <Markdown text={detail.description} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+      ) : (
+        <p className="text-sm text-muted-foreground">No description.</p>
+      )}
+      {detail.acceptanceCriteria && (
+        <>
+          <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Acceptance criteria</h3>
+          <div className="rounded-lg border bg-muted/20 px-4 py-3">
+            <Markdown text={detail.acceptanceCriteria} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+          </div>
+        </>
+      )}
+      <Comments ticketKey={detail.key} comments={detail.comments} onPosted={onCommented} />
+    </>
+  );
+}
+
+/**
+ * The side panel's Ticket tab: the task's Jira ticket beside its chat, read fresh each time the
+ * tab is opened (the Issues page's copy shows meanwhile). Status and comments as on that page.
+ */
+export function TicketTab({ ticketKey }: { ticketKey: string }) {
+  const jira = useJiraStatus();
+  const [detail, setDetail] = useState<JiraIssueDetail | null>(details.get(ticketKey) ?? null);
+  const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(false);
+  const connected = !!jira?.connected;
+
+  const load = useCallback(() => {
+    setLoading(true);
+    setError(null);
+    let live = true;
+    daemon
+      .jiraIssue(ticketKey)
+      .then((d) => {
+        details.set(ticketKey, d);
+        if (live) setDetail(d);
+      })
+      .catch((err) => {
+        if (live) setError(errorText(err));
+        recheck();
+      })
+      .finally(() => live && setLoading(false));
+    return () => {
+      live = false;
+    };
+  }, [ticketKey]);
+  useEffect(() => {
+    setDetail(details.get(ticketKey) ?? null);
+    if (connected) return load();
+  }, [ticketKey, connected, load]);
+
+  const set = (next: JiraIssueDetail) => {
+    details.set(ticketKey, next);
+    setDetail(next);
+  };
+
+  if (jira && !connected)
+    return (
+      <div className="flex h-full flex-col items-center justify-center gap-3 px-8 text-center">
+        <JiraIcon className="size-7 text-muted-foreground/60" />
+        <p className="text-sm font-medium">{ticketKey}</p>
+        <p className="max-w-64 text-xs leading-relaxed text-muted-foreground">Connect Jira to read this ticket here, comment on it and change its status.</p>
+        <Button size="sm" onClick={() => window.dispatchEvent(new CustomEvent("ao:settings", { detail: "jira" }))}>
+          Connect Jira
+        </Button>
+      </div>
+    );
+
+  const url = detail?.url ?? (jira?.site ? `${jira.site}/browse/${encodeURIComponent(ticketKey)}` : null);
+  return (
+    <ScrollArea className="h-full">
+      <div className="px-4 py-4">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <span className="font-mono text-muted-foreground">{ticketKey}</span>
+          {detail && (
+            <JiraStatusMenu ticketKey={ticketKey} onMoved={(now) => set({ ...detail, status: now.status, statusCategory: now.statusCategory })}>
+              <button title="Change status" className={cn("flex items-center gap-0.5 rounded px-1.5 py-0.5 font-medium transition-opacity hover:opacity-80", STATUS_COLOR[detail.statusCategory])}>
+                {detail.status}
+                <ChevronDown className="size-3 opacity-70" />
+              </button>
+            </JiraStatusMenu>
+          )}
+          {detail?.priority && <span className={PRIORITY_COLOR[detail.priority.toLowerCase()] ?? "text-muted-foreground"}>{detail.priority}</span>}
+          {detail?.type && <span className="text-muted-foreground">{detail.type}</span>}
+          <span className="flex-1" />
+          <button onClick={() => void load()} disabled={loading} title="Read the ticket again" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
+            <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
+          </button>
+          {url && (
+            <button onClick={() => openExternally(url)} title="Open in Jira" className="flex items-center gap-0.5 rounded px-1 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground">
+              Open in Jira <ArrowUpRight className="size-3" />
+            </button>
+          )}
+        </div>
+        {detail && <h2 className="mt-2 text-base leading-snug font-semibold">{detail.summary}</h2>}
+        <div className="mt-4 border-t pt-4">
+          {error && <p className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+          {detail ? (
+            <TicketBody detail={detail} onCommented={(c) => set({ ...detail, comments: [...detail.comments, c] })} />
+          ) : (
+            !error && (
+              <div className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 className="size-4 animate-spin" /> Reading the ticket…
+              </div>
+            )
           )}
         </div>
       </div>

@@ -25,6 +25,8 @@ import { resolveLinkedPath } from "@/components/chat/FileMenu";
 import { parseFileLink } from "@/lib/docLinks";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
+import { JiraIcon } from "@/components/JiraIcon";
+import { TicketTab } from "@/components/IssuesView";
 import { VaultView } from "@/components/side/VaultView";
 import { ranTip, setVisibleTerminals, useTerminalRan } from "@/lib/terminalActivity";
 
@@ -36,6 +38,7 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
   { kind: "files", label: "Files", icon: FolderTree, keys: "⌘⇧F", hint: "The task's folder, read-only" },
   { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
   { kind: "vault", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Plus, hint: "Your Obsidian vault's notes, read-only" },
+  { kind: "ticket", label: "Ticket", icon: JiraIcon as unknown as typeof Plus, hint: "The task's Jira ticket: read it, comment, change its status" },
   { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
   { kind: "previous", label: "Previous chats", icon: History, hint: "This task's earlier chats: read one, or switch back to it" },
 ];
@@ -50,8 +53,10 @@ const itemOf = (kind: SideKind) => SIDE_ITEMS.find((i) => i.kind === kind) ?? (k
 
 /** Whether the open task has previous chats (set by the panel as it draws; one panel shows at a time). */
 let hasPrevious = false;
+/** Whether the open task has a Jira ticket (set the same way): Ticket is offered only then. */
+let hasTicket = false;
 /** What the + menu and the empty panel offer: Previous chats only once there are some. */
-const visibleItems = () => SIDE_ITEMS.filter((i) => i.kind !== "previous" || hasPrevious);
+const visibleItems = () => SIDE_ITEMS.filter((i) => (i.kind !== "previous" || hasPrevious) && (i.kind !== "ticket" || hasTicket));
 
 /** A tab's name: side chats and terminals numbered from the second, a browser by its page. */
 function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = []): string {
@@ -66,6 +71,7 @@ function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = [
   if (tab.kind === "doc") return tab.title || "Note";
   if (tab.kind === "file") return tab.title || tab.file?.split("#")[0].split("/").pop() || "File";
   if (tab.kind === "vault") return tab.title || "Obsidian";
+  if (tab.kind === "ticket") return task.ticketKey ?? "Ticket";
   return item.label;
 }
 
@@ -83,6 +89,7 @@ function tabWhere(tab: SideTab): string | null {
   if (tab.kind === "vault") return "Obsidian";
   if (tab.kind === "chat") return "Side chat (not saved)";
   if (tab.kind === "past") return "Previous chat";
+  if (tab.kind === "ticket") return "Jira ticket";
   return null;
 }
 
@@ -142,6 +149,7 @@ export function SidePanel({
     return () => setVisibleTerminals("side", new Set());
   }, [shownSession]);
   hasPrevious = previousCount > 0;
+  hasTicket = !!task.ticketKey;
   // ⌘F in a side chat, Changes, Files, Notes, Agents or a previous chat: find in the tab
   // showing (terminals and browsers here have their own find).
   const [findOpen, closeFind, findNonce] = useFindRequest(`side:${task.id}`);
@@ -337,6 +345,12 @@ export function SidePanel({
                   <NotesView taskId={task.id} active={t.id === panel.active} />
                 ) : t.kind === "vault" ? (
                   <VaultView taskId={task.id} tabId={t.id} active={t.id === panel.active} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
+                ) : t.kind === "ticket" ? (
+                  task.ticketKey ? (
+                    <TicketTab ticketKey={task.ticketKey} />
+                  ) : (
+                    <p className="p-6 text-center text-sm text-muted-foreground">This task has no Jira ticket now.</p>
+                  )
                 ) : t.kind === "agents" ? (
                   <AgentsView task={task} chats={chats} approvals={approvals} active={t.id === panel.active} />
                 ) : (

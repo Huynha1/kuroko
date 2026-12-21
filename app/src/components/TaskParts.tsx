@@ -25,6 +25,7 @@ import { cn } from "@/lib/utils";
 import { useJiraStatus } from "@/lib/jira";
 import { JiraStatusMenu } from "@/components/JiraStatusMenu";
 import { openExternally } from "@/lib/links";
+import { openSideTab } from "@/lib/sidePanel";
 import type { Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
@@ -155,7 +156,7 @@ export function TaskHeader({
         </span>
       ) : null}
       {task.urgent && urgentButton}
-      {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && <TicketChip ticketKey={task.ticketKey} />}
+      {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && <TicketChip ticketKey={task.ticketKey} taskId={task.id} />}
       {/* Grows with its text: an invisible copy of the title sets the width. */}
       <span className="inline-grid max-w-[45%] min-w-0">
         <span className="invisible col-start-1 row-start-1 overflow-hidden px-1.5 text-sm font-medium whitespace-pre">
@@ -381,7 +382,7 @@ export function TaskRepos({ task, repos }: { task: Task; repos: Repo[] }) {
 
 /** The task's Jira ticket, beside its title: opens the ticket when Jira is connected. */
 /** The task's ticket: with Jira connected, a click shows its status, to move it or open it in Jira. */
-function TicketChip({ ticketKey }: { ticketKey: string }) {
+function TicketChip({ ticketKey, taskId }: { ticketKey: string; taskId: string }) {
   const jira = useJiraStatus();
   const site = jira?.connected ? jira.site : null;
   const cls = "shrink-0 rounded-md bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground";
@@ -390,6 +391,11 @@ function TicketChip({ ticketKey }: { ticketKey: string }) {
     <JiraStatusMenu
       ticketKey={ticketKey}
       footer={
+        <>
+        <button onClick={() => openSideTab(taskId, "ticket")} className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted">
+          <span className="flex-1">Show ticket</span>
+          <PanelRight className="size-3 text-muted-foreground" />
+        </button>
         <button
           onClick={() => openExternally(`${site}/browse/${encodeURIComponent(ticketKey)}`)}
           className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
@@ -397,6 +403,7 @@ function TicketChip({ ticketKey }: { ticketKey: string }) {
           <span className="flex-1">Open in Jira</span>
           <ArrowUpRight className="size-3 text-muted-foreground" />
         </button>
+        </>
       }
     >
       <button title="Ticket status" className={cn(cls, "transition-colors hover:text-foreground")}>

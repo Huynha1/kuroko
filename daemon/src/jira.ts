@@ -47,13 +47,41 @@ function movesOf(raw: unknown): JiraMoves {
   return { start: name(m.start), review: name(m.review), done: name(m.done), linkPr: m.linkPr === true };
 }
 
+/**
+ * Jira sites from an answer: a list of { id, url, name } (Jira's own shape, or Atlassian's
+ * tool's), a list inside an object, or text naming them (an id and an https address each).
+ */
 function sitesOf(raw: unknown): JiraSite[] {
+  if (typeof raw === "string") return sitesInText(raw);
+  if (raw && typeof raw === "object" && !Array.isArray(raw)) {
+    const inner = Object.values(raw as Record<string, unknown>).find((v) => Array.isArray(v));
+    return inner ? sitesOf(inner) : sitesOf([raw]);
+  }
+  const seen = new Set<string>();
   return (Array.isArray(raw) ? raw : []).flatMap((s) => {
     const o = obj(s);
-    const id = strOf(o.id);
-    const url = strOf(o.url);
-    return id && url?.startsWith("https://") ? [{ id, url: url.replace(/\/+$/, ""), name: strOf(o.name) ?? url.replace(/^https:\/\//, "") }] : [];
+    const id = strOf(o.id) ?? strOf(o.cloudId);
+    const url = strOf(o.url) ?? strOf(o.siteUrl);
+    if (!id || !url?.startsWith("https://") || seen.has(id)) return [];
+    seen.add(id);
+    return [{ id, url: url.replace(/\/+$/, ""), name: strOf(o.name) ?? url.replace(/^https:\/\//, "") }];
   });
+}
+
+const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const SITE_URL = /https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)+/gi;
+
+/** Sites named in text (Markdown, say): each cloud id paired with the address nearest after it. */
+function sitesInText(text: string): JiraSite[] {
+  const ids = [...text.matchAll(UUID)];
+  const urls = [...text.matchAll(SITE_URL)].filter((m) => !/(?:^|\.)atlassian\.com$/i.test(new URL(m[0]).host));
+  const out: JiraSite[] = [];
+  for (const id of ids) {
+    if (out.some((s) => s.id === id[0])) continue;
+    const after = urls.find((u) => (u.index ?? 0) > (id.index ?? 0)) ?? urls.findLast((u) => (u.index ?? 0) < (id.index ?? 0));
+    if (after) out.push({ id: id[0], url: after[0], name: after[0].replace(/^https:\/\//, "") });
+  }
+  return out;
 }
 
 function readConfig(file = FILE): Config | null {
@@ -314,8 +342,12 @@ export async function connectAtlassian(rawSite?: string): Promise<JiraStatus> {
   const wanted = rawSite?.trim() ? siteOf(rawSite) : null;
   await atlassian.signIn();
   const resources = await tool("find your Jira sites", "getAccessibleAtlassianResources");
-  const sites = sitesOf(await atlassian.callTool(resources, {}));
-  if (!sites.length) throw new Error("Your Atlassian account has no Jira site Kuroko can use.");
+  const answer = await atlassian.callTool(resources, {});
+  const sites = sitesOf(answer);
+  if (!sites.length) {
+    console.log(`[jira] no Jira site found in Atlassian's answer: ${atlassian.shapeOf(answer)}`);
+    throw new Error("Kuroko couldn't find a Jira site in what Atlassian sent back. Please send the [jira] lines from daemon.log, or connect with an API token for now.");
+  }
   const site = (wanted && sites.find((s) => s.url === wanted)) || sites[0];
   if (wanted && site.url !== wanted) console.log("[jira] the site given isn't one this Atlassian account can use; using its first");
   let email = "";

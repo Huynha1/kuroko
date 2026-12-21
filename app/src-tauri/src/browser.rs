@@ -213,6 +213,8 @@ pub async fn browser_open(
     let load_id = id.clone();
     let title_app = app.clone();
     let title_id = id.clone();
+    let open_app = app.clone();
+    let open_id = id.clone();
 
     let mobile = mobile.unwrap_or(false);
     let mut builder = WebviewBuilder::new(label_for(&id), WebviewUrl::External(url))
@@ -255,6 +257,15 @@ pub async fn browser_open(
                 let _ = nav_app.emit(EVENT, e);
             }
             false // never actually navigate to aobrowser://
+        })
+        // Anything else that asks for a new window: a page's own window.open (Jira, Google and
+        // most apps open links that way), or a target="_blank" link inside a frame, where the
+        // page script doesn't run. WebKit alone does nothing with these; they open as a new tab.
+        .on_new_window(move |url, _features| {
+            if matches!(url.scheme(), "http" | "https") {
+                let _ = open_app.emit(EVENT, BrowserEvent::Open { id: open_id.clone(), url: url.to_string(), background: false });
+            }
+            tauri::webview::NewWindowResponse::Deny
         })
         .on_page_load(move |_webview, payload| {
             let url = payload.url().to_string();

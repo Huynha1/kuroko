@@ -79,7 +79,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
     group: "Tabs",
     items: [
       ["⌘T", "On the chat: a new task in the same project. On a terminal: another terminal"],
-      ["⌘W", "Close the tab. On the chat: remove the task (asks first)"],
+      ["⌘W", "Close the tab (not the chat: ⌘⌫ removes the task)"],
       ["⌘⇧T", "Reopen the side panel tab closed last (a page, note, file or Changes)"],
       ["⌘1 … ⌘8", "Go to that tab in the focused pane"],
       ["⌘9", "Go to the last tab"],

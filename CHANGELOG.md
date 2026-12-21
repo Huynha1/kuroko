@@ -7,6 +7,16 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.52 (2026-12-21)
+
+- ⌘W on a task's chat no longer offers to remove the task. It still closes other tabs, and ⌘⌫ removes the task (asking first).
+
+- Jira: Sign in with Atlassian no longer ends with "Your Atlassian account has no Jira site Kuroko can use". Kuroko now reads Atlassian's answers whether they come as text or in the structured form, which wraps lists. If it still can't find a site, it notes the answer's shape, never its content, in daemon.log.
+
+- A **Ticket** tab in the side panel, for a task with a Jira ticket: read the ticket beside the chat (description, acceptance criteria, comments), post a comment, and change its status. Open it from the side panel's + menu, or **Show ticket** in the menu of the ticket chip by the task's title.
+
+- Browser tabs: a link that a page opens through its own script (as Jira, Google and many apps do), or a new-window link inside an embedded frame, now opens in a new tab. Before, nothing happened.
+
 ## v0.1.51 (2026-12-21)
 
 - The Issues button (bottom left), the Issues page and Settings → Jira show Jira's logo once Jira is connected, taken from your Jira site like a browser tab's icon. Before that, the ticket icon stays.

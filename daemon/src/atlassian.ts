@@ -446,12 +446,25 @@ export async function callTool(tool: Tool, args: Record<string, unknown>): Promi
     .join("\n")
     .trim();
   if (r.isError === true) throw new Error(`Jira: ${text.slice(0, 300) || "that didn't work"}`);
-  if (r.structuredContent && typeof r.structuredContent === "object") return r.structuredContent;
+  // The text first: it's usually the whole answer as JSON. Structured content must be an
+  // object, so a list comes wrapped in one ({ "result": [...] }): unwrapped when it's alone.
   try {
     return JSON.parse(text);
-  } catch {
-    return text;
+  } catch {}
+  const sc = r.structuredContent;
+  if (sc && typeof sc === "object" && !Array.isArray(sc)) {
+    const values = Object.values(sc as Record<string, unknown>);
+    return values.length === 1 && values[0] && typeof values[0] === "object" ? values[0] : sc;
   }
+  return text;
+}
+
+/** What an answer looks like, for daemon.log when it can't be read: its shape, never its content. */
+export function shapeOf(v: unknown): string {
+  if (typeof v === "string") return `text of ${v.length} characters${/^\s*[[{]/.test(v) ? ", JSON-like" : ""}`;
+  if (Array.isArray(v)) return `a list of ${v.length}${v.length ? ` (first: ${shapeOf(v[0])})` : ""}`;
+  if (v && typeof v === "object") return `an object with ${Object.keys(v).slice(0, 12).join(", ") || "nothing"}`;
+  return typeof v;
 }
 
 const logged = new Set<string>();
