@@ -78,7 +78,8 @@ type BrowserEvent =
 
 // Anything the app draws that could overlap a native page: dialogs, menus,
 // popovers, dropdowns. Native views sit above the HTML, so the page is hidden
-// while one of these overlaps it. (Tooltips are ignored.)
+// while one of these overlaps it. (Tooltips are ignored, unless marked data-covers-app: a
+// tab's, which opens over its page.)
 const OVERLAYS =
   '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]';
 

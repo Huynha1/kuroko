@@ -183,7 +183,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
-  { section: "jira", label: "Jira", words: "jira tickets issues assigned api token connect status move transition pull request link" },
+  { section: "jira", label: "Jira", words: "jira atlassian sign in login tickets issues assigned api token connect status move transition pull request link" },
   { section: "prompts", label: "Saved prompts", words: "quick prompt button lightning start dev app pr comments custom" },
   { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
   { section: "claude", label: "Login", words: "account plan sign in email" },

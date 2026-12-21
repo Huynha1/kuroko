@@ -4,28 +4,39 @@
 // (started, pull request opened, merged) with its pull request linked. Editing or creating
 // tickets is left to Claude, through the Jira MCP server if you have one.
 //
-// - The site and email live only on this Mac, in ~/.agent-orchestrator/jira.json, written by
-//   Settings → Jira. The API token is in the Keychain (service "kuroko-jira"), written through
-//   `security -i`'s stdin like the gateway keys, and only ever sent to that site.
+// Two ways in, chosen in Settings → Jira:
+// - Signing in with your Atlassian account (atlassian.ts): through Atlassian's MCP server, whose
+//   tools do the reading and changing. No token to make.
+// - An API token: Jira's REST API. The token is in the Keychain (service "kuroko-jira"), written
+//   through `security -i`'s stdin like the gateway keys, and only ever sent to that site.
+//
+// - The site, email and moves live only on this Mac, in ~/.agent-orchestrator/jira.json.
 // - Requests go through gatewayFetch: a short-lived Node that trusts the Mac's certificates, so
 //   a work network that inspects HTTPS works as it does for Claude Code.
-// - Never logged: the token, ticket text, or the site's address.
+// - Never logged: tokens, ticket text, or the site's address.
 
 import { existsSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import * as atlassian from "./atlassian.ts";
 import { claudeEnv, gatewayFetch } from "./gateway.ts";
 import { theKeychain } from "./portkeyGateways.ts";
-import { STATE_DIR, type JiraComment, type JiraIssue, type JiraIssueDetail, type JiraMoves, type JiraStatus, type JiraTransitions, type ShipStatus } from "./protocol.ts";
+import { STATE_DIR, type JiraComment, type JiraIssue, type JiraIssueDetail, type JiraMoves, type JiraSite, type JiraStatus, type JiraTransitions, type ShipStatus } from "./protocol.ts";
 
 const FILE = join(STATE_DIR, "jira.json");
 const SERVICE = "kuroko-jira";
 const TIMEOUT_MS = 20_000;
 
 interface Config {
+  /** How Kuroko signs in: an API token (the default, from before there was a choice) or your Atlassian account. */
+  auth: "token" | "atlassian";
   site: string;
+  /** The account's email (or, signed in with Atlassian, its name if it has no email). */
   email: string;
   savedAt: string;
   moves: JiraMoves;
+  /** Signed in with Atlassian: the site's id, and every Jira site the account can use. */
+  cloudId?: string;
+  sites?: JiraSite[];
 }
 
 const NO_MOVES: JiraMoves = { start: null, review: null, done: null, linkPr: false };
@@ -36,10 +47,28 @@ function movesOf(raw: unknown): JiraMoves {
   return { start: name(m.start), review: name(m.review), done: name(m.done), linkPr: m.linkPr === true };
 }
 
+function sitesOf(raw: unknown): JiraSite[] {
+  return (Array.isArray(raw) ? raw : []).flatMap((s) => {
+    const o = obj(s);
+    const id = strOf(o.id);
+    const url = strOf(o.url);
+    return id && url?.startsWith("https://") ? [{ id, url: url.replace(/\/+$/, ""), name: strOf(o.name) ?? url.replace(/^https:\/\//, "") }] : [];
+  });
+}
+
 function readConfig(file = FILE): Config | null {
   try {
     const c = JSON.parse(readFileSync(file, "utf8")) as Partial<Config>;
-    return typeof c.site === "string" && typeof c.email === "string" ? { site: c.site, email: c.email, savedAt: c.savedAt ?? "", moves: movesOf(c.moves) } : null;
+    if (typeof c.site !== "string" || typeof c.email !== "string") return null;
+    const auth = c.auth === "atlassian" ? "atlassian" : "token";
+    return {
+      auth,
+      site: c.site,
+      email: c.email,
+      savedAt: c.savedAt ?? "",
+      moves: movesOf(c.moves),
+      ...(auth === "atlassian" ? { cloudId: typeof c.cloudId === "string" ? c.cloudId : undefined, sites: sitesOf(c.sites) } : {}),
+    };
   } catch {
     return null;
   }
@@ -57,6 +86,7 @@ const doFetch: typeof gatewayFetch = (...a) => (testFetch ?? gatewayFetch)(...a)
 export function useForTests(opts: { file?: string; fetch?: typeof gatewayFetch }) {
   if (opts.file) testFile = opts.file;
   if (opts.fetch) testFetch = opts.fetch;
+  atlassian.useForTests({ fetch: opts.fetch });
 }
 
 /** "your-team.example.net" or "https://…/jira/browse/X" → "https://your-team.example.net". Throws if it isn't an https address. */
@@ -108,18 +138,150 @@ async function callSaved(site: string, email: string, token: string, method: str
   }
 }
 
-async function signedIn(): Promise<{ site: string; email: string; token: string }> {
+// ── What Kuroko does in Jira, either way in ────────────────────────────────────────────────
+
+/** Answers in the shape of Jira's REST API, whichever way they were asked. */
+interface Ops {
+  site: string;
+  search(jql: string, fields: string[], max: number, next?: string): Promise<unknown>;
+  issue(key: string, opts: { fields?: string[]; names?: boolean }): Promise<unknown>;
+  comment(key: string, text: string): Promise<unknown>;
+  transitions(key: string): Promise<unknown>;
+  transition(key: string, id: string): Promise<void>;
+  link(key: string, url: string, title: string): Promise<void>;
+  statuses(): Promise<string[] | null>;
+}
+
+function tokenOps(site: string, email: string, token: string): Ops {
+  const k = (key: string) => encodeURIComponent(key);
+  const go = (method: string, path: string, body?: unknown) => callSaved(site, email, token, method, path, body);
+  return {
+    site,
+    search: (jql, fields, max, next) => go("POST", "/rest/api/3/search/jql", { jql, fields, maxResults: max, ...(next ? { nextPageToken: next } : {}) }),
+    issue: (key, o) => go("GET", `/rest/api/3/issue/${k(key)}${o.fields ? `?fields=${o.fields.join(",")}` : o.names ? "?expand=names" : ""}`),
+    comment: (key, text) => go("POST", `/rest/api/3/issue/${k(key)}/comment`, { body: textToAdf(text) }),
+    transitions: (key) => go("GET", `/rest/api/3/issue/${k(key)}/transitions`),
+    transition: async (key, id) => void (await go("POST", `/rest/api/3/issue/${k(key)}/transitions`, { transition: { id } })),
+    // globalId: linking the same pull request again updates the link instead of adding one.
+    link: async (key, url, title) => void (await go("POST", `/rest/api/3/issue/${k(key)}/remotelink`, { globalId: url, object: { url, title } })),
+    statuses: async () => {
+      const r = await go("GET", "/rest/api/3/status");
+      return (Array.isArray(r) ? r : []).flatMap((s) => strOf(obj(s).name) ?? []);
+    },
+  };
+}
+
+/** A tool's parameters, by what they're for: the first name the tool has is used. */
+const PARAMS: Record<string, string[]> = {
+  cloudId: ["cloudId"],
+  key: ["issueIdOrKey", "issueKey", "workItemIdOrKey", "workItemKey", "issueId", "key"],
+  jql: ["jql"],
+  fields: ["fields"],
+  max: ["maxResults", "limit"],
+  next: ["nextPageToken", "cursor", "pageToken"],
+  expand: ["expand"],
+  comment: ["commentBody", "body", "comment", "text"],
+  transition: ["transition", "transitionId"],
+  url: ["url", "linkUrl"],
+  title: ["title", "linkTitle"],
+  globalId: ["globalId"],
+};
+
+const typeIs = (schema: Record<string, unknown>, t: string) => schema.type === t || (Array.isArray(schema.type) && schema.type.includes(t));
+
+/** A tool's arguments, named as its schema names them. Throws (and notes its parameters) if one it needs isn't known. */
+function argsFor(tool: atlassian.Tool, want: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [what, value] of Object.entries(want)) {
+    if (value === undefined) continue;
+    const name = PARAMS[what]?.find((n) => n in tool.props);
+    if (!name) continue;
+    const schema = tool.props[name];
+    if (what === "fields" && typeIs(schema, "string") && Array.isArray(value)) out[name] = value.join(",");
+    else if (what === "transition") out[name] = typeIs(schema, "object") ? { id: value } : value;
+    else if (what === "comment" && typeIs(schema, "object")) out[name] = textToAdf(String(value));
+    else out[name] = value;
+  }
+  // A link given as one object, as Jira's own API takes it.
+  if (want.url && !PARAMS.url.some((n) => n in out) && "object" in tool.props) out.object = { url: want.url, title: want.title };
+  const missing = tool.required.filter((r) => !(r in out));
+  if (missing.length) {
+    atlassian.noteParams(tool, "a parameter Kuroko doesn't know");
+    throw new Error(`Atlassian's ${tool.name} now needs ${missing.join(", ")}, which this version of Kuroko doesn't fill in. Update Kuroko, or connect with an API token instead.`);
+  }
+  return out;
+}
+
+async function tool(what: string, ...names: string[]): Promise<atlassian.Tool> {
+  const t = await atlassian.findTool(...names);
+  if (!t) throw new Error(`Atlassian's MCP server has no tool to ${what}. Connect with an API token instead.`);
+  return t;
+}
+
+/** An object answer, or the one inside it (some tools wrap theirs). */
+const unwrap = (r: unknown, inner: string): Record<string, unknown> => {
+  const o = obj(r);
+  return o[inner] && typeof o[inner] === "object" && !Array.isArray(o[inner]) ? obj(o[inner]) : o;
+};
+
+function atlassianOps(site: string, cloudId: string): Ops {
+  const run = async (what: string, names: string[], want: Record<string, unknown>) => {
+    const t = await tool(what, ...names);
+    try {
+      return await atlassian.callTool(t, argsFor(t, { cloudId, ...want }));
+    } catch (e) {
+      atlassian.noteParams(t, "failed");
+      throw e;
+    }
+  };
+  return {
+    site,
+    search: async (jql, fields, max, next) => {
+      const r = await run("search tickets", ["searchJiraIssuesUsingJql"], { jql, fields, max, next });
+      return Array.isArray(r) ? { issues: r, isLast: true } : r;
+    },
+    issue: async (key, o) => unwrap(await run("read a ticket", ["getJiraIssue"], { key, fields: o.fields, expand: o.names ? "names" : undefined }), "issue"),
+    comment: (key, text) => run("comment", ["addCommentToJiraIssue", "addOrEditJiraIssueComment"], { key, comment: text }),
+    transitions: async (key) => {
+      const r = await run("list a ticket's moves", ["getTransitionsForJiraIssue", "listJiraIssueTransitions"], { key });
+      return Array.isArray(r) ? { transitions: r } : r;
+    },
+    transition: async (key, id) => void (await run("move a ticket", ["transitionJiraIssue"], { key, transition: id })),
+    link: async (key, url, title) => {
+      if (!(await atlassian.findTool("createJiraIssueRemoteIssueLink"))) {
+        console.log("[jira] a pull request wasn't linked: Atlassian's MCP server has no tool for links");
+        return;
+      }
+      await run("link a pull request", ["createJiraIssueRemoteIssueLink"], { key, url, title, globalId: url });
+    },
+    // No tool lists every status: Settings → Jira suggests the ones your tickets use and can move to.
+    statuses: async () => null,
+  };
+}
+
+async function ops(): Promise<Ops> {
   const c = readConfig(file());
+  if (c?.auth === "atlassian") {
+    if (!c.cloudId || !(await atlassian.hasTokens())) throw new Error("Jira isn't connected. Connect it in Settings → Jira.");
+    return atlassianOps(c.site, c.cloudId);
+  }
   const token = c && (await theKeychain().get(SERVICE));
   if (!c || !token) throw new Error("Jira isn't connected. Connect it in Settings → Jira.");
-  return { site: c.site, email: c.email, token };
+  return tokenOps(c.site, c.email, token);
 }
+
+// ── Connecting ─────────────────────────────────────────────────────────────────────────────
 
 export async function status(): Promise<JiraStatus> {
   const c = readConfig(file());
-  if (!c) return { connected: false, site: null, email: null, tokenLast4: null, savedAt: null, refused: false, moves: NO_MOVES };
+  const none = { connected: false, auth: null, site: null, email: null, tokenLast4: null, savedAt: null, refused: false, moves: NO_MOVES, sites: [] };
+  if (!c) return none;
+  if (c.auth === "atlassian") {
+    const has = await atlassian.hasTokens();
+    return { connected: has && !!c.cloudId, auth: "atlassian", site: c.site, email: c.email || null, tokenLast4: null, savedAt: c.savedAt || null, refused: has && atlassian.refused, moves: c.moves, sites: c.sites ?? [] };
+  }
   const token = await theKeychain().get(SERVICE);
-  return { connected: !!token, site: c.site, email: c.email, tokenLast4: token ? token.slice(-4) : null, savedAt: c.savedAt || null, refused: !!token && refused, moves: c.moves };
+  return { connected: !!token, auth: "token", site: c.site, email: c.email, tokenLast4: token ? token.slice(-4) : null, savedAt: c.savedAt || null, refused: !!token && refused, moves: c.moves, sites: [] };
 }
 
 /** Checks the token against the site (who it signs in as), then keeps all three. */
@@ -135,16 +297,58 @@ export async function connect(rawSite: string, rawEmail: string, rawToken: strin
     if (e instanceof Refused) throw new Error("Jira didn't accept that email and token together. Check both, and that the token hasn't expired.");
     throw e;
   }
+  const before = readConfig(file());
   await theKeychain().set(SERVICE, token);
+  if (before?.auth === "atlassian") await atlassian.forget();
   refused = false;
   // Reconnecting keeps the moves set before.
-  writeConfig({ site, email, savedAt: new Date().toISOString(), moves: readConfig(file())?.moves ?? NO_MOVES });
+  writeConfig({ auth: "token", site, email, savedAt: new Date().toISOString(), moves: before?.moves ?? NO_MOVES });
   return status();
 }
 
-/** Forgets the site and removes the token from the Keychain. */
+/**
+ * Signs in with your Atlassian account in the browser (atlassian.ts), then picks the Jira site:
+ * the one whose address you gave, if any, or the account's first.
+ */
+export async function connectAtlassian(rawSite?: string): Promise<JiraStatus> {
+  const wanted = rawSite?.trim() ? siteOf(rawSite) : null;
+  await atlassian.signIn();
+  const resources = await tool("find your Jira sites", "getAccessibleAtlassianResources");
+  const sites = sitesOf(await atlassian.callTool(resources, {}));
+  if (!sites.length) throw new Error("Your Atlassian account has no Jira site Kuroko can use.");
+  const site = (wanted && sites.find((s) => s.url === wanted)) || sites[0];
+  if (wanted && site.url !== wanted) console.log("[jira] the site given isn't one this Atlassian account can use; using its first");
+  let email = "";
+  const who = await atlassian.findTool("atlassianUserInfo");
+  if (who) {
+    const me = obj(await atlassian.callTool(who, {}).catch(() => null));
+    email = strOf(me.email) ?? strOf(me.name) ?? "";
+  }
+  const before = readConfig(file());
+  if (before?.auth === "token") await theKeychain().remove(SERVICE);
+  refused = false;
+  writeConfig({ auth: "atlassian", site: site.url, email, savedAt: new Date().toISOString(), moves: before?.moves ?? NO_MOVES, cloudId: site.id, sites });
+  return status();
+}
+
+/** Stops a sign-in that's waiting for you in the browser. */
+export function cancelSignIn() {
+  atlassian.cancelSignIn();
+}
+
+/** Signed in with Atlassian: switches to another of the account's Jira sites. */
+export async function setSite(id: string): Promise<JiraStatus> {
+  const c = readConfig(file());
+  const site = c?.sites?.find((s) => s.id === id);
+  if (!c || c.auth !== "atlassian" || !site) throw new Error("That isn't one of your Jira sites.");
+  writeConfig({ ...c, site: site.url, cloudId: site.id });
+  return status();
+}
+
+/** Forgets the site and removes the token or sign-in from the Keychain. */
 export async function disconnect(): Promise<void> {
   await theKeychain().remove(SERVICE);
+  await atlassian.forget();
   refused = false;
   if (existsSync(file())) unlinkSync(file());
   if (existsSync(movedFile())) unlinkSync(movedFile());
@@ -186,21 +390,14 @@ const LIST_FIELDS = ["summary", "status", "priority", "issuetype", "project", "u
 
 /** Your open tickets (not in a done status), most recently changed first. */
 export async function myIssues(): Promise<JiraIssue[]> {
-  const { site, email, token } = await signedIn();
+  const o = await ops();
   const out: JiraIssue[] = [];
   let next: string | undefined;
   // Up to 200, in pages of 100 (the enhanced search pages by token).
   for (let page = 0; page < 2; page++) {
-    const r = obj(
-      await callSaved(site, email, token, "POST", "/rest/api/3/search/jql", {
-        jql: "assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC",
-        fields: LIST_FIELDS,
-        maxResults: 100,
-        ...(next ? { nextPageToken: next } : {}),
-      }),
-    );
+    const r = obj(await o.search("assignee = currentUser() AND statusCategory != Done ORDER BY updated DESC", LIST_FIELDS, 100, next));
     for (const i of Array.isArray(r.issues) ? r.issues : []) {
-      const issue = issueOf(i, site);
+      const issue = issueOf(i, o.site);
       if (issue) out.push(issue);
     }
     next = strOf(r.nextPageToken) ?? undefined;
@@ -212,9 +409,9 @@ export async function myIssues(): Promise<JiraIssue[]> {
 /** One ticket, with its description and acceptance criteria as plain text. */
 export async function issue(key: string): Promise<JiraIssueDetail> {
   if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
-  const { site, email, token } = await signedIn();
-  const r = obj(await callSaved(site, email, token, "GET", `/rest/api/3/issue/${encodeURIComponent(key)}?expand=names`));
-  const base = issueOf(r, site);
+  const o = await ops();
+  const r = obj(await o.issue(key, { names: true }));
+  const base = issueOf(r, o.site);
   if (!base) throw new Error("Jira couldn't find that ticket.");
   const f = obj(r.fields) as Fields;
   // Acceptance criteria are a custom field: found by its name ("Acceptance Criteria" or similar).
@@ -230,7 +427,7 @@ export async function issue(key: string): Promise<JiraIssueDetail> {
 
 function commentOf(raw: unknown): JiraComment | null {
   const c = obj(raw);
-  const id = strOf(c.id);
+  const id = strOf(c.id) ?? (typeof c.id === "number" ? String(c.id) : null);
   if (!id) return null;
   return { id, author: strOf(obj(c.author).displayName) ?? "Someone", created: strOf(c.created) ?? "", body: fieldText(c.body) };
 }
@@ -241,11 +438,12 @@ export async function addComment(key: string, raw: string): Promise<JiraComment>
   const text = raw.trim();
   if (!text) throw new Error("Write a comment first.");
   if (text.length > 30_000) throw new Error("That comment is too long for Jira.");
-  const { site, email, token } = await signedIn();
-  const r = await callSaved(site, email, token, "POST", `/rest/api/3/issue/${encodeURIComponent(key)}/comment`, { body: textToAdf(text) });
-  const c = commentOf(r);
-  if (!c) throw new Error("Jira didn't say whether the comment was posted. Check the ticket in Jira.");
-  return c;
+  const o = await ops();
+  const c = commentOf(unwrap(await o.comment(key, text), "comment"));
+  if (c) return c;
+  // Signed in with Atlassian, the tool may only say it's done: the comment as it was written.
+  if (readConfig(file())?.auth === "atlassian") return { id: `new-${Date.now()}`, author: "You", created: new Date().toISOString(), body: text };
+  throw new Error("Jira didn't say whether the comment was posted. Check the ticket in Jira.");
 }
 
 const KEY_RE = /^[A-Za-z][A-Za-z0-9_]*-\d+$/;
@@ -257,12 +455,8 @@ const categoryOf = (raw: unknown): "todo" | "doing" | "done" => {
 /** A ticket's status, and the moves Jira allows from it (its workflow decides). */
 export async function transitions(key: string): Promise<JiraTransitions> {
   if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
-  const { site, email, token } = await signedIn();
-  const k = encodeURIComponent(key);
-  const [issueRaw, listRaw] = await Promise.all([
-    callSaved(site, email, token, "GET", `/rest/api/3/issue/${k}?fields=status`),
-    callSaved(site, email, token, "GET", `/rest/api/3/issue/${k}/transitions`),
-  ]);
+  const o = await ops();
+  const [issueRaw, listRaw] = await Promise.all([o.issue(key, { fields: ["status"] }), o.transitions(key)]);
   const st = obj(obj(obj(issueRaw).fields).status);
   const list = Array.isArray(obj(listRaw).transitions) ? (obj(listRaw).transitions as unknown[]) : [];
   return {
@@ -270,7 +464,7 @@ export async function transitions(key: string): Promise<JiraTransitions> {
     statusCategory: categoryOf(st.statusCategory),
     transitions: list.flatMap((raw) => {
       const t = obj(raw);
-      const id = strOf(t.id);
+      const id = strOf(t.id) ?? (typeof t.id === "number" ? String(t.id) : null);
       const to = obj(t.to);
       const toName = strOf(to.name);
       return id && toName ? [{ id, name: strOf(t.name) ?? toName, to: toName, toCategory: categoryOf(to.statusCategory) }] : [];
@@ -282,19 +476,22 @@ export async function transitions(key: string): Promise<JiraTransitions> {
 export async function transition(key: string, id: string): Promise<JiraTransitions> {
   if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
   if (!/^\d+$/.test(id)) throw new Error("Not a move Jira offered.");
-  const { site, email, token } = await signedIn();
-  await callSaved(site, email, token, "POST", `/rest/api/3/issue/${encodeURIComponent(key)}/transitions`, { transition: { id } });
+  await (await ops()).transition(key, id);
   return transitions(key);
 }
 
-/** Every status name your Jira has, for Settings → Jira's suggestions. */
+/**
+ * Every status name your Jira has, for Settings → Jira's suggestions. Signed in with Atlassian
+ * (no tool lists them): the statuses your tickets are in, and those a few of them can move to.
+ */
 export async function statusNames(): Promise<string[]> {
-  const { site, email, token } = await signedIn();
-  const r = await callSaved(site, email, token, "GET", "/rest/api/3/status");
-  const names = new Set<string>();
-  for (const s of Array.isArray(r) ? r : []) {
-    const n = strOf(obj(s).name);
-    if (n) names.add(n);
+  const o = await ops();
+  const names = new Set(await o.statuses());
+  if (!names.size) {
+    const mine = await myIssues();
+    for (const i of mine) if (i.status) names.add(i.status);
+    const moves = await Promise.all(mine.slice(0, 5).map((i) => transitions(i.key).catch(() => null)));
+    for (const m of moves) for (const t of m?.transitions ?? []) names.add(t.to);
   }
   return [...names].sort((a, b) => a.localeCompare(b));
 }
@@ -337,28 +534,23 @@ export async function taskStep(taskId: string, key: string | null, stage: Stage,
   if (before?.key === key && RANK[before.stage] >= RANK[stage]) return;
   moving.add(taskId);
   try {
-    const { site, email, token } = await signedIn();
-    const k = encodeURIComponent(key);
+    const o = await ops();
     if (target) {
       const now = await transitions(key);
       const same = (s: string) => s.trim().toLowerCase() === target.toLowerCase();
       if (now.statusCategory !== "done" && !same(now.status)) {
         const move = now.transitions.find((t) => same(t.to));
-        if (move) await callSaved(site, email, token, "POST", `/rest/api/3/issue/${k}/transitions`, { transition: { id: move.id } });
+        if (move) await o.transition(key, move.id);
         else console.log(`[jira] a ticket wasn't moved for step "${stage}": its workflow has no move to that status from where it is`);
       }
     }
-    if (link) {
-      // globalId: linking the same pull request again updates the link instead of adding one.
-      await callSaved(site, email, token, "POST", `/rest/api/3/issue/${k}/remotelink`, {
-        globalId: prUrl,
-        object: { url: prUrl, title: `Pull request ${prUrl.replace(/^https:\/\/[^/]+\//, "")}` },
-      });
-    }
+    if (link) await o.link(key, prUrl, `Pull request ${prUrl.replace(/^https:\/\/[^/]+\//, "")}`);
     recordMoved(taskId, key, stage);
   } catch (e) {
-    // Not recorded: tried again at the next step or read. The message never holds ticket text.
-    console.log(`[jira] moving a ticket for step "${stage}" failed: ${e instanceof Error ? e.message : "unknown"}`);
+    // Not recorded: tried again at the next step or read. Only the kind of failure is noted:
+    // a message from Atlassian's tools could quote the ticket.
+    const m = e instanceof Error ? e.message : "unknown";
+    console.log(`[jira] moving a ticket for step "${stage}" failed: ${m.startsWith("Jira: ") ? "Jira said no" : m}`);
   } finally {
     moving.delete(taskId);
   }

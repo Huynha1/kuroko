@@ -469,9 +469,15 @@ const findTask = (taskId: unknown) => {
 
 function handle(method: string, p: Record<string, unknown>): unknown {
   switch (method) {
+    case "jira.signIn":
+      return new Promise((r) => setTimeout(() => r(handle("jira.status", {})), 1500));
+    case "jira.cancelSignIn":
+      return null;
+    case "jira.setSite":
+      return handle("jira.status", {});
     case "jira.status":
       // ?jira=refused: the saved token was refused (expired).
-      return { connected: true, site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused", moves: jiraMoves };
+      return { connected: true, auth: new URLSearchParams(location.search).get("jira") === "token" ? "token" : "atlassian", sites: [{ id: "c1", url: JIRA_SITE, name: "Your team" }, { id: "c2", url: "https://other-team.example.net", name: "Other team" }], site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused", moves: jiraMoves };
     case "jira.issues":
       return JIRA_ISSUES;
     case "jira.issue": {

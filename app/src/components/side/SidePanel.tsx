@@ -439,7 +439,7 @@ function Tab({
   const el = (
     <Tooltip delayDuration={200} open={dragging ? false : undefined}>
       <TooltipTrigger asChild>{tabEl}</TooltipTrigger>
-      <TooltipContent side="bottom" align="start" sideOffset={4} className="max-w-80 flex-col items-start gap-0.5 text-left">
+      <TooltipContent data-covers-app side="bottom" align="start" sideOffset={4} className="max-w-80 flex-col items-start gap-0.5 text-left">
         <span className="break-words">{title}</span>
         {where && where !== title && <span className="break-all opacity-60">{where}</span>}
       </TooltipContent>

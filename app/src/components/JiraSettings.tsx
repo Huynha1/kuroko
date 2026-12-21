@@ -8,8 +8,9 @@ import { refreshJira, setJiraStatus, useJiraStatus } from "@/lib/jira";
 import type { JiraMoves } from "@/types";
 
 /**
- * Settings → Jira: connect with your site, email and an API token (kept in the Keychain; only
- * its last 4 characters come back), or disconnect. Once connected: where tasks move their tickets.
+ * Settings → Jira: sign in with your Atlassian account (in the browser, through Atlassian's MCP
+ * server), or connect with your site, email and an API token (kept in the Keychain; only its last
+ * 4 characters come back); or disconnect. Once connected: where tasks move their tickets.
  */
 export function JiraSettings() {
   const status = useJiraStatus();
@@ -17,8 +18,11 @@ export function JiraSettings() {
   const [email, setEmail] = useState("");
   const [token, setToken] = useState("");
   const [busy, setBusy] = useState(false);
+  const [signingIn, setSigningIn] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  /** Showing the connect form while connected (to replace the token or sign in again). */
   const [replacing, setReplacing] = useState(false);
+  const [useToken, setUseToken] = useState(false);
 
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -35,6 +39,23 @@ export function JiraSettings() {
     }
   };
 
+  const signIn = async () => {
+    setBusy(true);
+    setSigningIn(true);
+    setError(null);
+    try {
+      setJiraStatus(await daemon.jiraSignIn());
+      setReplacing(false);
+      setUseToken(false);
+    } catch (err) {
+      const text = errorText(err);
+      if (!/cancelled/i.test(text)) setError(text);
+    } finally {
+      setBusy(false);
+      setSigningIn(false);
+    }
+  };
+
   const disconnect = async () => {
     setBusy(true);
     setError(null);
@@ -48,48 +69,146 @@ export function JiraSettings() {
     }
   };
 
+  const pickSite = async (id: string) => {
+    setError(null);
+    try {
+      setJiraStatus(await daemon.jiraSetSite(id));
+      void refreshJira();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  };
+
   if (!status) return <p className="text-xs text-muted-foreground">Loading…</p>;
+
+  const errorBox = error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>;
 
   if (status.connected && !replacing) {
     const saved = status.savedAt ? new Date(status.savedAt).toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" }) : null;
+    const viaAtlassian = status.auth === "atlassian";
     return (
       <div className="space-y-3">
         <div className="rounded-lg border px-3 py-2.5 text-sm">
           <div className="flex items-center gap-2">
             {status.refused ? <CircleAlert className="size-4 shrink-0 text-red-400" /> : <CheckCircle2 className="size-4 shrink-0 text-emerald-400" />}
-            <span className="min-w-0 flex-1 truncate font-medium">{status.site?.replace(/^https:\/\//, "")}</span>
+            {viaAtlassian && status.sites.length > 1 ? (
+              <select
+                value={status.sites.find((x) => x.url === status.site)?.id ?? ""}
+                onChange={(e) => void pickSite(e.target.value)}
+                className="min-w-0 flex-1 truncate rounded-md border bg-background px-1.5 py-0.5 font-medium"
+                title="Your Atlassian account can use more than one Jira site: pick the one Kuroko shows"
+              >
+                {status.sites.map((x) => (
+                  <option key={x.id} value={x.id}>
+                    {x.url.replace(/^https:\/\//, "")}
+                  </option>
+                ))}
+              </select>
+            ) : (
+              <span className="min-w-0 flex-1 truncate font-medium">{status.site?.replace(/^https:\/\//, "")}</span>
+            )}
           </div>
           <p className="mt-1 text-xs text-muted-foreground">
-            {status.email} · token ending {status.tokenLast4}
-            {saved && `, saved ${saved}`}
+            {viaAtlassian ? (
+              <>
+                Signed in with Atlassian{status.email && ` as ${status.email}`}
+                {saved && `, ${saved}`}
+              </>
+            ) : (
+              <>
+                {status.email} · token ending {status.tokenLast4}
+                {saved && `, saved ${saved}`}
+              </>
+            )}
           </p>
           {status.refused && (
-            <p className="mt-2 text-xs text-red-400">Jira refused this token: it has expired or been revoked. Make a new one and reconnect.</p>
+            <p className="mt-2 text-xs text-red-400">
+              {viaAtlassian ? "Atlassian refused the sign-in: it has expired or been revoked. Sign in again." : "Jira refused this token: it has expired or been revoked. Make a new one and reconnect."}
+            </p>
           )}
         </div>
-        {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+        {signingIn && <p className="text-xs text-muted-foreground">Approve Kuroko on the Atlassian page that opened in your browser, then come back here.</p>}
+        {errorBox}
         <div className="flex gap-2">
-          <Button
-            size="sm"
-            onClick={() => {
-              setSite(status.site ?? "");
-              setEmail(status.email ?? "");
-              setReplacing(true);
-            }}
-            disabled={busy}
-            variant={status.refused ? "default" : "outline"}
-          >
-            {status.refused ? "Reconnect" : "Replace token"}
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => void disconnect()} disabled={busy}>
-            Disconnect
-          </Button>
+          {viaAtlassian ? (
+            <Button size="sm" onClick={() => void signIn()} disabled={busy} variant={status.refused ? "default" : "outline"}>
+              {signingIn ? <><Loader2 className="size-3.5 animate-spin" /> Waiting for your browser…</> : "Sign in again"}
+            </Button>
+          ) : (
+            <Button
+              size="sm"
+              onClick={() => {
+                setSite(status.site ?? "");
+                setEmail(status.email ?? "");
+                setUseToken(true);
+                setReplacing(true);
+              }}
+              disabled={busy}
+              variant={status.refused ? "default" : "outline"}
+            >
+              {status.refused ? "Reconnect" : "Replace token"}
+            </Button>
+          )}
+          {signingIn ? (
+            <Button size="sm" variant="ghost" onClick={() => void daemon.jiraCancelSignIn()}>
+              Cancel
+            </Button>
+          ) : (
+            <Button size="sm" variant="ghost" onClick={() => void disconnect()} disabled={busy}>
+              Disconnect
+            </Button>
+          )}
         </div>
-        <p className="text-xs text-muted-foreground">Disconnecting removes the token from the Keychain and forgets these settings.</p>
+        <p className="text-xs text-muted-foreground">
+          {viaAtlassian ? "Disconnecting signs Kuroko out of Atlassian on this Mac and forgets these settings." : "Disconnecting removes the token from the Keychain and forgets these settings."}
+          {!viaAtlassian && (
+            <>
+              {" "}
+              <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => void signIn()} disabled={busy}>
+                Sign in with Atlassian instead
+              </button>
+              , with no token to make.
+            </>
+          )}
+        </p>
         {!status.refused && <MovesSettings moves={status.moves} />}
       </div>
     );
   }
+
+  if (!useToken)
+    return (
+      <div className="space-y-3">
+        <div className="flex gap-2">
+          <Button size="sm" onClick={() => void signIn()} disabled={busy}>
+            {signingIn ? <><Loader2 className="size-3.5 animate-spin" /> Waiting for your browser…</> : "Sign in with Atlassian"}
+          </Button>
+          {signingIn && (
+            <Button size="sm" variant="ghost" onClick={() => void daemon.jiraCancelSignIn()}>
+              Cancel
+            </Button>
+          )}
+          {replacing && !signingIn && (
+            <Button size="sm" variant="ghost" onClick={() => (setReplacing(false), setError(null))}>
+              Back
+            </Button>
+          )}
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {signingIn
+            ? "Approve Kuroko on the Atlassian page that opened in your browser, then come back here."
+            : "Opens Atlassian in your browser to approve Kuroko, as you would for other AI tools. Nothing to copy or paste. Kuroko reads your tickets, and changes them only as you ask: the comments you post, the statuses you pick, and the moves you turn on once connected."}
+        </p>
+        {errorBox}
+        <p className="text-xs text-muted-foreground">
+          If your company blocks the sign-in,{" "}
+          <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => (setUseToken(true), setError(null))} disabled={busy}>
+            connect with an API token instead
+          </button>
+          .
+        </p>
+      </div>
+    );
 
   return (
     <form onSubmit={connect} className="space-y-3">
@@ -115,16 +234,25 @@ export function JiraSettings() {
           Make one in your Jira account settings: your profile picture → Manage account → Security → API tokens. It's checked with Jira, then kept in the Keychain. Kuroko reads your tickets, and changes them only as you ask: the comments you post, the statuses you pick, and the moves you turn on below once connected.
         </p>
       </div>
-      {error && <p className="rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+      {errorBox}
       <div className="flex gap-2">
         <Button type="submit" size="sm" disabled={busy || !site.trim() || !email.trim() || !token.trim()}>
           {busy ? <><Loader2 className="size-3.5 animate-spin" /> Checking…</> : "Connect"}
         </Button>
-        {replacing && (
-          <Button type="button" size="sm" variant="ghost" onClick={() => (setReplacing(false), setToken(""), setError(null))} disabled={busy}>
-            Cancel
-          </Button>
-        )}
+        <Button
+          type="button"
+          size="sm"
+          variant="ghost"
+          onClick={() => {
+            setToken("");
+            setError(null);
+            if (replacing) setReplacing(false), setUseToken(false);
+            else setUseToken(false);
+          }}
+          disabled={busy}
+        >
+          {replacing ? "Cancel" : "Back to Atlassian sign-in"}
+        </Button>
       </div>
     </form>
   );

@@ -389,6 +389,12 @@ async function handle(req: Request): Promise<unknown> {
       return jira.status();
     case "jira.connect":
       return jira.connect(String(p.site ?? ""), String(p.email ?? ""), String(p.token ?? ""));
+    case "jira.signIn":
+      return jira.connectAtlassian(typeof p.site === "string" ? p.site : undefined);
+    case "jira.cancelSignIn":
+      return jira.cancelSignIn(), null;
+    case "jira.setSite":
+      return jira.setSite(str(p, "id"));
     case "jira.disconnect":
       return jira.disconnect().then(() => null);
     case "jira.issues":

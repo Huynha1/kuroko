@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 66;
+export const PROTOCOL_VERSION = 67;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -640,8 +640,17 @@ export interface IncomingCommits {
 }
 
 /** Jira (Settings → Jira): connected or not. The token itself is never sent: its last 4 characters only. */
+/** A Jira site your Atlassian account can use (signed in with Atlassian). */
+export interface JiraSite {
+  id: string;
+  url: string;
+  name: string;
+}
+
 export interface JiraStatus {
   connected: boolean;
+  /** How Kuroko signs in: your Atlassian account (in the browser) or an API token; null: not set up. */
+  auth: "atlassian" | "token" | null;
   site: string | null;
   email: string | null;
   tokenLast4: string | null;
@@ -650,6 +659,8 @@ export interface JiraStatus {
   refused: boolean;
   /** Where a task's ticket moves on its own (Settings → Jira); all off by default. */
   moves: JiraMoves;
+  /** Signed in with Atlassian: every Jira site the account can use (to switch between them). */
+  sites: JiraSite[];
 }
 
 /**

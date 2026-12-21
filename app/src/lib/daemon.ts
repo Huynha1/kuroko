@@ -32,6 +32,10 @@ export const daemon = {
   chatContextUsage: (chatId: string) => request<ContextUsage>("chats.contextUsage", { chatId }),
   jiraConnect: (site: string, email: string, token: string) => request<JiraStatus>("jira.connect", { site, email, token }),
   jiraDisconnect: () => request<null>("jira.disconnect"),
+  /** Opens Atlassian's approval page in the browser; resolves once you've approved (or it's cancelled). */
+  jiraSignIn: (site?: string) => request<JiraStatus>("jira.signIn", { site }),
+  jiraCancelSignIn: () => request<null>("jira.cancelSignIn"),
+  jiraSetSite: (id: string) => request<JiraStatus>("jira.setSite", { id }),
   jiraIssues: () => request<JiraIssue[]>("jira.issues"),
   jiraIssue: (key: string) => request<JiraIssueDetail>("jira.issue", { key }),
   /** Posts a comment on the ticket, as you. */

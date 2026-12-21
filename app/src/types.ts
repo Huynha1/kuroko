@@ -421,8 +421,17 @@ export interface DevServer {
 
 /** A repo's base commits that its branch doesn't have yet (mirrors daemon/src/protocol.ts). */
 /** Jira (Settings → Jira): connected or not. The token itself never reaches the app: its last 4 characters only. */
+/** A Jira site your Atlassian account can use (signed in with Atlassian). */
+export interface JiraSite {
+  id: string;
+  url: string;
+  name: string;
+}
+
 export interface JiraStatus {
   connected: boolean;
+  /** How Kuroko signs in: your Atlassian account (in the browser) or an API token; null: not set up. */
+  auth: "atlassian" | "token" | null;
   site: string | null;
   email: string | null;
   tokenLast4: string | null;
@@ -431,6 +440,8 @@ export interface JiraStatus {
   refused: boolean;
   /** Where a task's ticket moves on its own (Settings → Jira); all off by default. */
   moves: JiraMoves;
+  /** Signed in with Atlassian: every Jira site the account can use (to switch between them). */
+  sites: JiraSite[];
 }
 
 /** Statuses a task's ticket moves to on its own, by name; null: not moved then. Only forward. */

@@ -120,7 +120,7 @@ const headers = JSON.parse(process.env.KUROKO_FETCH_HEADERS || "{}");
 const method = process.env.KUROKO_FETCH_METHOD || "GET";
 const body = process.env.KUROKO_FETCH_BODY;
 fetch(url, { method, headers, body: body || undefined, signal: AbortSignal.timeout(ms) })
-  .then(async (r) => process.stdout.write(JSON.stringify({ status: r.status, body: await r.text() })))
+  .then(async (r) => process.stdout.write(JSON.stringify({ status: r.status, body: await r.text(), headers: Object.fromEntries(r.headers) })))
   .catch((e) => { process.stderr.write(String(e && e.cause ? e.message + " (" + e.cause.message + ")" : e && e.message || e)); process.exit(1); });
 `;
 
@@ -141,7 +141,7 @@ export function gatewayFetch(
   body: string | undefined,
   env: Record<string, string>,
   timeoutMs = 15_000,
-): Promise<{ status: number; body: string }> {
+): Promise<{ status: number; body: string; headers?: Record<string, string> }> {
   const fetchEnv: Record<string, string> = { ...env, NODE_USE_SYSTEM_CA: "1", KUROKO_FETCH_HEADERS: JSON.stringify(headers), KUROKO_FETCH_METHOD: method };
   if (body !== undefined) fetchEnv.KUROKO_FETCH_BODY = body;
   return new Promise((resolve, reject) =>
@@ -152,7 +152,7 @@ export function gatewayFetch(
       (err, stdout, stderr) => {
         if (err) return reject(new Error(certHint(stderr.trim() || err.message, env)));
         try {
-          resolve(JSON.parse(stdout) as { status: number; body: string });
+          resolve(JSON.parse(stdout) as { status: number; body: string; headers?: Record<string, string> });
         } catch {
           reject(new Error("No answer"));
         }

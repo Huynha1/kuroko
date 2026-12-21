@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.50 (2026-12-21)
+
+- Jira: **Sign in with Atlassian**. Settings → Jira opens Atlassian in your browser to approve Kuroko, as you would for other AI tools, so there's no API token to make or paste. Kuroko then works through Atlassian's MCP server. If your account has more than one Jira site, pick it there. The API token stays as a fallback, for companies that block the sign-in.
+
+- Tooltips are dark with a thin border, like menus and popups, instead of a bright white box.
+
+- A tab's tooltip is no longer partly hidden under the web page below it.
+
 ## v0.1.49 (2026-12-21)
 
 - A web page's tab leaves off the site's name at the end of its title ("… - Jira", "… | GitHub"), which its icon already shows, so more of the name fits. Hover for the full title.
