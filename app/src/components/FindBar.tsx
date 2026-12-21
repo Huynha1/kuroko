@@ -53,7 +53,7 @@ export function FindBar({
   note,
   inline = false,
 }: {
-  /** In a strip (a browser tab: nothing may cover its native page), not floating. */
+  /** In a strip of its own (a browser tab: nothing may cover its native page), not floating over the view. */
   inline?: boolean;
   engine: FindEngine;
   onClose: () => void;
@@ -83,14 +83,12 @@ export function FindBar({
     onClose();
   };
   const { count, index } = engine;
-  return (
+  const card = (
     <div
       data-covers-app={inline ? undefined : ""}
       className={cn(
-        inline
-          ? "flex flex-col border-b bg-sidebar px-1 py-0.5"
-          : "z-40 flex w-72 flex-col rounded-lg border bg-popover/95 p-1 shadow-lg backdrop-blur duration-150 animate-in fade-in-0 slide-in-from-top-1",
-        className,
+        "z-40 flex w-72 flex-col rounded-lg border bg-popover/95 p-1 shadow-lg backdrop-blur duration-150 animate-in fade-in-0 slide-in-from-top-1",
+        !inline && className,
       )}
     >
       <div className="flex items-center gap-0.5">
@@ -132,6 +130,9 @@ export function FindBar({
       {note && <div className="px-2 pb-0.5 text-[10px] text-muted-foreground">{note}</div>}
     </div>
   );
+  // A browser tab: the same card as everywhere else, in a strip of its own above the page
+  // (nothing may cover the native page, so it can't float over it).
+  return inline ? <div className={cn("flex shrink-0 justify-end border-b bg-sidebar px-3 py-2", className)}>{card}</div> : card;
 }
 
 const ALL = "kuroko-find";

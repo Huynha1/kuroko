@@ -48,24 +48,49 @@ function movesOf(raw: unknown): JiraMoves {
 }
 
 /**
- * Jira sites from an answer: a list of { id, url, name } (Jira's own shape, or Atlassian's
- * tool's), a list inside an object, or text naming them (an id and an https address each).
+ * Jira sites from an answer, however it's wrapped: a list of { id, url, name } (Jira's own shape,
+ * or Atlassian's tool's), that list inside objects ({ data: ... }) or inside a JSON string, or
+ * text naming them (an id and an https address each).
  */
-function sitesOf(raw: unknown): JiraSite[] {
-  if (typeof raw === "string") return sitesInText(raw);
+function sitesOf(raw: unknown, depth = 0): JiraSite[] {
+  if (depth > 6) return [];
+  if (typeof raw === "string") {
+    const t = raw.trim();
+    if (/^[[{"]/.test(t)) {
+      try {
+        const sites = sitesOf(JSON.parse(t), depth + 1);
+        if (sites.length) return sites;
+      } catch {}
+    }
+    return sitesInText(raw);
+  }
   if (raw && typeof raw === "object" && !Array.isArray(raw)) {
-    const inner = Object.values(raw as Record<string, unknown>).find((v) => Array.isArray(v));
-    return inner ? sitesOf(inner) : sitesOf([raw]);
+    const own = siteIn(raw);
+    if (own) return [own];
+    // Every value, lists first: { data: [...] }, { data: { sites: [...] } }, { data: "[...]" }.
+    const values = Object.values(raw as Record<string, unknown>).sort((a, b) => Number(Array.isArray(b)) - Number(Array.isArray(a)));
+    for (const v of values) {
+      const sites = sitesOf(v, depth + 1);
+      if (sites.length) return sites;
+    }
+    return [];
   }
   const seen = new Set<string>();
   return (Array.isArray(raw) ? raw : []).flatMap((s) => {
-    const o = obj(s);
-    const id = strOf(o.id) ?? strOf(o.cloudId);
-    const url = strOf(o.url) ?? strOf(o.siteUrl);
-    if (!id || !url?.startsWith("https://") || seen.has(id)) return [];
-    seen.add(id);
-    return [{ id, url: url.replace(/\/+$/, ""), name: strOf(o.name) ?? url.replace(/^https:\/\//, "") }];
+    const site = siteIn(s) ?? (typeof s === "string" || (s && typeof s === "object") ? sitesOf(s, depth + 1)[0] : undefined);
+    if (!site || seen.has(site.id)) return [];
+    seen.add(site.id);
+    return [site];
   });
+}
+
+/** One site's { id, url, name } (or cloudId, siteUrl); null if it isn't one. */
+function siteIn(s: unknown): JiraSite | null {
+  const o = obj(s);
+  const id = strOf(o.id) ?? strOf(o.cloudId);
+  const url = strOf(o.url) ?? strOf(o.siteUrl);
+  if (!id || !url?.startsWith("https://")) return null;
+  return { id, url: url.replace(/\/+$/, ""), name: strOf(o.name) ?? url.replace(/^https:\/\//, "") };
 }
 
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
@@ -340,13 +365,23 @@ export async function connect(rawSite: string, rawEmail: string, rawToken: strin
  */
 export async function connectAtlassian(rawSite?: string): Promise<JiraStatus> {
   const wanted = rawSite?.trim() ? siteOf(rawSite) : null;
-  await atlassian.signIn();
+  // Given a site after a sign-in that found none, the sign-in is kept: no second trip to the browser.
+  if (!(wanted && (await atlassian.hasTokens()))) await atlassian.signIn();
   const resources = await tool("find your Jira sites", "getAccessibleAtlassianResources");
   const answer = await atlassian.callTool(resources, {});
-  const sites = sitesOf(answer);
+  let sites = sitesOf(answer);
   if (!sites.length) {
-    console.log(`[jira] no Jira site found in Atlassian's answer: ${atlassian.shapeOf(answer)}`);
-    throw new Error("Kuroko couldn't find a Jira site in what Atlassian sent back. Please send the [jira] lines from daemon.log, or connect with an API token for now.");
+    const shape = atlassian.shapeOf(answer);
+    console.log(`[jira] no Jira site found in Atlassian's answer: ${shape}`);
+    const own = wanted ? await siteById(wanted) : null;
+    if (!own) {
+      throw new Error(
+        wanted
+          ? `Kuroko couldn't find a Jira site at ${wanted.replace(/^https:\/\//, "")}. Check the address, or connect with an API token for now. (Atlassian sent ${shape}.)`
+          : `NEEDS_SITE: Atlassian didn't list your Jira site (it sent ${shape}). Enter your Jira site's address below and Kuroko will look it up.`,
+      );
+    }
+    sites = [own];
   }
   const site = (wanted && sites.find((s) => s.url === wanted)) || sites[0];
   if (wanted && site.url !== wanted) console.log("[jira] the site given isn't one this Atlassian account can use; using its first");
@@ -361,6 +396,22 @@ export async function connectAtlassian(rawSite?: string): Promise<JiraStatus> {
   refused = false;
   writeConfig({ auth: "atlassian", site: site.url, email, savedAt: new Date().toISOString(), moves: before?.moves ?? NO_MOVES, cloudId: site.id, sites });
   return status();
+}
+
+/**
+ * A Jira Cloud site's id from its address: every site answers /_edge/tenant_info with its cloud
+ * id, without signing in. Null if the address isn't a Jira Cloud site.
+ */
+async function siteById(url: string): Promise<JiraSite | null> {
+  try {
+    const r = await doFetch(`${url}/_edge/tenant_info`, "GET", { accept: "application/json" }, undefined, claudeEnv(), TIMEOUT_MS);
+    const id = r.status === 200 ? strOf(obj(JSON.parse(r.body)).cloudId) : null;
+    console.log(`[jira] looking up the site given: ${id ? "found" : `not found (${r.status})`}`);
+    return id ? { id, url, name: url.replace(/^https:\/\//, "") } : null;
+  } catch {
+    console.log("[jira] looking up the site given: couldn't reach it");
+    return null;
+  }
 }
 
 /** Stops a sign-in that's waiting for you in the browser. */

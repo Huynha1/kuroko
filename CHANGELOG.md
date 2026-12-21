@@ -7,6 +7,14 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.53 (2026-12-21)
+
+- ⌘F in a browser tab uses the same find box as chats and terminals: a floating card at the top right, in a strip above the page.
+
+- Atlassian sign-in finds your Jira site when Atlassian wraps the list in `{ data: … }` (as an object or a JSON string), at any depth. daemon.log now shows one level inside a wrapper.
+
+- Atlassian sign-in: if Atlassian doesn't list your Jira site, Settings → Jira asks for the site's address and looks it up (no second trip to the browser). The error now says what Atlassian sent back (its shape only), so you don't need to dig through daemon.log.
+
 ## v0.1.52 (2026-12-21)
 
 - ⌘W on a task's chat no longer offers to remove the task. It still closes other tabs, and ⌘⌫ removes the task (asking first).

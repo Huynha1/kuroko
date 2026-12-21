@@ -23,6 +23,8 @@ export function JiraSettings() {
   /** Showing the connect form while connected (to replace the token or sign in again). */
   const [replacing, setReplacing] = useState(false);
   const [useToken, setUseToken] = useState(false);
+  /** Signed in, but Atlassian listed no Jira site: asks for its address instead. */
+  const [askSite, setAskSite] = useState(false);
 
   const connect = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,17 +41,20 @@ export function JiraSettings() {
     }
   };
 
-  const signIn = async () => {
+  const signIn = async (siteGiven?: string) => {
     setBusy(true);
-    setSigningIn(true);
+    setSigningIn(!siteGiven);
     setError(null);
     try {
-      setJiraStatus(await daemon.jiraSignIn());
+      setJiraStatus(await daemon.jiraSignIn(siteGiven));
       setReplacing(false);
       setUseToken(false);
+      setAskSite(false);
     } catch (err) {
       const text = errorText(err);
-      if (!/cancelled/i.test(text)) setError(text);
+      const needsSite = /NEEDS_SITE: /.test(text);
+      if (needsSite) setAskSite(true);
+      if (!/cancelled/i.test(text)) setError(needsSite ? text.replace(/^.*NEEDS_SITE: /, "") : text);
     } finally {
       setBusy(false);
       setSigningIn(false);
@@ -200,6 +205,28 @@ export function JiraSettings() {
             : "Opens Atlassian in your browser to approve Kuroko, as you would for other AI tools. Nothing to copy or paste. Kuroko reads your tickets, and changes them only as you ask: the comments you post, the statuses you pick, and the moves you turn on once connected."}
         </p>
         {errorBox}
+        {askSite && !signingIn && (
+          <form
+            className="flex gap-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              void signIn(site);
+            }}
+          >
+            <Input
+              aria-label="Jira site"
+              placeholder="your-team.example.net"
+              value={site}
+              onChange={(e) => setSite(e.target.value)}
+              autoComplete="off"
+              spellCheck={false}
+              className="h-8 flex-1"
+            />
+            <Button type="submit" size="sm" disabled={busy || !site.trim()}>
+              {busy ? <Loader2 className="size-3.5 animate-spin" /> : "Use this site"}
+            </Button>
+          </form>
+        )}
         <p className="text-xs text-muted-foreground">
           If your company blocks the sign-in,{" "}
           <button type="button" className="underline underline-offset-2 hover:text-foreground" onClick={() => (setUseToken(true), setError(null))} disabled={busy}>

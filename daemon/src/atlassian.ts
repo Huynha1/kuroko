@@ -460,10 +460,16 @@ export async function callTool(tool: Tool, args: Record<string, unknown>): Promi
 }
 
 /** What an answer looks like, for daemon.log when it can't be read: its shape, never its content. */
-export function shapeOf(v: unknown): string {
+export function shapeOf(v: unknown, depth = 0): string {
   if (typeof v === "string") return `text of ${v.length} characters${/^\s*[[{]/.test(v) ? ", JSON-like" : ""}`;
-  if (Array.isArray(v)) return `a list of ${v.length}${v.length ? ` (first: ${shapeOf(v[0])})` : ""}`;
-  if (v && typeof v === "object") return `an object with ${Object.keys(v).slice(0, 12).join(", ") || "nothing"}`;
+  if (Array.isArray(v)) return `a list of ${v.length}${v.length && depth < 3 ? ` (first: ${shapeOf(v[0], depth + 1)})` : ""}`;
+  if (v && typeof v === "object") {
+    const keys = Object.keys(v).slice(0, 12);
+    if (!keys.length) return "an empty object";
+    // One level in for each key (names and shapes only), so a wrapper like { data } says what's inside.
+    const inner = depth < 3 ? keys.map((k) => `${k}: ${shapeOf((v as Record<string, unknown>)[k], depth + 1)}`) : keys;
+    return `an object with { ${inner.join("; ")} }`;
+  }
   return typeof v;
 }
 
