@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { JiraIcon } from "@/components/JiraIcon";
-import { ArrowUpRight, ChevronDown, Link2, Loader2, Play, RefreshCw, Search } from "lucide-react";
+import { ArrowUpRight, ChevronDown, Link2, Loader2, Play, RefreshCw, Search, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,12 +13,34 @@ import { openExternally } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { formatWhen } from "@/lib/duration";
 import { JiraStatusMenu, STATUS_COLOR } from "@/components/JiraStatusMenu";
-import type { JiraComment, JiraIssue, JiraIssueDetail, Task } from "@/types";
+import type { JiraAssignee, JiraComment, JiraIssue, JiraIssueDetail, JiraParent, JiraSprintView, Task } from "@/types";
 
 const GROUPS: { id: JiraIssue["statusCategory"]; label: string }[] = [
   { id: "doing", label: "In progress" },
   { id: "todo", label: "To do" },
 ];
+/** The Sprint view has done tickets too: last, dimmed. */
+const SPRINT_GROUPS: typeof GROUPS = [...GROUPS, { id: "done", label: "Done" }];
+
+type Mode = "mine" | "sprint";
+const MODE_KEY = "kuroko.issues.mode";
+const SPRINT_KEY = "kuroko.issues.sprint";
+const storedMode = (): Mode => {
+  try {
+    return localStorage.getItem(MODE_KEY) === "sprint" ? "sprint" : "mine";
+  } catch {
+    return "mine";
+  }
+};
+/** The sprint you picked last (when you're in more than one). */
+const rememberedSprint = (): number | null => {
+  try {
+    const n = Number(localStorage.getItem(SPRINT_KEY));
+    return Number.isFinite(n) && n > 0 ? n : null;
+  } catch {
+    return null;
+  }
+};
 
 const PRIORITY_COLOR: Record<string, string> = {
   highest: "text-red-400",
@@ -30,6 +52,8 @@ const PRIORITY_COLOR: Record<string, string> = {
 
 // Kept while the app runs: going back to Issues shows the last list (and tickets read) at once.
 let cached: JiraIssue[] | null = null;
+let cachedSprint: JiraSprintView | null = null;
+let lastMode: Mode = storedMode();
 const details = new Map<string, JiraIssueDetail>();
 let lastSelected: string | null = null;
 /** Comments being written, by ticket: kept while you look at other tickets or pages. */
@@ -44,7 +68,9 @@ const recheck = () => void refreshJira();
  */
 export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; onStartTask: (t: JiraIssueDetail) => void; onOpenTask: (id: string) => void }) {
   const jira = useJiraStatus();
+  const [mode, setModeState] = useState<Mode>(lastMode);
   const [issues, setIssues] = useState<JiraIssue[] | null>(cached);
+  const [view, setView] = useState<JiraSprintView | null>(cachedSprint);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
@@ -52,13 +78,27 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
   // The ticket side has focus: the list dims a little (it stays as is the other way round).
   const [ticketFocused, setTicketFocused] = useState(false);
 
-  const load = useCallback(async () => {
+  const setMode = (m: Mode) => {
+    lastMode = m;
+    try {
+      localStorage.setItem(MODE_KEY, m);
+    } catch {}
+    setModeState(m);
+  };
+
+  const load = useCallback(async (m: Mode, sprintId?: number) => {
     setLoading(true);
     setError(null);
     try {
-      const list = await daemon.jiraIssues();
-      cached = list;
-      setIssues(list);
+      if (m === "mine") {
+        const list = await daemon.jiraIssues();
+        cached = list;
+        setIssues(list);
+      } else {
+        const v = await daemon.jiraSprint(sprintId ?? rememberedSprint() ?? undefined);
+        cachedSprint = v;
+        setView(v);
+      }
       // Read again when shown: a refresh may have changed them.
       details.clear();
     } catch (err) {
@@ -71,14 +111,24 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
 
   const connected = !!jira?.connected;
   useEffect(() => {
-    if (connected) void load();
-  }, [connected, load]);
+    if (connected) void load(mode);
+  }, [connected, mode, load]);
+
+  const pickSprint = (id: number) => {
+    try {
+      localStorage.setItem(SPRINT_KEY, String(id));
+    } catch {}
+    void load("sprint", id);
+  };
+
+  const list = mode === "mine" ? issues : (view?.issues ?? null);
+  const groups = mode === "mine" ? GROUPS : SPRINT_GROUPS;
 
   /** A ticket moved (its status menu): the list and its open ticket show the new status. */
   const moved = (key: string, status: string, statusCategory: JiraIssue["statusCategory"]) => {
-    const next = (issues ?? []).map((i) => (i.key === key ? { ...i, status, statusCategory } : i));
-    cached = next;
-    setIssues(next);
+    const bump = (l: JiraIssue[]) => l.map((i) => (i.key === key ? { ...i, status, statusCategory } : i));
+    if (issues) setIssues((cached = bump(issues)));
+    if (view) setView((cachedSprint = { ...view, issues: bump(view.issues) }));
     const d = details.get(key);
     if (d) details.set(key, { ...d, status, statusCategory });
   };
@@ -89,8 +139,8 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
   };
   // The first ticket shows until you pick one.
   useEffect(() => {
-    if (issues?.length && (!selected || !issues.some((i) => i.key === selected))) pick(sorted(issues)[0].key);
-  }, [issues, selected]);
+    if (list?.length && (!selected || !list.some((i) => i.key === selected))) pick(sortedBy(list, groups)[0]?.key ?? null);
+  }, [list, selected, groups]);
 
   // Open tasks by ticket: "Open task" instead of starting a second one.
   const taskFor = useMemo(() => {
@@ -101,9 +151,13 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
 
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!issues || !q) return issues ?? [];
-    return issues.filter((i) => [i.key, i.summary, i.status, i.project ?? "", i.type ?? ""].some((s) => s.toLowerCase().includes(q)));
-  }, [issues, query]);
+    if (!list || !q) return list ?? [];
+    return list.filter((i) =>
+      [i.key, i.summary, i.status, i.project ?? "", i.type ?? "", i.parent?.summary ?? "", i.parent?.key ?? "", i.assignee?.name ?? "", i.assignee?.me ? "me you mine" : ""].some((s) =>
+        s.toLowerCase().includes(q),
+      ),
+    );
+  }, [list, query]);
 
   if (jira && !connected) {
     return (
@@ -118,20 +172,30 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
     );
   }
 
-  const current = issues?.find((i) => i.key === selected) ?? null;
+  const current = list?.find((i) => i.key === selected) ?? null;
+  const empty =
+    mode === "mine" ? (
+      <p className="py-16 text-center text-sm text-muted-foreground">No open tickets assigned to you.</p>
+    ) : (
+      <div className="mx-auto max-w-sm py-16 text-center">
+        <p className="text-sm font-medium">No active sprint found</p>
+        <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+          Kuroko finds your team's sprint from the tickets assigned to you. Once one of yours is in an active sprint (or your projects have one), it shows here.
+        </p>
+      </div>
+    );
 
   return (
     <div className="flex h-full flex-col">
       <header className="flex h-11 shrink-0 items-center gap-3 border-b px-4">
         <JiraIcon className="size-4 shrink-0 text-muted-foreground" />
         <span className="text-sm font-medium">Issues</span>
-        <span className="text-xs text-muted-foreground">assigned to you{issues ? ` · ${issues.length}` : ""}</span>
+        <ModeSwitch mode={mode} onChange={setMode} />
+        <span className="truncate text-xs text-muted-foreground">
+          {mode === "mine" ? `assigned to you${issues ? ` · ${issues.length}` : ""}` : view?.sprint ? `your team's sprint · ${view.issues.length}` : ""}
+        </span>
         <div className="flex-1" />
-        <div className="relative w-56">
-          <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
-          <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter" className="h-7 pl-7 text-xs" />
-        </div>
-        <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => void load()} disabled={loading} title="Refresh" aria-label="Refresh">
+        <Button size="sm" variant="ghost" className="h-7 px-2" onClick={() => void load(mode, view?.sprint?.id)} disabled={loading} title="Refresh" aria-label="Refresh">
           <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
         </Button>
       </header>
@@ -147,62 +211,80 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
         error && <p className="mx-4 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>
       )}
 
-      {!issues ? (
+      {!list ? (
         <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
-          <Loader2 className="size-4 animate-spin" /> Reading your tickets…
+          <Loader2 className="size-4 animate-spin" /> {mode === "mine" ? "Reading your tickets…" : "Finding your team's sprint…"}
         </div>
-      ) : issues.length === 0 ? (
-        <p className="py-16 text-center text-sm text-muted-foreground">No open tickets assigned to you.</p>
+      ) : list.length === 0 ? (
+        empty
       ) : (
         <div className="flex min-h-0 flex-1">
-          {/* The list */}
-          <ScrollArea
-            className={cn("w-[42%] max-w-md min-w-72 shrink-0 border-r transition-opacity duration-200", ticketFocused && "opacity-80")}
+          {/* The list: the sprint (Sprint view), the filter, then the tickets by status. */}
+          <div
+            className={cn("flex w-[42%] max-w-md min-w-72 shrink-0 flex-col border-r transition-opacity duration-200", ticketFocused && "opacity-80")}
             onPointerDown={() => setTicketFocused(false)}
             onFocus={() => setTicketFocused(false)}
           >
-            {shown.length === 0 ? (
-              <p className="py-16 text-center text-sm text-muted-foreground">Nothing matches "{query.trim()}".</p>
-            ) : (
-              <div className="space-y-4 p-3">
-                {GROUPS.map((g) => {
-                  const list = shown.filter((i) => i.statusCategory === g.id);
-                  if (!list.length) return null;
-                  return (
-                    <section key={g.id}>
-                      <h3 className="mb-1 px-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
-                        {g.label} <span className="font-normal">{list.length}</span>
-                      </h3>
-                      <ul className="space-y-px">
-                        {list.map((i) => (
-                          <li key={i.key}>
-                            <button
-                              onClick={() => pick(i.key)}
-                              className={cn(
-                                "w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/60",
-                                i.key === selected && "bg-muted hover:bg-muted",
-                              )}
-                            >
-                              <div className="flex items-baseline gap-2">
-                                <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{i.key}</span>
-                                <span className="min-w-0 flex-1 truncate text-sm">{i.summary}</span>
-                                {taskFor.has(i.key) && <span className="shrink-0 text-[10px] text-emerald-400">has task</span>}
-                              </div>
-                              <div className="mt-0.5 flex gap-2 text-[11px] text-muted-foreground">
-                                <span>{i.status}</span>
-                                {i.priority && <span className={PRIORITY_COLOR[i.priority.toLowerCase()] ?? ""}>{i.priority}</span>}
-                                {i.type && <span>{i.type}</span>}
-                              </div>
-                            </button>
-                          </li>
-                        ))}
-                      </ul>
-                    </section>
-                  );
-                })}
+            {mode === "sprint" && view?.sprint && <SprintCard view={view} onPick={pickSprint} />}
+            <div className="shrink-0 px-3 pt-3 pb-1">
+              <div className="relative">
+                <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
+                <Input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder={mode === "mine" ? "Filter tickets" : "Filter by ticket, epic or person"}
+                  className="h-7 pl-7 text-xs"
+                />
               </div>
-            )}
-          </ScrollArea>
+            </div>
+            <ScrollArea className="min-h-0 flex-1">
+              {shown.length === 0 ? (
+                <p className="py-16 text-center text-sm text-muted-foreground">Nothing matches "{query.trim()}".</p>
+              ) : (
+                <div className="space-y-4 p-3 pt-2">
+                  {groups.map((g) => {
+                    const inGroup = shown.filter((i) => i.statusCategory === g.id);
+                    if (!inGroup.length) return null;
+                    return (
+                      <section key={g.id}>
+                        <h3 className="mb-1 px-2 text-[11px] font-medium tracking-wide text-muted-foreground uppercase">
+                          {g.label} <span className="font-normal">{inGroup.length}</span>
+                        </h3>
+                        <ul className={cn("space-y-px", g.id === "done" && "opacity-60")}>
+                          {inGroup.map((i) => (
+                            <li key={i.key}>
+                              <button
+                                onClick={() => pick(i.key)}
+                                className={cn("w-full rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/60", i.key === selected && "bg-muted hover:bg-muted")}
+                              >
+                                <div className="flex items-baseline gap-2">
+                                  <span className="shrink-0 font-mono text-[11px] text-muted-foreground">{i.key}</span>
+                                  <span className="min-w-0 flex-1 truncate text-sm">{i.summary}</span>
+                                  {taskFor.has(i.key) && <span className="shrink-0 text-[10px] text-emerald-400">has task</span>}
+                                  {i.assignee !== undefined && <Assignee who={i.assignee} />}
+                                </div>
+                                <div className="mt-0.5 flex min-w-0 gap-2 text-[11px] text-muted-foreground">
+                                  <span className="shrink-0">{i.status}</span>
+                                  {i.priority && <span className={cn("shrink-0", PRIORITY_COLOR[i.priority.toLowerCase()] ?? "")}>{i.priority}</span>}
+                                  {i.type && <span className="shrink-0">{i.type}</span>}
+                                  {i.parent && (
+                                    <span className={cn("flex min-w-0 items-center gap-0.5", i.parent.epic && "text-violet-400/90")} title={`${i.parent.epic ? "Epic" : "Parent"} ${i.parent.key}: ${i.parent.summary}`}>
+                                      {i.parent.epic && <Zap className="size-2.5 shrink-0" />}
+                                      <span className="truncate">{i.parent.summary}</span>
+                                    </span>
+                                  )}
+                                </div>
+                              </button>
+                            </li>
+                          ))}
+                        </ul>
+                      </section>
+                    );
+                  })}
+                </div>
+              )}
+            </ScrollArea>
+          </div>
 
           {/* The ticket */}
           <div className="min-w-0 flex-1" onPointerDown={() => setTicketFocused(true)} onFocus={() => setTicketFocused(true)}>
@@ -218,9 +300,99 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
   );
 }
 
-/** In progress first, then to do, each as Jira sent them (most recently changed first). */
-function sorted(list: JiraIssue[]): JiraIssue[] {
-  return GROUPS.flatMap((g) => list.filter((i) => i.statusCategory === g.id));
+/** Mine | Sprint, in the header. */
+function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (m: Mode) => void }) {
+  return (
+    <div role="tablist" className="flex shrink-0 items-center rounded-md bg-muted/60 p-0.5 text-xs">
+      {(["mine", "sprint"] as const).map((m) => (
+        <button
+          key={m}
+          role="tab"
+          aria-selected={mode === m}
+          onClick={() => onChange(m)}
+          title={m === "mine" ? "Your open tickets" : "Every ticket in your team's active sprint"}
+          className={cn("rounded px-2 py-0.5 transition-colors", mode === m ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+        >
+          {m === "mine" ? "Mine" : "Sprint"}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The sprint at the top of the list: its name (a menu when you're in more than one), days left, goal, and how much is done. */
+function SprintCard({ view, onPick }: { view: JiraSprintView; onPick: (id: number) => void }) {
+  const s = view.sprint!;
+  const total = view.issues.length;
+  const done = view.issues.filter((i) => i.statusCategory === "done").length;
+  const doing = view.issues.filter((i) => i.statusCategory === "doing").length;
+  const days = s.endDate ? Math.ceil((new Date(s.endDate).getTime() - Date.now()) / 86_400_000) : null;
+  const left = days === null ? null : days < 0 ? "ended" : days === 0 ? "ends today" : `${days} day${days === 1 ? "" : "s"} left`;
+  return (
+    <div className="shrink-0 border-b px-3 py-2.5">
+      <div className="flex items-center gap-2">
+        {view.sprints.length > 1 ? (
+          <select
+            value={s.id}
+            onChange={(e) => onPick(Number(e.target.value))}
+            title="You're in more than one active sprint: pick the one to show"
+            className="min-w-0 flex-1 truncate rounded bg-transparent text-sm font-medium outline-none hover:bg-muted/60"
+          >
+            {view.sprints.map((x) => (
+              <option key={x.id} value={x.id}>
+                {x.name}
+              </option>
+            ))}
+          </select>
+        ) : (
+          <span className="min-w-0 flex-1 truncate text-sm font-medium">{s.name}</span>
+        )}
+        {left && <span className={cn("shrink-0 text-[11px]", days !== null && days <= 2 ? "text-orange-400" : "text-muted-foreground")}>{left}</span>}
+      </div>
+      {s.goal && (
+        <p className="mt-0.5 line-clamp-2 text-xs text-muted-foreground" title={s.goal}>
+          {s.goal}
+        </p>
+      )}
+      {total > 0 && (
+        <div className="mt-2 flex items-center gap-2" title={`${done} done, ${doing} in progress, ${total - done - doing} to do`}>
+          <div className="flex h-1.5 min-w-0 flex-1 gap-px overflow-hidden rounded-full bg-muted">
+            <div className="bg-emerald-500" style={{ width: `${(done / total) * 100}%` }} />
+            <div className="bg-sky-500" style={{ width: `${(doing / total) * 100}%` }} />
+          </div>
+          <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+            {done}/{total} done
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Who a ticket is assigned to: their initials (you: highlighted). */
+function Assignee({ who }: { who: JiraAssignee | null }) {
+  if (!who)
+    return (
+      <span title="Unassigned" className="flex size-5 shrink-0 items-center justify-center self-center rounded-full border border-dashed text-[9px] text-muted-foreground">
+        ?
+      </span>
+    );
+  return (
+    <span
+      title={who.me ? `${who.name} (you)` : who.name}
+      className={cn(
+        "flex size-5 shrink-0 items-center justify-center self-center rounded-full text-[9px] font-medium",
+        who.me ? "bg-sky-500/25 text-sky-300 ring-1 ring-sky-500/60" : "bg-muted text-muted-foreground",
+      )}
+    >
+      {initials(who.name)}
+    </span>
+  );
+}
+
+/** By group (in progress first), each as Jira sent them (most recently changed, or sprint rank). */
+function sortedBy(list: JiraIssue[], groups: typeof GROUPS): JiraIssue[] {
+  return groups.flatMap((g) => list.filter((i) => i.statusCategory === g.id));
 }
 
 function TicketPane({
@@ -286,8 +458,12 @@ function TicketPane({
           {issue.type && <span className="text-muted-foreground">{issue.type}</span>}
           {issue.project && <span className="text-muted-foreground">· {issue.project}</span>}
           {updated && <span className="text-muted-foreground">· updated {updated}</span>}
+          {issue.assignee !== undefined && (
+            <span className="text-muted-foreground">· {issue.assignee ? (issue.assignee.me ? "assigned to you" : `assigned to ${issue.assignee.name}`) : "unassigned"}</span>
+          )}
         </div>
-        <h2 className="mt-2 text-lg leading-snug font-semibold">{issue.summary}</h2>
+        {issue.parent && <ParentLink parent={issue.parent} className="mt-2" />}
+        <h2 className={cn("text-lg leading-snug font-semibold", issue.parent ? "mt-1" : "mt-2")}>{issue.summary}</h2>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {task ? (
@@ -437,7 +613,8 @@ export function TicketTab({ ticketKey }: { ticketKey: string }) {
             </button>
           )}
         </div>
-        {detail && <h2 className="mt-2 text-base leading-snug font-semibold">{detail.summary}</h2>}
+        {detail?.parent && <ParentLink parent={detail.parent} className="mt-2" />}
+        {detail && <h2 className={cn("text-base leading-snug font-semibold", detail.parent ? "mt-1" : "mt-2")}>{detail.summary}</h2>}
         <div className="mt-4 border-t pt-4">
           {error && <p className="mb-4 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
           {detail ? (
@@ -529,6 +706,21 @@ function Comments({ ticketKey, comments, onPosted }: { ticketKey: string; commen
         </div>
       </div>
     </section>
+  );
+}
+
+/** A ticket's epic (or parent ticket) above its title, as Jira shows it; opens it in Jira. */
+function ParentLink({ parent, className }: { parent: JiraParent; className?: string }) {
+  return (
+    <button
+      onClick={() => openExternally(parent.url)}
+      title={`${parent.epic ? "Epic" : "Parent"} ${parent.key}: open in Jira`}
+      className={cn("flex max-w-full min-w-0 items-center gap-1 text-xs hover:underline", parent.epic ? "text-violet-400" : "text-muted-foreground", className)}
+    >
+      {parent.epic && <Zap className="size-3 shrink-0" />}
+      <span className="truncate">{parent.summary}</span>
+      <span className="shrink-0 font-mono text-[10px] opacity-70">{parent.key}</span>
+    </button>
   );
 }
 

@@ -7,6 +7,20 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.55 (2026-12-21)
+
+- The side panel's Ticket tab shows Jira's logo dark with a blue outline, so it isn't confused with a browser tab showing Jira.
+
+- Issues has a **Sprint** view (Mine | Sprint, at the top): every ticket in your team's active sprint, with who each is assigned to (you highlighted), grouped To do / In progress / Done. A card at the top shows the sprint's name, days left, goal and how much is done; you pick the sprint there if you're in more than one. Kuroko finds the sprint from your own tickets, so there's nothing to set up.
+
+- The Issues filter moved to the top of the ticket list. In Sprint it also matches people's names.
+
+- Issues shows each ticket's epic: in the list (with a purple bolt) and above the ticket's title, in Issues and the Ticket tab. Click it to open the epic in Jira. Search matches epic names too. Subtasks show their parent ticket the same way.
+
+- The sidebar shows a task's ticket key under its title, not before it, so the title has the row's full width.
+
+- Tables in tickets and chats no longer crush a short column to one letter per line: cells wrap at spaces.
+
 ## v0.1.54 (2026-12-21)
 
 - Signed in with Atlassian, Issues lists your tickets again: Atlassian's answers come wrapped in `{ data: … }`, which Kuroko now unwraps for every tool (search, ticket, moves, comments). If the search still finds no list, daemon.log says what it got (its shape only).

@@ -152,8 +152,10 @@ const COMPONENTS: Components = {
     </div>
   ),
   thead: ({ children }) => <thead className="bg-muted/40">{children}</thead>,
-  th: ({ children }) => <th className="border-b px-3 py-2 text-left align-bottom text-[0.92em] font-medium text-muted-foreground">{children}</th>,
-  td: ({ children }) => <td className="border-b border-border/50 px-3 py-2 align-top leading-relaxed">{children}</td>,
+  // Cells wrap at spaces (break-word, not the body's "anywhere"): "anywhere" lets a column
+  // shrink to one letter, so a short first column ("Heading") was set a letter per line.
+  th: ({ children }) => <th className="border-b px-3 py-2 text-left align-bottom text-[0.92em] font-medium text-muted-foreground [overflow-wrap:break-word]">{children}</th>,
+  td: ({ children }) => <td className="border-b border-border/50 px-3 py-2 align-top leading-relaxed [overflow-wrap:break-word]">{children}</td>,
 };
 
 /**

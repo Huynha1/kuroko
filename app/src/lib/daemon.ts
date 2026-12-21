@@ -1,6 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import { noteSent } from "@/lib/recent";
-import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, ContextUsage, JiraComment, JiraIssue, JiraIssueDetail, JiraMoves, JiraStatus, JiraTransitions, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
+import type { AgentSettings, ApprovalDecision, AttachmentInput, Chat, ChatCommand, ChatEntry, ChatMode, ChatModel, Effort, FileContent, FileEntry, GatewayInput, GatewayModels, ModelSettingsCheck, McpServer, Project, SkillInfo, Doc, Vault, VaultEntry, VaultsInfo, Repo, ClaudeCodeInfo, RepoChanges, RepoInfo, RepoPullRequests, ShipStatus, IncomingCommits, ContextUsage, JiraComment, JiraIssue, JiraIssueDetail, JiraMoves, JiraSprintView, JiraStatus, JiraTransitions, Snapshot, Task, TaskLabel, StorageUsage, UsageRange, UsageStats, ModelPrice } from "@/types";
 
 /** Send one request to the daemon via the Rust bridge (src-tauri/src/daemon.rs). */
 function request<T>(method: string, params?: Record<string, unknown>): Promise<T> {
@@ -37,6 +37,7 @@ export const daemon = {
   jiraCancelSignIn: () => request<null>("jira.cancelSignIn"),
   jiraSetSite: (id: string) => request<JiraStatus>("jira.setSite", { id }),
   jiraIssues: () => request<JiraIssue[]>("jira.issues"),
+  jiraSprint: (sprintId?: number) => request<JiraSprintView>("jira.sprint", { sprintId }),
   jiraIssue: (key: string) => request<JiraIssueDetail>("jira.issue", { key }),
   /** Posts a comment on the ticket, as you. */
   jiraComment: (key: string, text: string) => request<JiraComment>("jira.comment", { key, text }),

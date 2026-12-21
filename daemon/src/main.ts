@@ -401,6 +401,8 @@ async function handle(req: Request): Promise<unknown> {
       return jira.disconnect().then(() => null);
     case "jira.issues":
       return jira.myIssues();
+    case "jira.sprint":
+      return jira.sprint(typeof p.sprintId === "number" ? p.sprintId : undefined);
     case "jira.issue":
       return jira.issue(str(p, "key"));
     case "jira.comment":

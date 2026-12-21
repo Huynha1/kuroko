@@ -434,12 +434,6 @@ export function Sidebar({
           <span className="min-w-0 flex-1">
             <span className="flex items-center gap-1.5">
               {task.urgent && <UrgentMark />}
-              {/* Its ticket, kept apart from the title (tasks started from Issues); older titles that lead with it show it there. */}
-              {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && (
-                <span title={`Jira ticket ${task.ticketKey}`} className="shrink-0 font-mono text-[10px] text-muted-foreground">
-                  {task.ticketKey}
-                </span>
-              )}
               <span key={task.title} className={cn("truncate duration-300 animate-in fade-in-0", naming.includes(task.id) && "shimmer-text", isUnread && "font-semibold text-foreground")}>
                 {task.title}
               </span>
@@ -450,6 +444,13 @@ export function Sidebar({
                 </span>
               )}
             </span>
+            {/* Its ticket, under the title so the title keeps the row's width (tasks started from
+                Issues keep it apart from the title; older titles that lead with it show it there). */}
+            {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && (
+              <span title={`Jira ticket ${task.ticketKey}`} className="block truncate font-mono text-[10px] leading-4 text-muted-foreground">
+                {task.ticketKey}
+              </span>
+            )}
             {wait && <span className={cn("mt-0.5 block text-[11px] font-medium", WAIT[wait].text)}>{WAIT[wait].label}</span>}
             {replied && <RepliedAgo chats={unreadChats} />}
             {commands.length > 0 && (

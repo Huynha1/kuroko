@@ -497,6 +497,44 @@ export interface JiraIssue {
   project: string | null;
   updated: string | null;
   url: string;
+  /** Its epic (or, for a subtask, its parent ticket). Missing from older daemons. */
+  parent?: JiraParent | null;
+  /** Who it's assigned to: only in the Sprint view (undefined elsewhere; null: no one). */
+  assignee?: JiraAssignee | null;
+}
+
+/** Who a ticket is assigned to (the Sprint view shows everyone's). */
+export interface JiraAssignee {
+  name: string;
+  /** You. */
+  me: boolean;
+}
+
+/** A sprint on your team's board. */
+export interface JiraSprint {
+  id: number;
+  name: string;
+  /** When it ends (ISO), if set. */
+  endDate: string | null;
+  goal: string | null;
+}
+
+/** The Sprint view: your team's active sprint and every ticket in it. */
+export interface JiraSprintView {
+  /** Active sprints you could mean: yours first (the ones your tickets are in). */
+  sprints: JiraSprint[];
+  /** The one shown; null when none could be found. */
+  sprint: JiraSprint | null;
+  issues: JiraIssue[];
+}
+
+/** A ticket's parent: its epic, or a subtask's story. */
+export interface JiraParent {
+  key: string;
+  summary: string;
+  /** An epic (not a subtask's parent). */
+  epic: boolean;
+  url: string;
 }
 
 /** One ticket's text, for "Start task". */

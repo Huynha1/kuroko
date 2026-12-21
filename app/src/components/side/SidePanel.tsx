@@ -25,7 +25,7 @@ import { resolveLinkedPath } from "@/components/chat/FileMenu";
 import { parseFileLink } from "@/lib/docLinks";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
-import { JiraIcon } from "@/components/JiraIcon";
+import { TicketIcon } from "@/components/JiraIcon";
 import { TicketTab } from "@/components/IssuesView";
 import { VaultView } from "@/components/side/VaultView";
 import { ranTip, setVisibleTerminals, useTerminalRan } from "@/lib/terminalActivity";
@@ -38,7 +38,7 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
   { kind: "files", label: "Files", icon: FolderTree, keys: "⌘⇧F", hint: "The task's folder, read-only" },
   { kind: "notes", label: "Notes", icon: NotebookPen, keys: "⌘⇧N", hint: "Links, test logins, anything: you and the agents add to them" },
   { kind: "vault", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Plus, hint: "Your Obsidian vault's notes, read-only" },
-  { kind: "ticket", label: "Ticket", icon: JiraIcon as unknown as typeof Plus, hint: "The task's Jira ticket: read it, comment, change its status" },
+  { kind: "ticket", label: "Ticket", icon: TicketIcon as unknown as typeof Plus, hint: "The task's Jira ticket: read it, comment, change its status" },
   { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
   { kind: "previous", label: "Previous chats", icon: History, hint: "This task's earlier chats: read one, or switch back to it" },
 ];
