@@ -7,6 +7,16 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.56 (2026-12-21)
+
+- Issues has a Status filter beside the search box, in Mine and in Sprint: tick the statuses to show (In Progress, In Review, To Do…), with how many tickets each has. Each view remembers its own.
+
+- Issues → Sprint finds the Sprint field when Atlassian's tools don't send field names: by its value (a list of sprints, or older sites' text form), and otherwise where Jira Cloud usually keeps it. daemon.log records each step (counts only).
+
+- The side panel's Ticket tab icon is a blue ticket outline. The darkened Jira logo from v0.1.55 showed as a black square, because Jira's icon is a solid tile.
+
+- "Mark as completed" is now "Move to completed" (task menu, the task header's button and its confirmation), since it moves the task to Completed rather than marking work as finished.
+
 ## v0.1.55 (2026-12-21)
 
 - The side panel's Ticket tab shows Jira's logo dark with a blue outline, so it isn't confused with a browser tab showing Jira.

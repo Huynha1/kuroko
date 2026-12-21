@@ -518,21 +518,46 @@ const sprintFields = new Map<string, string>();
 async function sprintField(o: Ops): Promise<string | null> {
   const known = sprintFields.get(o.site);
   if (known) return known;
-  // Any ticket in an open sprint, read with its field names.
+  // Any ticket in an open sprint.
   const r = obj(await o.search("sprint in openSprints() ORDER BY updated DESC", ["summary"], 1));
   const first = Array.isArray(r.issues) ? strOf(obj(r.issues[0]).key) : null;
-  if (!first) return null;
-  const names = obj(obj(await o.issue(first, { names: true })).names);
-  const id = Object.keys(names).find((k) => /^sprints?$/i.test(String(names[k]).trim())) ?? null;
-  console.log(`[jira] sprint field ${id ? "found" : "not found"}`);
-  if (id) sprintFields.set(o.site, id);
+  if (!first) {
+    console.log("[jira] sprint field: no ticket in an open sprint was found");
+    return null;
+  }
+  const raw = obj(await o.issue(first, { names: true }));
+  // By its name, when Jira sends the names (with a token it does; Atlassian's tool may not)...
+  const names = obj(raw.names);
+  let id = Object.keys(names).find((k) => /^sprints?$/i.test(String(names[k]).trim())) ?? null;
+  let how = "by name";
+  // ...or by its value: a list of sprints ({ id, name, state, boardId }).
+  if (!id) {
+    const fields = obj(raw.fields);
+    id = Object.keys(fields).find((k) => {
+      const v = fields[k];
+      return (
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((x) => (x && typeof x === "object" && "state" in x && ("boardId" in x || "goal" in x || "startDate" in x)) || (typeof x === "string" && /Sprint@.*\bstate=/.test(x)))
+      );
+    }) ?? null;
+    how = "by its value";
+  }
+  // ...or where Jira Cloud nearly always keeps it.
+  if (!id) {
+    id = "customfield_10020";
+    how = "guessed";
+  }
+  console.log(`[jira] sprint field found ${how} (names ${Object.keys(names).length}, fields ${Object.keys(obj(raw.fields)).length})`);
+  sprintFields.set(o.site, id);
   return id;
 }
 
 /** The active sprints a ticket's Sprint field names. */
 function activeSprints(raw: unknown): JiraSprint[] {
   return (Array.isArray(raw) ? raw : []).flatMap((s) => {
-    const o = obj(s);
+    // Older sites send each as text: "...Sprint@1a2b[id=71,rapidViewId=5,state=ACTIVE,name=Sprint 24,...]".
+    const o = typeof s === "string" ? Object.fromEntries([...s.matchAll(/(\w+)=([^,\]]*)/g)].map((m) => [m[1], m[2] === "<null>" ? null : m[2]])) : obj(s);
     const id = typeof o.id === "number" ? o.id : Number(o.id);
     if (!Number.isFinite(id) || strOf(o.state)?.toLowerCase() !== "active") return [];
     return [{ id, name: strOf(o.name) ?? `Sprint ${id}`, endDate: strOf(o.endDate), goal: strOf(o.goal) }];
@@ -541,9 +566,14 @@ function activeSprints(raw: unknown): JiraSprint[] {
 
 /** Active sprints among tickets a search finds, most-used first. */
 async function sprintsIn(o: Ops, field: string, jql: string): Promise<JiraSprint[]> {
-  const r = obj(await o.search(jql, [field], 100));
+  const raw = await o.search(jql, [field], 100);
+  const r = obj(raw);
+  if (!Array.isArray(r.issues)) console.log(`[jira] sprint search answered with no list of tickets: ${atlassian.shapeOf(raw)}`);
   const count = new Map<number, { sprint: JiraSprint; n: number }>();
-  for (const i of Array.isArray(r.issues) ? r.issues : []) {
+  const list = Array.isArray(r.issues) ? r.issues : [];
+  const withField = list.filter((i) => Array.isArray(obj(obj(i).fields)[field])).length;
+  console.log(`[jira] sprint search: ${list.length} ticket(s), ${withField} with the sprint field`);
+  for (const i of list) {
     for (const s of activeSprints(obj(obj(i).fields)[field])) {
       const had = count.get(s.id);
       count.set(s.id, { sprint: s, n: (had?.n ?? 0) + 1 });
@@ -558,11 +588,13 @@ export async function sprint(sprintId?: number): Promise<JiraSprintView> {
   const field = await sprintField(o);
   if (!field) return { sprints: [], sprint: null, issues: [] };
   let sprints = await sprintsIn(o, field, "assignee = currentUser() AND sprint in openSprints()");
+  console.log(`[jira] sprint view: ${sprints.length} active sprint(s) among your tickets`);
   if (!sprints.length) {
     // Nothing of yours in a sprint: the active sprints of the projects you have tickets in.
     const mine = obj(await o.search("assignee = currentUser() ORDER BY updated DESC", ["project"], 50));
     const projects = [...new Set((Array.isArray(mine.issues) ? mine.issues : []).flatMap((i) => strOf(obj(obj(obj(i).fields).project).key) ?? []))].slice(0, 10);
     if (projects.length) sprints = await sprintsIn(o, field, `project in (${projects.map((p) => `"${p}"`).join(", ")}) AND sprint in openSprints()`);
+    console.log(`[jira] sprint view: ${sprints.length} active sprint(s) in your ${projects.length} project(s)`);
   }
   const chosen = sprints.find((s) => s.id === sprintId) ?? sprints[0] ?? null;
   if (!chosen) return { sprints, sprint: null, issues: [] };

@@ -70,7 +70,7 @@ export function CompleteTaskDialog({ tasks, repos, onError }: { tasks: Task[]; r
     <AlertDialog open onOpenChange={(o) => !o && setTaskId(null)}>
       <AlertDialogContent>
         <AlertDialogHeader>
-          <AlertDialogTitle>Complete "{task.title}"?</AlertDialogTitle>
+          <AlertDialogTitle>Move "{task.title}" to completed?</AlertDialogTitle>
           <AlertDialogDescription asChild>
             <div className="space-y-2">
               <p>
@@ -91,7 +91,7 @@ export function CompleteTaskDialog({ tasks, repos, onError }: { tasks: Task[]; r
         <AlertDialogFooter>
           <AlertDialogCancel>Cancel</AlertDialogCancel>
           <Button onClick={complete} autoFocus>
-            Complete
+            Move to completed
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

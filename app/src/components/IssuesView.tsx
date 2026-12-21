@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { JiraIcon } from "@/components/JiraIcon";
-import { ArrowUpRight, ChevronDown, Link2, Loader2, Play, RefreshCw, Search, Zap } from "lucide-react";
+import { ArrowUpRight, Check, ChevronDown, Link2, ListFilter, Loader2, Play, RefreshCw, Search, Zap } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -25,6 +25,17 @@ const SPRINT_GROUPS: typeof GROUPS = [...GROUPS, { id: "done", label: "Done" }];
 type Mode = "mine" | "sprint";
 const MODE_KEY = "kuroko.issues.mode";
 const SPRINT_KEY = "kuroko.issues.sprint";
+const STATUS_KEY = "kuroko.issues.statuses";
+/** The Status filter's ticks, per view, as you left them. */
+const storedStatuses = (): Record<Mode, string[]> => {
+  try {
+    const v = JSON.parse(localStorage.getItem(STATUS_KEY) ?? "{}") as Partial<Record<Mode, unknown>>;
+    const list = (x: unknown) => (Array.isArray(x) ? x.filter((s): s is string => typeof s === "string") : []);
+    return { mine: list(v.mine), sprint: list(v.sprint) };
+  } catch {
+    return { mine: [], sprint: [] };
+  }
+};
 const storedMode = (): Mode => {
   try {
     return localStorage.getItem(MODE_KEY) === "sprint" ? "sprint" : "mine";
@@ -74,6 +85,8 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  /** Statuses ticked in the Status filter, per view; empty: all. */
+  const [statusPick, setStatusPick] = useState<Record<Mode, string[]>>(storedStatuses);
   const [selected, setSelected] = useState<string | null>(lastSelected);
   // The ticket side has focus: the list dims a little (it stays as is the other way round).
   const [ticketFocused, setTicketFocused] = useState(false);
@@ -149,15 +162,34 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
     return m;
   }, [tasks]);
 
+  const picked = statusPick[mode];
+  const setPicked = (next: string[]) => {
+    const all = { ...statusPick, [mode]: next };
+    try {
+      localStorage.setItem(STATUS_KEY, JSON.stringify(all));
+    } catch {}
+    setStatusPick(all);
+  };
+  // The statuses in this list, in board order (to do, in progress, done), with how many each.
+  const statuses = useMemo(() => {
+    const m = new Map<string, { n: number; category: JiraIssue["statusCategory"] }>();
+    for (const i of list ?? []) m.set(i.status, { n: (m.get(i.status)?.n ?? 0) + 1, category: i.statusCategory });
+    const order = { todo: 0, doing: 1, done: 2 };
+    return [...m.entries()].map(([name, v]) => ({ name, ...v })).sort((a, b) => order[a.category] - order[b.category]);
+  }, [list]);
+  // A status ticked earlier that this list doesn't have is ignored, not "nothing matches".
+  const activePick = picked.filter((x) => statuses.some((st) => st.name === x));
+
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!list || !q) return list ?? [];
-    return list.filter((i) =>
+    const byStatus = activePick.length ? (list ?? []).filter((i) => activePick.includes(i.status)) : (list ?? []);
+    if (!q) return byStatus;
+    return byStatus.filter((i) =>
       [i.key, i.summary, i.status, i.project ?? "", i.type ?? "", i.parent?.summary ?? "", i.parent?.key ?? "", i.assignee?.name ?? "", i.assignee?.me ? "me you mine" : ""].some((s) =>
         s.toLowerCase().includes(q),
       ),
     );
-  }, [list, query]);
+  }, [list, query, activePick.join("\u0000")]);
 
   if (jira && !connected) {
     return (
@@ -226,8 +258,8 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
             onFocus={() => setTicketFocused(false)}
           >
             {mode === "sprint" && view?.sprint && <SprintCard view={view} onPick={pickSprint} />}
-            <div className="shrink-0 px-3 pt-3 pb-1">
-              <div className="relative">
+            <div className="flex shrink-0 gap-1.5 px-3 pt-3 pb-1">
+              <div className="relative min-w-0 flex-1">
                 <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
                 <Input
                   value={query}
@@ -236,10 +268,18 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
                   className="h-7 pl-7 text-xs"
                 />
               </div>
+              <StatusFilter statuses={statuses} picked={activePick} onChange={setPicked} />
             </div>
             <ScrollArea className="min-h-0 flex-1">
               {shown.length === 0 ? (
-                <p className="py-16 text-center text-sm text-muted-foreground">Nothing matches "{query.trim()}".</p>
+                <div className="py-16 text-center text-sm text-muted-foreground">
+                  <p>{query.trim() ? `Nothing matches "${query.trim()}"${activePick.length ? " in the statuses picked" : ""}.` : "No tickets in the statuses picked."}</p>
+                  {activePick.length > 0 && (
+                    <button onClick={() => setPicked([])} className="mt-1 text-xs underline underline-offset-2 hover:text-foreground">
+                      Show all statuses
+                    </button>
+                  )}
+                </div>
               ) : (
                 <div className="space-y-4 p-3 pt-2">
                   {groups.map((g) => {
@@ -297,6 +337,56 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
         </div>
       )}
     </div>
+  );
+}
+
+/** Status: tick the statuses to show (none ticked: all of them). */
+function StatusFilter({
+  statuses,
+  picked,
+  onChange,
+}: {
+  statuses: { name: string; n: number; category: JiraIssue["statusCategory"] }[];
+  picked: string[];
+  onChange: (next: string[]) => void;
+}) {
+  const label = picked.length === 0 ? "All statuses" : picked.length === 1 ? picked[0] : `${picked.length} statuses`;
+  const toggle = (name: string) => onChange(picked.includes(name) ? picked.filter((x) => x !== name) : [...picked, name]);
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          title="Show only tickets in some statuses"
+          className={cn(
+            "flex h-7 max-w-40 shrink-0 items-center gap-1 rounded-md border px-2 text-xs transition-colors hover:bg-muted/60",
+            picked.length ? "border-sky-500/50 text-sky-300" : "text-muted-foreground",
+          )}
+        >
+          <ListFilter className="size-3.5 shrink-0" />
+          <span className="truncate">{label}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" className="w-56 gap-0 p-1 text-xs">
+        {statuses.map((st) => (
+          <button key={st.name} onClick={() => toggle(st.name)} className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted">
+            <span className={cn("flex size-3.5 shrink-0 items-center justify-center rounded-[3px] border", picked.includes(st.name) && "border-sky-500 bg-sky-500 text-white")}>
+              {picked.includes(st.name) && <Check className="size-2.5" />}
+            </span>
+            <span className={cn("min-w-0 flex-1 truncate rounded px-1.5 py-0.5", STATUS_COLOR[st.category])}>{st.name}</span>
+            <span className="shrink-0 tabular-nums text-muted-foreground">{st.n}</span>
+          </button>
+        ))}
+        {picked.length > 0 && (
+          <>
+            <div className="my-1 h-px bg-border" />
+            <button onClick={() => onChange([])} className="w-full rounded-sm px-2 py-1.5 text-left text-muted-foreground hover:bg-muted hover:text-foreground">
+              Show all statuses
+            </button>
+          </>
+        )}
+      </PopoverContent>
+    </Popover>
   );
 }
 

@@ -144,7 +144,7 @@ export function TaskMenu({
         {/* Finishing with a task, together at the end: complete it (or reopen), or delete it. */}
         <ContextMenuItem onSelect={() => (task.completedAt ? daemon.setTaskCompleted(task.id, false).catch(fail) : completeTask(task, fail))}>
           {task.completedAt ? <RotateCcw /> : <CircleCheck className="text-emerald-500" />}
-          {task.completedAt ? "Reopen" : "Mark as completed"}
+          {task.completedAt ? "Reopen" : "Move to completed"}
         </ContextMenuItem>
         <ContextMenuItem variant="destructive" onSelect={onRemove}>
           <Trash2 /> Delete task…

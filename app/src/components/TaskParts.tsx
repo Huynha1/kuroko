@@ -249,11 +249,11 @@ export function TaskHeader({
       ) : (
         <button
           onClick={() => completeTask(task, onError)}
-          title="Mark as completed: frees its copies to save space (Reopen brings them back); the task is deleted after a week"
+          title="Move to completed: frees its copies to save space (Reopen brings them back); the task is deleted after a week"
           className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
         >
           <CircleCheck className="size-3.5" />
-          Complete
+          Move to completed
         </button>
       )}
       <Button
