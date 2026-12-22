@@ -4,8 +4,42 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 **major** for changes that break how you use it, **minor** for new features,
 **patch** for fixes. Add each change under **Unreleased** as you make it;
 `node scripts/version.mjs <version>` turns that section into the release's notes.
+Start each entry with a short **bold headline.** Kuroko's What's new shows just the headlines; the
+full entries are the GitHub release notes.
 
 ## Unreleased
+
+## v0.1.62 (2026-12-22)
+
+- **Epic, reporter and acceptance criteria with Atlassian sign-in.** Signed in with Atlassian, Jira sends a ticket's custom fields as one bundle, by name. Kuroko now looks there for the epic ("Epic Link" or "Parent"), the reporter and the acceptance criteria when the usual fields are missing. daemon.log lists the bundle's field names (names only).
+
+- **Checks list opens and closes smoothly.** It grows from the first few checks to the full list (which scrolls) and shrinks back. A "Hide checks" bar at its bottom folds it, and the "Scroll for more" line is gone.
+
+- **Shorter What's new.** Settings → About lists each change as one short line (its headline, or for older versions its first sentence), with a link to the full notes on GitHub.
+
+- **Pick pace days on the chart.** On a weekly Portkey budget, the day names under the "Each day" chart are the switches. The days that count are underlined, and a click counts or skips one. A line above it says what's counted, with a weekdays-only / every-day switch. A monthly budget keeps the small picker.
+
+- **GitHub formatting in pull request comments.** A pull request's description and comments show HTML the way GitHub does. Bot comments (approval lists in collapsible sections, code, tables) were showing as raw tags. Only safe tags are kept; scripts, styles and hidden notes are dropped.
+
+- **Open a pull request's task, or link it to one.** On the Pull requests page, the open pull request shows its task above it:
+  - **Open task** opens the task with the pull request beside its chat.
+  - **Link to a task…** ties a pull request no task matches by branch to one of your open tasks, so it shows in that task's Pull request tab. A link made this way can be undone.
+
+- **Merge button matches GitHub.** The Merge button matches GitHub's: purple "Merge…" once the pull request can merge, and "Merge when ready…" (outlined) while checks or reviews are still due, with merge-when-ready first in its menu and "Try to merge now" second.
+
+- **Dividers fade out slowly.** A divider's blue line now fades out slowly when the pointer leaves it or a drag ends, instead of vanishing at once. It still lights up straight away.
+
+- **Git bar opens the Pull request tab.** The git bar's pull request opens its Pull request tab in the side panel (checks, reviews, merge) instead of the page. An earlier branch's pull request still opens on GitHub. The opened bar no longer ends an open pull request's pill with "Open", which read like a button; Draft, Merged and Closed still show.
+
+- **Address bar completion fixed.** A browser tab's address bar no longer loses its completion while you type. Typing the suggestion's next letter (say "git" towards a GitHub address) left the rest of the address unselected, so what you typed next went after it, and the box got muddled. The part you haven't typed now stays selected after every key.
+
+- **No black flash under menus.** Opening a menu over a browser page (right-clicking a link, any of Kuroko's menus or dialogs) no longer flashes the page black. The page is now hidden only once its stand-in picture is on screen.
+
+- **Spotify in Kuroko.**
+  - **Spotify tab.** The new Spotify button at the bottom left (or Spotify in the side panel's + menu) opens Spotify in the task's side panel. Sign in once and it opens on your home page after that. It's one Spotify for the whole app: every task that has its tab open shows the same page, and it keeps playing while hidden or when you switch tasks.
+  - **Links stay out of it.** Links to other sites open in a normal tab beside it, so the Spotify page never leaves Spotify.
+  - **Sidebar player.** Once something plays, a player takes the button's place: cover, track, artist, time, previous, play/pause and next. Expand it to fill the sidebar's width with the cover, with the buttons over it on hover. Click it to open Spotify in the task you're in. Its ✕ stops the music and closes Spotify.
+  - **Settings → Spotify** turns the feature off or hides the cover art.
 
 ## v0.1.61 (2026-12-22)
 

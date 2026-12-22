@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import * as db from "./db.ts";
 import { checkOf, failedRunIds, markRequired, mergeStateOf } from "./checks.ts";
 import { failure, gh, ghState, git } from "./ship.ts";
+import { linkedPrs } from "./prLinks.ts";
 import type { GhState, Task, TaskPr, TaskPrAction, TaskPrCheck, TaskRepo } from "./protocol.ts";
 
 const FIELDS =
@@ -137,12 +138,26 @@ export async function taskPullRequests(taskId: string): Promise<{ gh: GhState; p
       }
     }),
   );
-  return { gh: state, prs: prs.filter((p): p is TaskPr => !!p) };
+  const found = prs.filter((p): p is TaskPr => !!p);
+  // And the ones linked to it by hand (not already found by branch).
+  const linked = await Promise.all(
+    linkedPrs(taskId)
+      .filter((l) => !found.some((p) => p.url === l.url))
+      .map((l) => pullRequestByRepo(l.repo, l.number).then((r) => r.prs[0] ?? null, () => null)),
+  );
+  return { gh: state, prs: [...found, ...linked.filter((p): p is TaskPr => !!p)] };
 }
 
 /** Does one thing to a task's pull request. Merging and closing are confirmed in the app first. */
 export async function taskPrAction(taskId: string, repoId: string, number: number, action: TaskPrAction): Promise<void> {
   const task = requireTask(taskId);
+  // A pull request linked to the task by hand: by its repo on GitHub (only if it is linked to this task).
+  if (repoId.startsWith("gh:")) {
+    const repo = repoId.slice(3);
+    if (!linkedPrs(task.id).some((l) => l.repo === repo && l.number === number)) throw new Error("That pull request isn't linked to this task.");
+    await pullRequestByRepoAction(repo, number, action);
+    return;
+  }
   if (!task.repos.some((r) => r.repoId === repoId)) throw new Error("That repo isn't part of this task.");
   if (!Number.isInteger(number) || number <= 0) throw new Error("No pull request number.");
   await runPrAction(repoPath(repoId), [], number, action);

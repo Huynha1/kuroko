@@ -79,7 +79,8 @@ export function parkBrowser(tab: string, id: string, mobile: boolean) {
 
 /** When a page put away at `at` sleeps, by the current setting (none for "never"). */
 function schedule(tab: string, id: string, at: number) {
-  if (sleep === "never") return undefined;
+  // Spotify's page never sleeps: it may be playing (the player's ✕ closes it).
+  if (sleep === "never" || tab === "spotify") return undefined;
   return setTimeout(
     () => {
       if (parked.get(tab)?.id !== id) return;

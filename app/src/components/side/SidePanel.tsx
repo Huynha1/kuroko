@@ -26,6 +26,8 @@ import { parseFileLink } from "@/lib/docLinks";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { TicketIcon } from "@/components/JiraIcon";
+import { SpotifyIcon } from "@/components/SpotifyIcon";
+import { SPOTIFY_HOME, SPOTIFY_PAGE, spotifyEnabled } from "@/lib/spotify";
 import { TicketTab } from "@/components/IssuesView";
 import { PullRequestTab } from "@/components/side/PullRequestTab";
 import { VaultView } from "@/components/side/VaultView";
@@ -43,6 +45,7 @@ export const SIDE_ITEMS: { kind: SideKind; label: string; icon: typeof Plus; key
   { kind: "pr", label: "Pull request", icon: GitPullRequest, hint: "The task's pull request: checks, reviews, comments; merge, draft, re-run" },
   { kind: "agents", label: "Agents", icon: Bot, keys: "⌘⇧A", hint: "Follow the subagents Claude starts: their steps and reports" },
   { kind: "previous", label: "Previous chats", icon: History, hint: "This task's earlier chats: read one, or switch back to it" },
+  { kind: "spotify", label: "Spotify", icon: SpotifyIcon as unknown as typeof Plus, hint: "Your music: one Spotify for every task, playing on while you work" },
 ];
 
 /** An earlier chat (read-only): not offered in the + menu, opened from Previous chats. */
@@ -60,7 +63,7 @@ let hasTicket = false;
 /** Whether the task's branch has a pull request (set the same way): Pull request is offered only then. */
 let hasPr = false;
 /** What the + menu and the empty panel offer: Previous chats only once there are some. */
-const visibleItems = () => SIDE_ITEMS.filter((i) => (i.kind !== "previous" || hasPrevious) && (i.kind !== "ticket" || hasTicket) && (i.kind !== "pr" || hasPr));
+const visibleItems = () => SIDE_ITEMS.filter((i) => (i.kind !== "previous" || hasPrevious) && (i.kind !== "ticket" || hasTicket) && (i.kind !== "pr" || hasPr) && (i.kind !== "spotify" || spotifyEnabled()));
 
 /** A tab's name: side chats and terminals numbered from the second, a browser by its page. */
 function tabTitle(tab: SideTab, task: Task, chatIndex: number, chats: Chat[] = []): string {
@@ -394,6 +397,19 @@ export function SidePanel({
               <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
                 <DocView taskId={task.id} link={t.doc ?? ""} active={shown(t.id)} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
               </div>
+            ) : t.kind === "spotify" ? (
+              // One page for every task (its key isn't the task's): the tab in another task shows the same page, still playing.
+              <BrowserView
+                spotify
+                browserId={SPOTIFY_PAGE}
+                url={SPOTIFY_HOME}
+                port={task.port}
+                zoom={zoom}
+                onNavigate={() => {}}
+                onOpenTab={(url, background) => void openSideTab(task.id, "browser", { fresh: true, url, background, after: t.id })}
+                onTitle={() => {}}
+                onPageFocus={onPageFocus}
+              />
             ) : t.kind === "browser" ? (
               <BrowserView
                 browserId={`${task.id}:${t.id}`}
@@ -446,7 +462,7 @@ export function SidePanel({
               )}
               style={split.dir === "down" ? { top: `${size}%` } : { left: `${size}%` }}
             >
-              <div className={cn("bg-border transition-colors group-hover/split:bg-sky-500/60", split.dir === "down" ? "h-px w-full" : "h-full w-px")} />
+              <div className={cn("bg-border transition-colors duration-700 group-hover/split:bg-sky-500/60 group-hover/split:duration-150", split.dir === "down" ? "h-px w-full" : "h-full w-px")} />
             </div>
             {/* The split pane's header: what it shows (pick another), flip, close. */}
             <div className="absolute flex items-center gap-1 border-b bg-sidebar px-1.5 text-xs" style={headerBox}>

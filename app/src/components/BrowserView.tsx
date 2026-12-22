@@ -146,7 +146,10 @@ export function BrowserView({
   onTitle,
   onPageFocus,
   onOpenTab,
+  spotify = false,
 }: {
+  /** Spotify's page: it reports what's playing (the sidebar's player) and doesn't leave Spotify. */
+  spotify?: boolean;
   /** Page zoom (1 = 100%), ⌘+ / ⌘−. */
   zoom?: number;
   browserId: string;
@@ -184,14 +187,16 @@ export function BrowserView({
   const [suggesting, setSuggesting] = useState(false);
   const [picked, setPicked] = useState(-1);
   const [searches, setSearches] = useState<string[]>([]);
-  const selectAfter = useRef<[number, number] | null>(null);
+  // The completion's part to select (what you didn't type), after each keystroke. A new pair every
+  // time, so it applies even when the address comes out the same (typing the completion's next
+  // letter): keyed on the address alone it didn't, the completion was left unselected and typing
+  // went on after it.
+  const [selectAfter, setSelectAfter] = useState<{ range: [number, number] } | null>(null);
   const shownUrl = useRef(url);
   shownUrl.current = pageUrl;
   useLayoutEffect(() => {
-    const range = selectAfter.current;
-    if (range && addressRef.current) addressRef.current.setSelectionRange(range[0], range[1]);
-    selectAfter.current = null;
-  }, [address]);
+    if (selectAfter && addressRef.current) addressRef.current.setSelectionRange(selectAfter.range[0], selectAfter.range[1]);
+  }, [selectAfter]);
   useEffect(() => {
     const q = typed.trim();
     if (!suggesting || !q || /^:?\d{2,5}$/.test(q)) return setSearches([]);
@@ -369,6 +374,7 @@ export function BrowserView({
     invoke("browser_open", {
       id,
       mobile,
+      spotify,
       // Switching phone view re-creates the page: at the address it's at now.
       url: shownUrl.current || live.current.target,
       x: r?.left ?? 0,
@@ -501,9 +507,19 @@ export function BrowserView({
         const token = ++visToken;
         const id = instance.current;
         if (covered && wasShown) {
-          // The still first, then hide: the page's area doesn't go black under a dialog.
+          // The still first, then hide: the page's area doesn't go black under a menu or dialog.
+          // Hidden only once the still is decoded and drawn (two frames after it's set): hiding
+          // as it was set left a frame or two of neither, a black flash.
           void invoke<string>("browser_snapshot", { id })
-            .then((url) => token === visToken && setStill(url))
+            .then(async (url) => {
+              if (token !== visToken) return;
+              const img = new Image();
+              img.src = url;
+              await img.decode().catch(() => {});
+              if (token !== visToken) return;
+              setStill(url);
+              await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
+            })
             .catch(() => {})
             .finally(() => token === visToken && void invoke("browser_set_visible", { id, visible: false }));
         } else {
@@ -672,7 +688,7 @@ export function BrowserView({
               setSuggesting(true);
               setPicked(-1);
               const rest = deleting ? "" : inlineCompletion(v, localSuggestions(v, favorites)[0]);
-              if (rest) selectAfter.current = [v.length, v.length + rest.length];
+              setSelectAfter(rest ? { range: [v.length, v.length + rest.length] } : null);
               setAddress(v + rest);
             }}
             onFocus={(e) => e.currentTarget.select()}

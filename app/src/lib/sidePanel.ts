@@ -8,10 +8,11 @@ import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
 import { closeBrowserTab } from "@/lib/browserPark";
+import { SPOTIFY_PAGE, clearNowPlaying } from "@/lib/spotify";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
-export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault" | "file" | "ticket" | "pr";
+export type SideKind = "chat" | "changes" | "files" | "notes" | "agents" | "terminal" | "browser" | "past" | "previous" | "doc" | "vault" | "file" | "ticket" | "pr" | "spotify";
 export interface SideTab {
   id: string;
   kind: SideKind;
@@ -328,11 +329,37 @@ export function closeSideTab(taskId: string, id: string) {
   }
   if (p.tabs[i].kind === "chat") endSideChat(id);
   if (p.tabs[i].kind === "browser") closeBrowserTab(`${taskId}:${id}`);
+  // Spotify's tab closes, its page plays on (shared by every task): the player's ✕ stops it.
   const tabs = p.tabs.filter((t) => t.id !== id);
   // The main pane's tab closed with a split open: the split's tab takes the main pane (the split closes).
   const active = p.active === id ? (p.split?.tab ?? tabs[Math.min(i, tabs.length - 1)]?.id ?? null) : p.active;
   // The last one closed: the panel stays, showing what it can open.
   setPanel(taskId, { open: p.open, tabs, active, split: p.split });
+}
+
+/**
+ * The player's ✕ (or Spotify turned off in Settings): Spotify's tab closes in every task, and its
+ * page with it, which stops the music.
+ */
+export function stopSpotify() {
+  for (const [taskId, p] of panels) {
+    if (p.tabs.some((t) => t.kind === "spotify")) {
+      const tabs = p.tabs.filter((t) => t.kind !== "spotify");
+      setPanel(taskId, { ...p, tabs, active: tabs.some((t) => t.id === p.active) ? p.active : (tabs[0]?.id ?? null) });
+    }
+  }
+  // Tasks not opened since the app started: their remembered panels too.
+  try {
+    for (const key of Object.keys(localStorage)) {
+      if (!key.startsWith("kuroko.side:") || panels.has(key.slice("kuroko.side:".length))) continue;
+      const s = JSON.parse(localStorage.getItem(key) ?? "null") as PanelState | null;
+      if (s?.tabs?.some((t) => t.kind === "spotify")) localStorage.setItem(key, JSON.stringify({ ...s, tabs: s.tabs.filter((t) => t.kind !== "spotify") }));
+    }
+  } catch {
+    // storage unavailable
+  }
+  closeBrowserTab(SPOTIFY_PAGE);
+  clearNowPlaying();
 }
 
 /**

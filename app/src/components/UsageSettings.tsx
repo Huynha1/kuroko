@@ -524,9 +524,24 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         <div className={cn("h-full rounded-full", color.bar)} style={{ width: `${shown}%` }} />
         {pace && <div className="absolute -top-0.5 h-2.5 w-px bg-foreground/60" style={{ left: `${pace.elapsed * 100}%` }} />}
       </div>
-      {days.length > 0 && top > 0 && <DailySpend days={days} top={top} monthly={monthly} />}
-      <PaceDays days={paceDays} />
+      {days.length > 0 && top > 0 && <DailySpend days={days} top={top} monthly={monthly} paceDays={paceDays} />}
+      {/* A week's chart picks the days itself (its day names); a month's dates can't, so a compact picker. */}
+      {(monthly || !(days.length > 0 && top > 0)) && <PaceDays days={paceDays} />}
     </div>
+  );
+}
+
+/** Above a week's chart: which days pace counts, and the quick switch between weekdays and every day. */
+function PaceSummary({ days }: { days: number[] }) {
+  const weekdays = days.length === 5 && [1, 2, 3, 4, 5].every((d) => days.includes(d));
+  return (
+    <span className="ml-auto flex items-baseline gap-1.5 text-[11px]" title="Only the underlined days count as time going by: the pace mark, ahead or under pace, and when it would run out. Click a day name to count or skip it.">
+      <span>Pace counts {daysText(days) === "every day" ? "every day" : daysText(days)}</span>
+      <span className="text-muted-foreground/50">·</span>
+      <button onClick={() => setPortkeyPaceDays(weekdays ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5])} className="text-sky-400/90 hover:text-sky-300">
+        {weekdays ? "every day" : "weekdays only"}
+      </button>
+    </span>
   );
 }
 
@@ -580,7 +595,7 @@ function PaceDays({ days }: { days: number[] }) {
  * The week's spend each day, as a smooth line over the days gone by (days to come: just their
  * labels, dimmed). Pointing at a day shows its spend; leaving clears it.
  */
-function DailySpend({ days, top, monthly }: { days: { day: Date; cost: number; future: boolean }[]; top: number; monthly: boolean }) {
+function DailySpend({ days, top, monthly, paceDays }: { days: { day: Date; cost: number; future: boolean }[]; top: number; monthly: boolean; paceDays: number[] }) {
   const [hover, setHover] = useState<number | null>(null);
   const W = 640;
   const H = 64;
@@ -593,7 +608,10 @@ function DailySpend({ days, top, monthly }: { days: { day: Date; cost: number; f
   const h = hover !== null ? days[hover] : null;
   return (
     <div className="mt-3">
-      <div className="mb-1 text-muted-foreground">Each day</div>
+      <div className="mb-1 flex items-baseline gap-2 text-muted-foreground">
+        <span>Each day</span>
+        {!monthly && <PaceSummary days={paceDays} />}
+      </div>
       <div className="relative">
         <svg
           viewBox={`0 0 ${W} ${H}`}
@@ -630,12 +648,45 @@ function DailySpend({ days, top, monthly }: { days: { day: Date; cost: number; f
         )}
       </div>
       <div className="mt-1 flex">
-        {/* A week: each day's name. A month: its dates, every fifth (and the one pointed at). */}
-        {days.map((d, i) => (
-          <span key={d.day.toISOString()} className={cn("flex-1 text-center text-[10px] text-muted-foreground transition-colors", d.future && "opacity-50", hover === i && "text-foreground")}>
-            {!monthly ? d.day.toLocaleDateString(undefined, { weekday: "short" }) : i % 5 === 0 || hover === i ? d.day.getDate() : ""}
-          </span>
-        ))}
+        {/* A week: each day's name, also the switch for whether it counts towards pace (an
+            underline under the days that do, joined across neighbours). A month: its dates, every
+            fifth (and the one pointed at). */}
+        {days.map((d, i) => {
+          if (monthly)
+            return (
+              <span key={d.day.toISOString()} className={cn("flex-1 text-center text-[10px] text-muted-foreground transition-colors", d.future && "opacity-50", hover === i && "text-foreground")}>
+                {i % 5 === 0 || hover === i ? d.day.getDate() : ""}
+              </span>
+            );
+          const wd = d.day.getDay();
+          const on = paceDays.includes(wd);
+          const prevOn = i > 0 && paceDays.includes(days[i - 1].day.getDay());
+          const nextOn = i < days.length - 1 && paceDays.includes(days[i + 1].day.getDay());
+          const name = d.day.toLocaleDateString(undefined, { weekday: "long" });
+          return (
+            <button
+              key={d.day.toISOString()}
+              role="checkbox"
+              aria-checked={on}
+              disabled={on && paceDays.length === 1}
+              onClick={() => setPortkeyPaceDays(on ? paceDays.filter((x) => x !== wd) : [...paceDays, wd])}
+              title={on ? `${name} counts towards pace: click to skip it` : `${name} is skipped for pace: click to count it`}
+              className={cn("group/day relative flex-1 pt-0.5 pb-1.5 text-center text-[10px] transition-colors disabled:cursor-default", on ? "text-foreground/80" : "text-muted-foreground/50", hover === i && "text-foreground", "hover:text-foreground")}
+            >
+              {d.day.toLocaleDateString(undefined, { weekday: "short" })}
+              <span
+                className={cn(
+                  "absolute bottom-0 h-0.5 transition-colors",
+                  prevOn && on ? "left-0" : "left-1",
+                  nextOn && on ? "right-0" : "right-1",
+                  on ? "bg-sky-400/70 group-hover/day:bg-sky-300" : "rounded-full bg-transparent group-hover/day:bg-muted-foreground/30",
+                  on && !prevOn && "rounded-l-full",
+                  on && !nextOn && "rounded-r-full",
+                )}
+              />
+            </button>
+          );
+        })}
       </div>
     </div>
   );

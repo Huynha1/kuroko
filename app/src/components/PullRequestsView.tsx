@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { GitMerge, GitPullRequest, GitPullRequestDraft, Loader2, RefreshCw, Search, SquareTerminal } from "lucide-react";
+import { GitMerge, GitPullRequest, GitPullRequestDraft, Link2, Loader2, RefreshCw, Search, SquareTerminal, Unlink } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { openSideTab } from "@/lib/sidePanel";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
@@ -74,13 +76,29 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
     }
   }, []);
   useEffect(() => void load(), [load]);
+  // Pull requests linked to tasks by hand (URL → task id).
+  const [links, setLinks] = useState<Record<string, string>>({});
+  const loadLinks = useCallback(() => void daemon.prLinks().then(setLinks, () => {}), []);
+  useEffect(loadLinks, [loadLinks]);
+  const link = (url: string, taskId: string | null) =>
+    void daemon
+      .linkPr(url, taskId)
+      .then(loadLinks)
+      .catch((err) => setError(errorText(err)));
 
   // Tasks by branch: a pull request from a task's branch opens that task.
-  const taskFor = useMemo(() => {
+  const byBranch = useMemo(() => {
     const m = new Map<string, Task>();
     for (const t of tasks) for (const b of t.branches.length ? t.branches : [t.branch]) if (b && !m.has(b)) m.set(b, t);
     return m;
   }, [tasks]);
+  /** Its task: linked by hand first (it says so), else by branch. */
+  const taskOf = (p: MyPullRequest): { task: Task; manual: boolean } | null => {
+    const hand = links[p.url] ? tasks.find((t) => t.id === links[p.url]) : undefined;
+    if (hand) return { task: hand, manual: true };
+    const b = byBranch.get(p.branch);
+    return b ? { task: b, manual: false } : null;
+  };
 
   const q = query.trim().toLowerCase();
   const shown = (data?.prs ?? []).filter((p) => !q || [p.title, p.repo, p.author, p.branch, `#${p.number}`].some((s) => s.toLowerCase().includes(q)));
@@ -104,7 +122,7 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
   }
 
   const row = (p: MyPullRequest) => {
-    const task = taskFor.get(p.branch);
+    const task = taskOf(p)?.task;
     const key = ticketKeyOf(p);
     const parts = prParts(p);
     const Icon = p.state === "merged" ? GitMerge : p.state === "draft" ? GitPullRequestDraft : GitPullRequest;
@@ -228,7 +246,22 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
           </ScrollArea>
           </div>
           <div className="min-w-0 flex-1">
-            {current ? <PrPane key={current.url} pr={current} onChanged={() => void load()} /> : null}
+            {current ? (
+              <div className="flex h-full flex-col">
+                <PrTaskBar
+                  link={taskOf(current)}
+                  tasks={tasks}
+                  onOpen={(id) => {
+                    onOpenTask(id);
+                    openSideTab(id, "pr");
+                  }}
+                  onLink={(id) => link(current.url, id)}
+                />
+                <div className="min-h-0 flex-1">
+                  <PrPane key={current.url} pr={current} onChanged={() => void load()} />
+                </div>
+              </div>
+            ) : null}
           </div>
         </div>
       )}
@@ -242,4 +275,69 @@ function PrPane({ pr, onChanged }: { pr: MyPullRequest; onChanged: () => void })
   const load = useCallback(() => daemon.pullRequest(repo, number), [repo, number]);
   const act = useCallback((_p: TaskPr, action: TaskPrAction) => daemon.pullRequestAction(repo, number, action), [repo, number]);
   return <PullRequestDetail cacheKey={`gh:${repo}#${number}`} load={load} act={act} active onChanged={onChanged} empty="GitHub didn't find this pull request." />;
+}
+
+/**
+ * Above the picked pull request: its task (Open task: the task, its Pull request tab beside the
+ * chat), or "Link to a task…" when none is tied to it by branch. A link made by hand can be undone.
+ */
+function PrTaskBar({ link, tasks, onOpen, onLink }: { link: { task: Task; manual: boolean } | null; tasks: Task[]; onOpen: (id: string) => void; onLink: (id: string | null) => void }) {
+  const [open, setOpen] = useState(false);
+  const [q, setQ] = useState("");
+  const live = tasks.filter((t) => !t.completedAt);
+  const shown = live.filter((t) => !q.trim() || [t.title, t.ticketKey ?? "", t.branch].some((x) => x.toLowerCase().includes(q.trim().toLowerCase()))).slice(0, 30);
+  return (
+    <div className="flex shrink-0 items-center gap-2 border-b px-5 py-1.5 text-xs">
+      {link ? (
+        <>
+          <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="min-w-0 truncate" title={link.task.title}>
+            {link.task.title}
+          </span>
+          <span className="shrink-0 text-muted-foreground">{link.manual ? "· linked" : "· by its branch"}</span>
+          <span className="flex-1" />
+          {link.manual && (
+            <button onClick={() => onLink(null)} className="flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground" title="Unlink it from this task">
+              <Unlink className="size-3" /> Unlink
+            </button>
+          )}
+          <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" onClick={() => onOpen(link.task.id)} title="Open the task, with this pull request beside its chat">
+            Open task
+          </Button>
+        </>
+      ) : (
+        <>
+          <span className="text-muted-foreground">No task for this pull request</span>
+          <span className="flex-1" />
+          <Popover open={open} onOpenChange={setOpen}>
+            <PopoverTrigger asChild>
+              <Button size="sm" variant="outline" className="h-6 shrink-0 px-2 text-xs" disabled={!live.length} title={live.length ? "Tie it to a task: it shows in that task's Pull request tab" : "No open tasks"}>
+                <Link2 className="size-3" /> Link to a task…
+              </Button>
+            </PopoverTrigger>
+            <PopoverContent align="end" className="w-72 gap-0 p-1 text-xs">
+              <Input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Find a task" className="mb-1 h-7 text-xs" />
+              <div className="max-h-64 overflow-y-auto">
+                {shown.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">No task matches.</p>}
+                {shown.map((t) => (
+                  <button
+                    key={t.id}
+                    onClick={() => {
+                      onLink(t.id);
+                      setOpen(false);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted"
+                  >
+                    <SquareTerminal className="size-3.5 shrink-0 text-muted-foreground" />
+                    <span className="min-w-0 truncate">{t.title}</span>
+                    {t.ticketKey && <span className="ml-auto shrink-0 font-mono text-[10px] text-muted-foreground">{t.ticketKey}</span>}
+                  </button>
+                ))}
+              </div>
+            </PopoverContent>
+          </Popover>
+        </>
+      )}
+    </div>
+  );
 }

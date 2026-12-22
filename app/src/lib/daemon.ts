@@ -70,6 +70,10 @@ export const daemon = {
   /** Any pull request by repo ("owner/name") and number, shaped as a task's (one in prs). */
   pullRequest: (repo: string, number: number) => request<TaskPullRequests>("github.pullRequest", { repo, number }),
   pullRequestAction: (repo: string, number: number, action: TaskPrAction) => request<void>("github.pullRequestAction", { repo, number, action }),
+  /** Pull requests linked to tasks by hand: URL → task id. */
+  prLinks: () => request<Record<string, string>>("github.prLinks"),
+  /** Links a pull request to a task (null: unlinks it). */
+  linkPr: (url: string, taskId: string | null) => request<void>("github.linkPr", { url, taskId }),
   taskPullRequests: (taskId: string) => request<TaskPullRequests>("tasks.pullRequests", { taskId }),
   taskPullRequestAction: (taskId: string, repoId: string, number: number, action: TaskPrAction) => request<void>("tasks.pullRequestAction", { taskId, repoId, number, action }),
   createProject: (title: string, description: string, defaultRepoIds: string[]) =>

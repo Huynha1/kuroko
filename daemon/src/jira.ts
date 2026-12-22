@@ -520,21 +520,52 @@ export async function issue(key: string): Promise<JiraIssueDetail> {
   // Acceptance criteria are a custom field: found by its name ("Acceptance Criteria" or similar).
   const names = obj(r.names);
   const acId = Object.keys(names).find((id) => /acceptance\s*criteria/i.test(String(names[id])));
-  const ac = acId ? fieldText(f[acId]) : "";
+  // Atlassian's tool sends the site's own fields in one "customFields" bundle, by name (no ids,
+  // no names list): acceptance criteria, the epic and the reporter can be in there.
+  const custom = customFieldsOf(f.customFields);
+  const byName = (re: RegExp) => custom.find((c) => re.test(c.name))?.value;
+  const ac = acId ? fieldText(f[acId]) : fieldText(byName(/acceptance\s*criteria/i) ?? "");
   const comments = (Array.isArray(obj(f.comment).comments) ? (obj(f.comment).comments as unknown[]) : []).flatMap((c) => {
     const one = commentOf(c);
     return one ? [one] : [];
   });
-  const reporter = strOf(obj(f.reporter).displayName) ?? null;
+  const repRaw = byName(/^reporter$/i);
+  const reporter = strOf(obj(f.reporter).displayName) ?? strOf(obj(repRaw).displayName) ?? strOf(repRaw) ?? null;
+  // The epic from the bundle when the ticket has no parent: "Epic Link" / "Parent" (a key, or an object).
+  let parent = base.parent ?? null;
+  if (!parent) {
+    const hit = custom.find((c) => /^(epic link|parent link|parent|epic)$/i.test(c.name));
+    const v = hit?.value;
+    const key = typeof v === "string" ? v : (strOf(obj(v).key) ?? null);
+    if (hit && key && KEY_RE.test(key)) {
+      let summary = strOf(obj(v).summary) ?? strOf(obj(obj(v).fields).summary) ?? null;
+      if (!summary) summary = strOf(obj(obj(await o.issue(key, { fields: ["summary"] }).catch(() => ({}))).fields).summary) ?? null;
+      parent = { key, summary: summary ?? key, epic: /epic/i.test(hit.name), url: `${o.site}/browse/${encodeURIComponent(key)}` };
+    }
+  }
   // Which fields came back (names only, never values): once per run, to see what a site sends.
   if (!fieldsNoted) {
     fieldsNoted = true;
     const keys = Object.keys(f);
     console.log(
-      `[jira] a ticket read: ${keys.length} field(s) (${keys.filter((k) => !k.startsWith("customfield_")).join(", ")}; ${keys.filter((k) => k.startsWith("customfield_")).length} custom); epic ${base.parent ? "yes" : "no"}, reporter ${reporter ? "yes" : "no"}`,
+      `[jira] a ticket read: ${keys.length} field(s) (${keys.filter((k) => !k.startsWith("customfield_")).join(", ")}; ${keys.filter((k) => k.startsWith("customfield_")).length} custom); epic ${parent ? "yes" : "no"}, reporter ${reporter ? "yes" : "no"}, criteria ${ac ? "yes" : "no"}`,
     );
+    // The bundle's field names (names only, never values), to see where a site keeps these.
+    if ("customFields" in f) console.log(`[jira] customFields: ${Array.isArray(f.customFields) ? "a list" : typeof f.customFields}, ${custom.length} field(s): ${custom.map((c) => c.name).slice(0, 40).join(", ") || "none"}`);
   }
-  return { ...base, reporter, description: fieldText(f.description), acceptanceCriteria: ac || null, comments: comments.slice(-50) };
+  return { ...base, parent, reporter, description: fieldText(f.description), acceptanceCriteria: ac || null, comments: comments.slice(-50) };
+}
+
+/** Atlassian's "customFields" bundle as name → value: an object by name, or a list of { name, value }. */
+function customFieldsOf(raw: unknown): { name: string; value: unknown }[] {
+  if (Array.isArray(raw))
+    return raw.flatMap((x) => {
+      const o = obj(x);
+      const name = strOf(o.name) ?? strOf(o.fieldName) ?? strOf(o.key) ?? strOf(o.id);
+      return name ? [{ name, value: o.value ?? o.displayValue ?? o.content ?? null }] : [];
+    });
+  if (raw && typeof raw === "object") return Object.entries(raw as Record<string, unknown>).map(([name, value]) => ({ name, value }));
+  return [];
 }
 
 let fieldsNoted = false;

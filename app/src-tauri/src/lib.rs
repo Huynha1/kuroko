@@ -156,6 +156,7 @@ pub fn run() {
             browser::browser_unfocus,
             browser::browser_set_zoom,
             browser::browser_find,
+            browser::browser_media,
             browser::browser_close,
             browser::browser_close_all,
             browser::browser_clear_cookies,

@@ -138,6 +138,9 @@ export function GitStrip({
   const behind = c?.behind ?? 0;
   const base = c?.base ?? "main";
   const showChanges = () => openSideTab(task.id, "changes");
+  // The task's pull request: its Pull request tab in the side panel (checks, reviews, merge). An
+  // earlier branch's (that tab shows the current one): its page, in a browser.
+  const showPr = (p: (typeof prs)[number]) => (p.current ? openSideTab(task.id, "pr") : openLink(p.pr.url));
 
   const primary = uncommitted
     ? { label: "Commit and push", text: "Commit and push." }
@@ -246,8 +249,8 @@ export function GitStrip({
                 prs.slice(0, 2).map((p) => (
                   <button
                     key={p.pr.url}
-                    onClick={() => openLink(p.pr.url)}
-                    title={`${p.pr.title} · ${p.pr.branch}`}
+                    onClick={() => showPr(p)}
+                    title={`${p.pr.title} · ${p.pr.branch}\n${p.current ? "Click: its Pull request tab in the side panel" : "Click: open it on GitHub"}`}
                     className={cn("flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium whitespace-nowrap transition-colors", PR_COLOR[p.pr.state])}
                   >
                     <GitPullRequest className="size-3" />
@@ -295,7 +298,8 @@ export function GitStrip({
                   {prs.map((p) => (
                     <button
                       key={p.pr.url}
-                      onClick={() => openLink(p.pr.url)}
+                      onClick={() => showPr(p)}
+                      title={p.current ? "Its Pull request tab in the side panel" : "Open it on GitHub"}
                       className={cn("flex min-w-0 items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors", PR_COLOR[p.pr.state])}
                     >
                       <GitPullRequest className="size-3.5 shrink-0" />
@@ -303,7 +307,8 @@ export function GitStrip({
                         {git.multiRepo ? `${p.repo} ` : ""}#{p.pr.number}
                       </span>
                       <span className="truncate text-muted-foreground">{p.pr.title}</span>
-                      <span className="shrink-0 capitalize">{p.pr.state}</span>
+                      {/* Open goes without saying (the pill's green); draft, merged, closed don't. */}
+                      {p.pr.state !== "open" && <span className="shrink-0 capitalize">{p.pr.state}</span>}
                     </button>
                   ))}
                   {prs.filter((p) => p.current && p.pr.checks?.length).map((p) => (

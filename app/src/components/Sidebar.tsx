@@ -1,5 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { JiraIcon } from "@/components/JiraIcon";
+import { SpotifyIcon } from "@/components/SpotifyIcon";
+import { SpotifyPlayer } from "@/components/SpotifyPlayer";
+import { openSideTab } from "@/lib/sidePanel";
+import { useNowPlaying, useSpotifySettings } from "@/lib/spotify";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, GitPullRequest, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
@@ -19,7 +23,6 @@ import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
 import { useDraftTasks } from "@/lib/composerDrafts";
 import { kindOf } from "@/lib/background";
-import { openSideTab } from "@/lib/sidePanel";
 import { devUrl, openDevServer, upFor, whereRuns } from "@/lib/devServers";
 import { leaveAnimation, useLeaving } from "@/lib/leaving";
 import { chatWorkingSince, formatShort, useElapsed } from "@/lib/duration";
@@ -102,6 +105,16 @@ export function Sidebar({
   const repoName = (id: string) => repos.find((r) => r.id === id)?.name ?? "?";
   const projectName = (id: string | null) => projects.find((p) => p.id === id)?.title;
   const activeProject = projects.find((p) => p.id === singleProject(projectFilter));
+
+  // Spotify opens in a task's side panel: the one you're in, else the latest (shown first).
+  const spotify = useSpotifySettings();
+  const nowPlaying = useNowPlaying();
+  const spotifyTask = selection?.kind === "task" ? selection.id : (liveTasks.find((t) => !t.completedAt)?.id ?? null);
+  const openSpotify = () => {
+    if (!spotifyTask) return;
+    if (!(selection?.kind === "task" && selection.id === spotifyTask)) onSelect({ kind: "task", id: spotifyTask });
+    openSideTab(spotifyTask, "spotify");
+  };
 
   // Search: matches title, ticket, task name, branch, project and repo names.
   const [query, setQuery] = useState("");
@@ -885,6 +898,9 @@ export function Sidebar({
       </ScrollArea>
       </div>
 
+      {/* Spotify, once something's playing (in place of its button below). */}
+      <SpotifyPlayer onOpen={openSpotify} />
+
       {/* Footer: settings, usage, the gateway, and the daemon's status. */}
       <div className="flex h-[46px] shrink-0 items-center gap-2 border-t pr-3 pl-1.5 text-xs text-muted-foreground">
         <button
@@ -903,6 +919,18 @@ export function Sidebar({
         >
           <BarChart3 className="size-4" />
         </button>
+        {/* Spotify, until something plays (then the player above takes its place). */}
+        {spotify.enabled && !nowPlaying && (
+          <button
+            onClick={openSpotify}
+            title={spotifyTask ? "Spotify: opens in this task's side panel, and plays on across tasks" : "Spotify: start a task first (it opens in a task's side panel)"}
+            aria-label="Spotify"
+            disabled={!spotifyTask}
+            className="flex size-7 items-center justify-center rounded-md transition-colors hover:bg-sidebar-accent disabled:opacity-40"
+          >
+            <SpotifyIcon className="size-4" />
+          </button>
+        )}
         {/* Which gateway Claude Code goes through, and a menu to switch (with gateways set up). */}
         <GatewaySwitcher />
         <span className="flex-1" />

@@ -13,6 +13,7 @@ import { isWebUrl, openExternally, useOpenLink } from "@/lib/links";
 import { fileLinkOf, filePathOf, isDocUrl, isFileLink } from "@/lib/docLinks";
 import { cn } from "@/lib/utils";
 import { nodeText, rehypeDrafts, type HastNode } from "@/lib/drafts";
+import { rehypeSafeHtml } from "@/lib/safeHtml";
 import { ReplyImage } from "@/components/chat/ReplyImage";
 import { FileMenu } from "@/components/chat/FileMenu";
 
@@ -336,6 +337,7 @@ export const Markdown = memo(function Markdown({
   chunks,
   drafts = true,
   obsidian = false,
+  html = false,
 }: {
   text: string;
   className?: string;
@@ -344,8 +346,11 @@ export const Markdown = memo(function Markdown({
   drafts?: boolean;
   /** An Obsidian note: callouts, #tags, and a line break is a new line. */
   obsidian?: boolean;
+  /** GitHub text (a pull request's description and comments): its HTML shown as GitHub does, safe tags only. Off elsewhere, so a bare tag in a chat reply stays readable text. */
+  html?: boolean;
 }) {
-  const plugins = [...(chunks ? [rehypeChunks(chunks)] : []), ...(drafts ? [rehypeDrafts] : [])];
+  // HTML in it (GitHub's <details>, <code>, tables): real elements, safe ones only.
+  const plugins = [...(html ? [rehypeSafeHtml] : []), ...(chunks ? [rehypeChunks(chunks)] : []), ...(drafts ? [rehypeDrafts] : [])];
   return (
     // Body text a touch softer than white (as T3 Code does): long replies are easier on
     // the eyes, and headings and bold, at full white, stand out from it.

@@ -9,6 +9,7 @@
 import { claudeInfo, updateClaude } from "./claudeCode.ts";
 import { repoPullRequests } from "./repoPrs.ts";
 import { myPullRequests } from "./myPrs.ts";
+import * as prLinks from "./prLinks.ts";
 import { pullRequestByRepo, pullRequestByRepoAction, taskPrAction, taskPullRequests } from "./taskPr.ts";
 import type { TaskPrAction } from "./protocol.ts";
 import { gatewayModels } from "./gateway.ts";
@@ -221,6 +222,14 @@ async function handle(req: Request): Promise<unknown> {
       return pullRequestByRepo(str(p, "repo"), Number(p.number));
     case "github.pullRequestAction":
       return pullRequestByRepoAction(str(p, "repo"), Number(p.number), prActionOf(p.action));
+    case "github.prLinks":
+      return prLinks.prLinks();
+    case "github.linkPr": {
+      const taskId = typeof p.taskId === "string" && p.taskId ? p.taskId : null;
+      if (taskId && !db.getTask(taskId)) throw new Error("Task not found");
+      prLinks.linkPr(str(p, "url"), taskId);
+      return null;
+    }
 
     case "tasks.pullRequests":
       return taskPullRequests(str(p, "taskId"));
@@ -336,6 +345,7 @@ async function handle(req: Request): Promise<unknown> {
 
     case "tasks.remove":
       side.closeTask(str(p, "taskId"));
+      prLinks.unlinkTask(str(p, "taskId"));
       return mutate(() =>
         // Deleting a task deletes its branches (the dialog warns first about unpushed commits).
         tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches !== false }),

@@ -35,6 +35,8 @@ enum BrowserEvent {
     Open { id: String, url: String, background: bool },
     /** A link right-clicked: the app shows its menu (default browser, new tab, copy) at x, y (page px). */
     LinkMenu { id: String, url: String, x: f64, y: f64 },
+    /** The Spotify page's playback (JSON: track, artist, cover, playing, position…), as it changes. */
+    Media { id: String, data: String },
     /** ⌘F's result: matches on the page, and which one is selected (-1: none). */
     Find { id: String, count: i64, index: i64 },
 }
@@ -181,6 +183,82 @@ const PAGE_SCRIPT: &str = r#"
 })();
 "#;
 
+/// The Spotify page only: what's playing, read from the page's standard media info (what media
+/// keys use: navigator.mediaSession), and its play / pause / next / previous, for the sidebar's
+/// player. The page's own handlers are kept as it sets them (this runs first), so the app can
+/// call them; Spotify's buttons are the fallback. Reports when something changes, and the
+/// position every few seconds while playing. Links to other sites open in a normal tab instead
+/// of taking the Spotify page away.
+const SPOTIFY_SCRIPT: &str = r#"
+(() => {
+  if (window.top !== window || window.__aoMedia) return;
+  const send = (path) => { try { window.location.href = "aobrowser://" + path; } catch (_) {} };
+  const ms = navigator.mediaSession;
+  const handlers = {};
+  let pos = null;
+  if (ms) {
+    const realSet = ms.setActionHandler.bind(ms);
+    ms.setActionHandler = (action, h) => { handlers[action] = h; return realSet(action, h); };
+    if (ms.setPositionState) {
+      const realPos = ms.setPositionState.bind(ms);
+      ms.setPositionState = (s) => { pos = s ? { duration: s.duration, position: s.position, rate: s.playbackRate || 1, at: Date.now() } : null; return realPos(s); };
+    }
+  }
+  const media = () => [...document.querySelectorAll("audio, video")];
+  const button = (id) => document.querySelector('[data-testid="' + id + '"]');
+  window.__aoMedia = (action) => {
+    const h = handlers[action === "toggle" ? (media().some((m) => !m.paused) ? "pause" : "play") : action];
+    if (h) { try { h({ action }); return; } catch (_) {} }
+    const b = { toggle: "control-button-playpause", play: "control-button-playpause", pause: "control-button-playpause", nexttrack: "control-button-skip-forward", previoustrack: "control-button-skip-back" }[action];
+    const el = b && button(b);
+    if (el) el.click();
+  };
+  let last = "", lastAt = 0;
+  const report = () => {
+    const m = ms && ms.metadata;
+    const playing = (ms && ms.playbackState === "playing") || media().some((x) => !x.paused);
+    const el = media().find((x) => x.duration > 0);
+    let duration = pos ? pos.duration : el ? el.duration : 0;
+    let position = pos ? pos.position + (playing ? ((Date.now() - pos.at) / 1000) * pos.rate : 0) : el ? el.currentTime : 0;
+    if (!Number.isFinite(duration)) duration = 0;
+    if (!Number.isFinite(position)) position = 0;
+    const art = m && m.artwork && m.artwork.length ? m.artwork[m.artwork.length - 1].src : "";
+    const now = { title: m ? m.title : "", artist: m ? m.artist : "", album: m ? m.album : "", art, playing };
+    const key = JSON.stringify(now);
+    // A change at once; while playing, the position every 5 s (the app moves it on in between).
+    if (key === last && !(playing && Date.now() - lastAt > 5000)) return;
+    last = key;
+    lastAt = Date.now();
+    send("media?d=" + encodeURIComponent(JSON.stringify({ ...now, position, duration })));
+  };
+  setInterval(report, 1000);
+  // Links elsewhere: a normal tab beside this one (the Spotify page stays).
+  const ours = (h) => /(^|\.)spotify\.com$/i.test(h);
+  window.addEventListener("click", (e) => {
+    if (e.button !== 0 || e.metaKey || e.ctrlKey || e.defaultPrevented) return;
+    const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+    if (!a || !/^https?:/i.test(a.href)) return;
+    let host = "";
+    try { host = new URL(a.href).hostname; } catch (_) { return; }
+    if (ours(host)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    send("open/0?u=" + encodeURIComponent(a.href));
+  }, true);
+})();
+"#;
+
+/// Where the Spotify page may go itself: Spotify, and the sign-ins it offers (Google, Apple,
+/// Facebook) with what they load. Anywhere else opens in a normal tab instead.
+fn spotify_allows(url: &Url) -> bool {
+    if !matches!(url.scheme(), "http" | "https") {
+        return true;
+    }
+    let host = url.host_str().unwrap_or("").to_ascii_lowercase();
+    let under = |d: &str| host == d || host.ends_with(&format!(".{d}"));
+    ["spotify.com", "scdn.co", "spotifycdn.com", "google.com", "gstatic.com", "googleusercontent.com", "apple.com", "facebook.com", "fbcdn.net"].iter().any(|d| under(d))
+}
+
 fn label_for(id: &str) -> String {
     let clean: String = id.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '-' }).collect();
     format!("browser-{clean}")
@@ -213,6 +291,7 @@ pub async fn browser_open(
     width: f64,
     height: f64,
     mobile: Option<bool>,
+    spotify: Option<bool>,
 ) -> Result<(), String> {
     if browsers.0.lock().unwrap().contains_key(&id) {
         return Ok(());
@@ -235,9 +314,20 @@ pub async fn browser_open(
     if mobile {
         builder = builder.initialization_script(TOUCH_SCRIPT);
     }
+    let spotify = spotify.unwrap_or(false);
+    if spotify {
+        builder = builder.initialization_script(SPOTIFY_SCRIPT);
+    }
+    let guard_app = app.clone();
+    let guard_id = id.clone();
     let builder = builder
         .on_navigation(move |url| {
             if url.scheme() != "aobrowser" {
+                // The Spotify page doesn't leave Spotify: elsewhere opens in a normal tab.
+                if spotify && !spotify_allows(url) {
+                    let _ = guard_app.emit(EVENT, BrowserEvent::Open { id: guard_id.clone(), url: url.to_string(), background: false });
+                    return false;
+                }
                 return true;
             }
             let path = format!("{}{}", url.host_str().unwrap_or(""), url.path());
@@ -265,6 +355,10 @@ pub async fn browser_open(
                     x: x.parse().unwrap_or(0.0),
                     y: y.parse().unwrap_or(0.0),
                 }),
+                (Some("media"), _, _) => url
+                    .query_pairs()
+                    .find(|(k, _)| k == "d")
+                    .map(|(_, v)| BrowserEvent::Media { id: nav_id.clone(), data: v.into_owned() }),
                 (Some("url"), _, _) => url
                     .query_pairs()
                     .find(|(k, _)| k == "u")
@@ -619,6 +713,15 @@ pub async fn browser_find(
 }})()"#
     );
     browsers.get(&id)?.eval(&script).map_err(|e| e.to_string())
+}
+
+/// The Spotify page's playback: "toggle", "play", "pause", "nexttrack" or "previoustrack".
+#[tauri::command]
+pub async fn browser_media(browsers: tauri::State<'_, Browsers>, id: String, action: String) -> Result<(), String> {
+    if !["toggle", "play", "pause", "nexttrack", "previoustrack"].contains(&action.as_str()) {
+        return Err("unknown action".into());
+    }
+    browsers.get(&id)?.eval(&format!("window.__aoMedia && window.__aoMedia({action:?})")).map_err(|e| e.to_string())
 }
 
 #[tauri::command]

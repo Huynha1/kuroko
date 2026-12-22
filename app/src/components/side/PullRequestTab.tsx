@@ -79,7 +79,8 @@ export function PullRequestDetail({
   const [data, setData] = useState<TaskPullRequests | null>(() => cache.get(cacheKey) ?? null);
   // In the side panel: GitHub opens in its browser; on the Pull requests page, in your web browser.
   const openLink = useOpenLink();
-  const [repoId, setRepoId] = useState<string | null>(null);
+  // The one shown, by its address (a task can have two in one repo: one by branch, one linked by hand).
+  const [shownUrl, setShownUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<TaskPrAction["kind"] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -106,7 +107,7 @@ export function PullRequestDetail({
     if (active) void load();
   }, [active, load]);
 
-  const pr = data?.prs.find((p) => p.repoId === repoId) ?? data?.prs[0] ?? null;
+  const pr = data?.prs.find((p) => p.url === shownUrl) ?? data?.prs[0] ?? null;
 
   const act = async (action: TaskPrAction): Promise<boolean> => {
     if (!pr || busy) return false;
@@ -163,9 +164,9 @@ export function PullRequestDetail({
           <div className="mb-3 flex flex-wrap gap-1">
             {data.prs.map((p) => (
               <button
-                key={p.repoId}
-                onClick={() => setRepoId(p.repoId)}
-                className={cn("rounded-md px-2 py-0.5 text-xs", p.repoId === pr.repoId ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60")}
+                key={p.url}
+                onClick={() => setShownUrl(p.url)}
+                className={cn("rounded-md px-2 py-0.5 text-xs", p.url === pr.url ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60")}
               >
                 {p.repoName} #{p.number}
               </button>
@@ -239,7 +240,7 @@ export function PullRequestDetail({
         <section className="mt-6">
           <h3 className="mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Description</h3>
           {pr.body.trim() ? (
-            <Markdown text={pr.body} drafts={false} className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+            <Markdown text={pr.body} drafts={false} html className="[&>:first-child]:mt-0 [&>:last-child]:mb-0" />
           ) : (
             <p className="text-sm text-muted-foreground">No description.</p>
           )}
@@ -331,8 +332,15 @@ function MergeButton({ pr, busy, onMerge, onCancelAuto }: { pr: TaskPr; busy: Ta
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <Button size="sm" className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500" disabled={!!busy || pr.mergeable === "conflicts"}>
-          {busy === "merge" ? <Loader2 className="size-3 animate-spin" /> : <GitMerge className="size-3.5" />} Merge…
+        {/* As GitHub shows it: "Merge" (purple) once it can merge; "Merge when ready" while it's waiting on checks or reviews. */}
+        <Button
+          size="sm"
+          variant={ready ? "default" : "outline"}
+          className={cn("h-7 text-xs", ready && "bg-violet-600 text-white hover:bg-violet-500")}
+          disabled={!!busy || pr.mergeable === "conflicts"}
+          title={ready ? "Merge it (pick how)" : "GitHub can't merge it yet: merge it on its own once checks and reviews pass"}
+        >
+          {busy === "merge" ? <Loader2 className="size-3 animate-spin" /> : <GitMerge className="size-3.5" />} {ready ? "Merge…" : "Merge when ready…"}
         </Button>
       </PopoverTrigger>
       <PopoverContent align="start" className="w-72 p-2">
@@ -351,18 +359,27 @@ function MergeButton({ pr, busy, onMerge, onCancelAuto }: { pr: TaskPr; busy: Ta
           ))}
         </div>
         <div className="mt-2 flex flex-col gap-1.5 border-t pt-2">
-          {!ready && <p className="px-1 text-[11px] leading-snug text-amber-400">Checks or reviews aren't all through yet. Merge when ready waits for them; merging now may be refused by the repo's rules.</p>}
-          <Button
-            size="sm"
-            className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500"
-            onClick={() => void onMerge(method, false).then((ok) => ok && setOpen(false))}
-            disabled={!!busy}
-          >
-            Confirm {METHODS.find((m) => m.id === method)!.label.toLowerCase()}
-          </Button>
-          <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void onMerge(method, true).then((ok) => ok && setOpen(false))} disabled={!!busy} title="GitHub merges it once checks and reviews pass (the repo must allow auto-merge)">
-            Merge when ready
-          </Button>
+          {ready ? (
+            <>
+              <Button size="sm" className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500" onClick={() => void onMerge(method, false).then((ok) => ok && setOpen(false))} disabled={!!busy}>
+                Confirm {METHODS.find((m) => m.id === method)!.label.toLowerCase()}
+              </Button>
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void onMerge(method, true).then((ok) => ok && setOpen(false))} disabled={!!busy} title="GitHub merges it once checks and reviews pass (the repo must allow auto-merge)">
+                Merge when ready
+              </Button>
+            </>
+          ) : (
+            <>
+              {/* Not mergeable yet: merging when ready comes first, as on GitHub. */}
+              <p className="px-1 text-[11px] leading-snug text-amber-400">Checks or reviews aren't all through yet. GitHub merges it on its own once they are (the repo must allow auto-merge).</p>
+              <Button size="sm" className="h-7 bg-violet-600 text-xs text-white hover:bg-violet-500" onClick={() => void onMerge(method, true).then((ok) => ok && setOpen(false))} disabled={!!busy}>
+                Merge when ready
+              </Button>
+              <Button size="sm" variant="ghost" className="h-7 text-xs text-muted-foreground" onClick={() => void onMerge(method, false).then((ok) => ok && setOpen(false))} disabled={!!busy} title="Try merging now: the repo's rules may refuse it">
+                Try to merge now
+              </Button>
+            </>
+          )}
         </div>
       </PopoverContent>
     </Popover>
@@ -469,6 +486,17 @@ function Checks({
     setEdges((was) => (was.top === next.top && was.bottom === next.bottom ? was : next));
   }, []);
   useLayoutEffect(measure, [measure, open, checks.length]);
+  // The folded height: down to the bottom of the last row shown folded.
+  const [previewHeight, setPreviewHeight] = useState(0);
+  useLayoutEffect(() => {
+    const el = list.current;
+    if (!el) return;
+    const rows = el.children;
+    const n = Math.min(rows.length, previewCount.current);
+    const last = rows[n - 1] as HTMLElement | undefined;
+    setPreviewHeight(last ? last.offsetTop + last.offsetHeight : 0);
+  });
+  const previewCount = useRef(4);
   if (!checks.length) return null;
   const setOpen = (v: boolean) => {
     checksOpen = v;
@@ -502,8 +530,11 @@ function Checks({
   // then a line to show the rest. Opened: every check, in a box that scrolls.
   const attention = sorted.filter((c) => c.state === "fail" || c.state === "blocked").length;
   const PREVIEW = Math.min(Math.max(4, attention), 8);
-  const shown = open ? sorted : sorted.slice(0, PREVIEW);
-  const hidden = checks.length - shown.length;
+  previewCount.current = PREVIEW;
+  // Every check is drawn; folded, the box is as tall as the first few, and it grows (animated) to the
+  // full list, which then scrolls inside it.
+  const shown = sorted;
+  const hidden = Math.max(0, checks.length - PREVIEW);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <section className="mt-6">
@@ -547,7 +578,14 @@ function Checks({
         )}
       </div>
       <div className="relative overflow-hidden rounded-md border">
-        <ul ref={list} onScroll={measure} className={cn(open && "max-h-72 overflow-y-auto overscroll-contain")}>
+        <ul
+          ref={list}
+          onScroll={measure}
+          // Measured again once it's done growing or shrinking (mid-way it looks like there's more).
+          onTransitionEnd={measure}
+          className={cn("transition-[max-height] duration-300 ease-out", open ? "overflow-y-auto overscroll-contain" : "overflow-hidden")}
+          style={{ maxHeight: open ? 288 : previewHeight || undefined }}
+        >
           {shown.map((c, i) => {
             const st = CHECK_ICON[c.state];
             return (
@@ -571,18 +609,19 @@ function Checks({
             );
           })}
         </ul>
-        {/* Scrolled down: a fade at the top. More below: a fade and a line saying so. */}
+        {/* Scrolled down: a fade at the top; more below: a fade at the bottom (above the Hide bar). */}
         {open && edges.top && <div className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-background to-transparent" />}
-        {open && edges.bottom && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-gradient-to-t from-background via-background/80 to-transparent pb-1">
-            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
-              <ChevronDown className="size-3" /> Scroll for more
-            </span>
-          </div>
-        )}
-        {!open && hidden > 0 && (
-          <button onClick={() => setOpen(true)} className="flex w-full items-center justify-center gap-1 border-t py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground">
-            <ChevronDown className="size-3" /> Show all {checks.length} checks ({hidden} more)
+        {open && edges.bottom && <div className="pointer-events-none absolute inset-x-0 bottom-7 h-8 bg-gradient-to-t from-background to-transparent" />}
+        {hidden > 0 && (
+          <button
+            onClick={() => {
+              if (open && list.current) list.current.scrollTop = 0;
+              setOpen(!open);
+            }}
+            className="flex w-full items-center justify-center gap-1 border-t py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground"
+          >
+            <ChevronDown className={cn("size-3 transition-transform duration-300", open && "rotate-180")} />
+            {open ? "Hide checks" : `Show all ${checks.length} checks (${hidden} more)`}
           </button>
         )}
       </div>
@@ -669,7 +708,7 @@ function Reviewers({ pr, busy, live, onAdd }: { pr: TaskPr; busy: boolean; live:
 }
 
 function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: string; busy: boolean; onComment: (body: string) => Promise<boolean> }) {
-  const draftKey = `${taskId}:${pr.repoId}`;
+  const draftKey = `${taskId}:${pr.url}`;
   const openLink = useOpenLink();
   const [text, setTextState] = useState(() => commentDrafts.get(draftKey) ?? "");
   const setText = (t: string) => {
@@ -708,7 +747,7 @@ function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: str
                   )}
                   {c.at && <span className="text-muted-foreground">{formatWhen(c.at)}</span>}
                 </div>
-                <Markdown text={c.body} drafts={false} className="mt-0.5 [&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+                <Markdown text={c.body} drafts={false} html className="mt-0.5 [&>:first-child]:mt-0 [&>:last-child]:mb-0" />
               </div>
             </li>
           ))}

@@ -21,3 +21,8 @@ export const RELEASES: Release[] = changelog
   .filter((r): r is Release => !!r && !!r.notes);
 
 export const RELEASES_URL = "https://github.com/Huynha1/kuroko/releases";
+
+export { headlines } from "@/lib/headlines";
+
+/** A version's own page of notes on GitHub. */
+export const releaseUrl = (version: string) => `${RELEASES_URL}/tag/v${version}`;

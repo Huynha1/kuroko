@@ -478,6 +478,16 @@ const PREVIEW_CHECKS = [
   { name: "preview", workflow: "Deploy", state: "pending", url: null, actions: false },
 ] as const;
 
+// ?spotify: something playing, so the sidebar's player shows (no real Spotify in the preview).
+if (new URLSearchParams(location.search).has("spotify")) {
+  void import("@/lib/spotify").then((m) =>
+    m.previewNowPlaying({ title: "Night Drive (Extended Mix)", artist: "Preview Artist", album: "Late Hours", art: "", playing: true, position: 42, duration: 214 }),
+  );
+}
+
+/** Pull requests linked to tasks by hand (the Pull requests page). */
+const previewPrLinks: Record<string, string> = {};
+
 function handle(method: string, p: Record<string, unknown>): unknown {
   switch (method) {
     case "jira.signIn":
@@ -1253,6 +1263,12 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     }
     case "github.pullRequestAction":
       return undefined;
+    case "github.prLinks":
+      return { ...previewPrLinks };
+    case "github.linkPr":
+      if (typeof p.taskId === "string" && p.taskId) previewPrLinks[String(p.url)] = p.taskId;
+      else delete previewPrLinks[String(p.url)];
+      return null;
     case "github.myPullRequests": {
       // Sample: two waiting on your review, yours (one from a task's branch), one you commented on, one merged.
       const day = 86_400_000;

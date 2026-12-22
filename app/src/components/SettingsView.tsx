@@ -26,17 +26,19 @@ import { PromptsSettings } from "@/components/PromptsSettings";
 import { JiraSettings } from "@/components/JiraSettings";
 import { ObsidianIcon } from "@/components/ObsidianIcon";
 import { Markdown } from "@/components/chat/Markdown";
-import { RELEASES, RELEASES_URL } from "@/lib/releaseNotes";
+import { RELEASES, RELEASES_URL, headlines, releaseUrl } from "@/lib/releaseNotes";
 import { openExternally } from "@/lib/links";
 import { ObsidianSection } from "@/components/VaultLink";
 import { StorageSection } from "@/components/StorageSettings";
 import { UsageSection } from "@/components/UsageSettings";
+import { SpotifyIcon } from "@/components/SpotifyIcon";
+import { SpotifySection } from "@/components/SpotifyPlayer";
 import { FavoritesSettings } from "@/components/FavoritesSettings";
 import { clearHistory, historySize } from "@/lib/browserHistory";
 import { StatusLineEditor } from "@/components/StatusLineEditor";
 import { CHIMES, chime, setChimeId, setSoundOn, setSoundVolume, useSoundSettings } from "@/lib/unread";
 
-type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "prompts" | "mcp" | "statusline" | "browser" | "obsidian" | "jira" | "storage" | "about";
+type Section = "appearance" | "notifications" | "shortcuts" | "claude" | "models" | "usage" | "skills" | "prompts" | "mcp" | "statusline" | "browser" | "obsidian" | "jira" | "spotify" | "storage" | "about";
 
 /** The sidebar, in groups: how the app looks and tells you things; how Claude runs; the workspace around a chat; the app itself. */
 const SECTIONS: { id: Section; label: string; icon: React.ComponentType<{ className?: string }>; group: string }[] = [
@@ -53,6 +55,7 @@ const SECTIONS: { id: Section; label: string; icon: React.ComponentType<{ classN
   { id: "browser", label: "Browser", icon: Globe, group: "Workspace" },
   { id: "obsidian", label: "Obsidian", icon: ObsidianIcon as unknown as typeof Keyboard, group: "Workspace" },
   { id: "jira", label: "Jira", icon: JiraIcon, group: "Workspace" },
+  { id: "spotify", label: "Spotify", icon: SpotifyIcon, group: "Workspace" },
   { id: "storage", label: "Storage & folders", icon: HardDrive, group: "Workspace" },
   { id: "about", label: "About", icon: Info, group: "Kuroko" },
 ];
@@ -184,6 +187,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
+  { section: "spotify", label: "Spotify", words: "spotify music player song track play pause cover art album hide disable" },
   { section: "jira", label: "Jira", words: "jira atlassian sign in login tickets issues assigned api token connect status move transition pull request link" },
   { section: "prompts", label: "Saved prompts", words: "quick prompt button lightning start dev app pr comments custom" },
   { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
@@ -405,6 +409,7 @@ export function SettingsView({
               {section === "statusline" && <StatusLineSection />}
               {section === "browser" && <BrowserSection />}
               {section === "obsidian" && <ObsidianSection />}
+              {section === "spotify" && <SpotifySection />}
               {section === "jira" && (
                 <>
                   <SectionTitle
@@ -1095,6 +1100,26 @@ function AboutSection({ connection }: { connection: Connection }) {
   );
 }
 
+/** A release's changes, one short line each; the full notes are on GitHub. */
+function Headlines({ release }: { release: (typeof RELEASES)[number] }) {
+  const lines = headlines(release.notes);
+  return (
+    <div className="text-sm">
+      <ul className="space-y-1">
+        {lines.map((l, i) => (
+          <li key={i} className="flex gap-2">
+            <span className="mt-2 size-1 shrink-0 rounded-full bg-muted-foreground/60" />
+            <Markdown text={l} drafts={false} className="min-w-0 [&_p]:m-0" />
+          </li>
+        ))}
+      </ul>
+      <button onClick={() => openExternally(releaseUrl(release.version))} className="mt-2 text-xs text-muted-foreground transition-colors hover:text-foreground">
+        Details on GitHub ↗
+      </button>
+    </div>
+  );
+}
+
 /** Settings → About: this version's release notes, and the earlier ones folded away. */
 function ReleaseNotes({ version }: { version: string }) {
   const [earlier, setEarlier] = useState(false);
@@ -1113,7 +1138,7 @@ function ReleaseNotes({ version }: { version: string }) {
         </button>
       </div>
       <div className="rounded-lg border px-4 py-3">
-        <Markdown text={current.notes} drafts={false} />
+        <Headlines release={current} />
       </div>
       {rest.length > 0 && (
         <>
@@ -1132,7 +1157,7 @@ function ReleaseNotes({ version }: { version: string }) {
                     {r.date && <span className="text-xs text-muted-foreground">{r.date}</span>}
                   </div>
                   <div className="rounded-lg border px-4 py-3">
-                    <Markdown text={r.notes} drafts={false} />
+                    <Headlines release={r} />
                   </div>
                 </div>
               ))}
