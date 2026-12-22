@@ -10,6 +10,7 @@ import { claudeInfo, updateClaude } from "./claudeCode.ts";
 import { repoPullRequests } from "./repoPrs.ts";
 import { myPullRequests } from "./myPrs.ts";
 import * as prLinks from "./prLinks.ts";
+import { setLeftOut } from "./leftOut.ts";
 import { pullRequestByRepo, pullRequestByRepoAction, taskPrAction, taskPullRequests } from "./taskPr.ts";
 import type { TaskPrAction } from "./protocol.ts";
 import { gatewayModels } from "./gateway.ts";
@@ -383,6 +384,12 @@ async function handle(req: Request): Promise<unknown> {
         }
       }
       return out;
+    }
+    case "tasks.leaveOut": {
+      const repoId = str(p, "repoId");
+      if (!db.getTask(str(p, "taskId"))?.repos.some((r) => r.repoId === repoId)) throw new Error("That repo isn't part of this task.");
+      setLeftOut(repoId, Array.isArray(p.paths) ? p.paths.filter((x): x is string => typeof x === "string") : [], p.out === true);
+      return null;
     }
     case "tasks.changes":
       return workspace.changes(str(p, "taskId"));

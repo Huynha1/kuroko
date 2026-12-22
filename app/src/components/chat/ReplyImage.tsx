@@ -8,6 +8,7 @@ import { ExternalLink, ImageOff, Loader2, X } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { imageLabel, imageSource, type ImageSource } from "@/lib/imageSource";
 import { useOpenLink } from "@/lib/links";
+import { cn } from "@/lib/utils";
 
 /** The task whose folder a reply's relative image paths are in (none: the home folder). */
 export const ImageTaskContext = createContext<string | null>(null);
@@ -69,6 +70,44 @@ export function ReplyImage({ src, alt }: { src?: string; alt?: string }) {
         />
       </button>
       {big && <FullSize url={url} label={label} onClose={() => setBig(false)} />}
+    </>
+  );
+}
+
+/**
+ * An image in GitHub text (a pull request's description or comments): in the line it's written in,
+ * at its own size, as GitHub shows it. Bots put small icons and badges among their words. A big
+ * one (a screenshot) opens full size on a click; one in a link follows the link.
+ */
+export function GithubImage({ src, alt, width, height }: { src?: string; alt?: string; width?: string | number; height?: string | number }) {
+  const [failed, setFailed] = useState(false);
+  const [large, setLarge] = useState(false);
+  const [big, setBig] = useState(false);
+  const openLink = useOpenLink();
+  if (!src) return alt ? <>{alt}</> : null;
+  // GitHub keeps pictures from private repos behind its sign-in: a link instead.
+  if (failed)
+    return (
+      <button type="button" onClick={(e) => !e.currentTarget.closest("a") && openLink(src)} title="The picture couldn't be loaded here: open it" className="inline-flex items-center gap-1 align-middle text-xs text-muted-foreground hover:text-foreground">
+        <ImageOff className="size-3.5 shrink-0" /> {alt || "Image"}
+      </button>
+    );
+  const size = (v?: string | number) => (v === undefined || v === "" ? undefined : /^\d+$/.test(String(v)) ? Number(v) : /^\d+(\.\d+)?(px|%)$/.test(String(v)) ? String(v) : undefined);
+  return (
+    <>
+      <img
+        src={src}
+        alt={alt ?? ""}
+        title={alt || undefined}
+        loading="lazy"
+        referrerPolicy="no-referrer"
+        onLoad={(e) => setLarge(e.currentTarget.naturalWidth > 240 && !e.currentTarget.closest("a"))}
+        onError={() => setFailed(true)}
+        onClick={() => large && setBig(true)}
+        style={{ width: size(width), height: size(height) }}
+        className={cn("inline-block max-w-full align-middle", large && "cursor-zoom-in rounded-md")}
+      />
+      {big && <FullSize url={src} label={alt || "Image"} onClose={() => setBig(false)} />}
     </>
   );
 }

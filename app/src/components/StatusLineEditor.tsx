@@ -78,6 +78,7 @@ const samplePreview = (): StatusLinePreview => ({
     prs: [{ repo: "web-app", current: true, pr: { number: 128, url: "https://github.com/you/web-app/pull/128", state: "open", title: "Fix the login redirect", branch: "agent/fix-login" } }],
     multiRepo: false,
     prsKnown: true,
+    leftOut: [],
   },
 });
 

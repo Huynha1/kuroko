@@ -1,9 +1,9 @@
-import { memo, useRef, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { Code2 } from "lucide-react";
 import { Callout } from "@/components/chat/Callout";
-import { remarkObsidian } from "@/lib/remarkObsidian";
+import { remarkGithub, remarkObsidian } from "@/lib/remarkObsidian";
 import { languageName, resolveLang, useHighlighted } from "@/lib/highlight";
 import { iconColor, languageIcon } from "@/lib/languageIcons";
 import ReactMarkdown, { defaultUrlTransform, type Components } from "react-markdown";
@@ -14,7 +14,7 @@ import { fileLinkOf, filePathOf, isDocUrl, isFileLink } from "@/lib/docLinks";
 import { cn } from "@/lib/utils";
 import { nodeText, rehypeDrafts, type HastNode } from "@/lib/drafts";
 import { rehypeSafeHtml } from "@/lib/safeHtml";
-import { ReplyImage } from "@/components/chat/ReplyImage";
+import { GithubImage, ReplyImage } from "@/components/chat/ReplyImage";
 import { FileMenu } from "@/components/chat/FileMenu";
 
 /**
@@ -98,6 +98,35 @@ function DocPath({ path }: { path: string }) {
   );
 }
 
+/**
+ * Anything else written as code (a name, a command, a password, an address): a click copies it,
+ * edged in blue for a moment. An address opens with ⌘-click. Inside a link, the link has the click.
+ */
+function CopyCode({ children }: { children?: ReactNode }) {
+  const openLink = useOpenLink();
+  const copy = useCopyFeedback();
+  const url = typeof children === "string" && /^https?:\/\/\S+$/i.test(children.trim()) ? children.trim() : null;
+  return (
+    <code
+      title={url ? "Click to copy · ⌘-click to open" : "Click to copy"}
+      onClick={(e) => {
+        if (e.currentTarget.closest("a")) return;
+        // Dragging over it to select isn't a click on it.
+        const sel = window.getSelection();
+        if (sel && !sel.isCollapsed && sel.containsNode(e.currentTarget, true)) return;
+        // In a fold's heading: copied, not folded.
+        e.preventDefault();
+        e.stopPropagation();
+        if (url && e.metaKey) return openLink(url);
+        void navigator.clipboard.writeText(e.currentTarget.textContent ?? "").then(copy.onCopied, () => {});
+      }}
+      className={cn("cursor-pointer rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] [a_&]:cursor-[inherit] hover:bg-muted-foreground/25", copy.edge)}
+    >
+      {children}
+    </code>
+  );
+}
+
 // Styled by hand (no typography plugin): compact, readable in a narrow pane.
 const COMPONENTS: Components = {
   p: ({ children }) => <p className="my-2 leading-relaxed first:mt-0 last:mb-0">{children}</p>,
@@ -142,22 +171,55 @@ const COMPONENTS: Components = {
       // Any other file path in backticks: opens the file in its own side panel tab.
       <FilePath text={children} {...filePathOf(children)!} />
     ) : (
-      <code className="rounded bg-muted px-1 py-0.5 font-mono text-[0.85em]">{children}</code>
+      <CopyCode>{children}</CopyCode>
     ),
   // Light tables: no grid, a soft header row, faint lines between rows, room to breathe.
-  table: ({ children }) => (
-    <div className="my-3 overflow-x-auto rounded-lg border">
-      <table className="w-full border-collapse text-[0.92em] [&_tbody_tr:last-child_td]:border-b-0 [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-muted/30">
-        {children}
-      </table>
-    </div>
-  ),
+  table: ({ children }) => <WideTable>{children}</WideTable>,
   thead: ({ children }) => <thead className="bg-muted/40">{children}</thead>,
   // Cells wrap at spaces (break-word, not the body's "anywhere"): "anywhere" lets a column
   // shrink to one letter, so a short first column ("Heading") was set a letter per line.
   th: ({ children }) => <th className="border-b px-3 py-2 text-left align-bottom text-[0.92em] font-medium text-muted-foreground [overflow-wrap:break-word]">{children}</th>,
   td: ({ children }) => <td className="border-b border-border/50 px-3 py-2 align-top leading-relaxed [overflow-wrap:break-word]">{children}</td>,
 };
+
+/**
+ * A table, scrolling sideways when it's wider than the text: an edge with more past it fades, so
+ * a cut-off column reads as "scroll", and the scrollbar is thin (the full one left a blank strip
+ * under the last row).
+ */
+function WideTable({ children }: { children?: ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const [more, setMore] = useState({ left: false, right: false });
+  const measure = useCallback(() => {
+    const el = box.current;
+    if (!el) return;
+    const next = { left: el.scrollLeft > 2, right: el.scrollLeft + el.clientWidth < el.scrollWidth - 2 };
+    setMore((was) => (was.left === next.left && was.right === next.right ? was : next));
+  }, []);
+  useEffect(() => {
+    const el = box.current;
+    if (!el) return;
+    // The room changes (a panel resized), or the table does (a reply still being written).
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    if (el.firstElementChild) ro.observe(el.firstElementChild);
+    return () => ro.disconnect();
+  }, [measure]);
+  const fade = "pointer-events-none absolute inset-y-0 w-12 from-background to-transparent transition-opacity duration-200";
+  return (
+    <div className="relative my-3 overflow-hidden rounded-lg border">
+      <div
+        ref={box}
+        onScroll={measure}
+        className="overflow-x-auto overscroll-x-contain [&::-webkit-scrollbar]:h-1.5 [&::-webkit-scrollbar-thumb]:rounded-full [&::-webkit-scrollbar-thumb]:bg-muted-foreground/30 [&::-webkit-scrollbar-track]:bg-transparent"
+      >
+        <table className="w-full border-collapse text-[0.92em] [&_tbody_tr:last-child_td]:border-b-0 [&_tbody_tr]:transition-colors [&_tbody_tr:hover]:bg-muted/30">{children}</table>
+      </div>
+      <div aria-hidden className={cn(fade, "left-0 bg-gradient-to-r", more.left ? "opacity-100" : "opacity-0")} />
+      <div aria-hidden className={cn(fade, "right-0 bg-gradient-to-l", more.right ? "opacity-100" : "opacity-0")} />
+    </div>
+  );
+}
 
 /**
  * A quote block, with a copy button in its corner. Claude puts a draft the user will
@@ -331,6 +393,12 @@ function rehypeChunks(bounds: number[]) {
   };
 }
 
+/** GitHub text: its pictures sit in the line (icons, badges), not each on its own. */
+const GITHUB_COMPONENTS: Components = {
+  ...COMPONENTS,
+  img: ({ src, alt, width, height }) => <GithubImage src={typeof src === "string" ? src : undefined} alt={alt} width={width} height={height} />,
+};
+
 export const Markdown = memo(function Markdown({
   text,
   className,
@@ -355,7 +423,7 @@ export const Markdown = memo(function Markdown({
     // Body text a touch softer than white (as T3 Code does): long replies are easier on
     // the eyes, and headings and bold, at full white, stand out from it.
     <div className={cn("md-body text-sm text-foreground/90 transition-colors duration-200 [overflow-wrap:anywhere]", className)}>
-      <ReactMarkdown remarkPlugins={obsidian ? [remarkGfm, remarkObsidian] : [remarkGfm]} rehypePlugins={plugins} components={COMPONENTS} urlTransform={urlTransform}>
+      <ReactMarkdown remarkPlugins={obsidian ? [remarkGfm, remarkObsidian] : html ? [remarkGfm, remarkGithub] : [remarkGfm]} rehypePlugins={plugins} components={html ? GITHUB_COMPONENTS : COMPONENTS} urlTransform={urlTransform}>
         {text}
       </ReactMarkdown>
     </div>

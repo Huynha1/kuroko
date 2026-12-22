@@ -148,6 +148,44 @@ export async function taskPullRequests(taskId: string): Promise<{ gh: GhState; p
   return { gh: state, prs: [...found, ...linked.filter((p): p is TaskPr => !!p)] };
 }
 
+/**
+ * A rebase on GitHub rewrites the branch there, leaving the task's copy on the old commits (the git
+ * bar would offer to push them back). Taken before it: a function that moves the copy along after.
+ * Null when the copy isn't exactly what's on GitHub (commits not pushed, files not committed,
+ * another branch): then it's left alone, for the user or Claude to sort out.
+ */
+export async function beforeRebase(r: Pick<TaskRepo, "worktreePath">, number: number, headOf = prHead): Promise<(() => Promise<boolean>) | null> {
+  const wt = r.worktreePath;
+  try {
+    const branch = await headOf(wt, number);
+    const upstream = await git(wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}");
+    if (!branch || upstream !== `origin/${branch}`) return null;
+    await git(wt, "fetch", "--quiet", "origin", branch);
+    const was = await git(wt, "rev-parse", "HEAD");
+    const clean = async () => !(await git(wt, "status", "--porcelain")) && (await git(wt, "rev-parse", "HEAD")) === was;
+    if ((await git(wt, "rev-parse", upstream)) !== was || !(await clean())) return null;
+    return async () => {
+      // GitHub may take a moment to move the branch.
+      for (let i = 0; i < 5; i++) {
+        await git(wt, "fetch", "--quiet", "origin", `+refs/heads/${branch}:refs/remotes/${upstream}`);
+        if ((await git(wt, "rev-parse", upstream)) !== was) break;
+        await new Promise((done) => setTimeout(done, 1000));
+      }
+      // Something changed here meanwhile (an agent working): left alone. --keep refuses, too,
+      // rather than lose a changed file.
+      if (!(await clean())) return false;
+      await git(wt, "reset", "--quiet", "--keep", upstream);
+      return true;
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function prHead(cwd: string, number: number): Promise<string> {
+  return str((JSON.parse(await gh(cwd, "pr", "view", String(number), "--json", "headRefName")) as { headRefName?: unknown }).headRefName);
+}
+
 /** Does one thing to a task's pull request. Merging and closing are confirmed in the app first. */
 export async function taskPrAction(taskId: string, repoId: string, number: number, action: TaskPrAction): Promise<void> {
   const task = requireTask(taskId);
@@ -160,7 +198,9 @@ export async function taskPrAction(taskId: string, repoId: string, number: numbe
   }
   if (!task.repos.some((r) => r.repoId === repoId)) throw new Error("That repo isn't part of this task.");
   if (!Number.isInteger(number) || number <= 0) throw new Error("No pull request number.");
+  const follow = action.kind === "updateBranch" ? await beforeRebase(task.repos.find((r) => r.repoId === repoId)!, number) : null;
   await runPrAction(repoPath(repoId), [], number, action);
+  if (follow) await follow().catch((e) => console.log(`[prs] the task's copy wasn't moved to its rebased branch: ${failure(e).split("\n")[0].slice(0, 80)}`));
   console.log(`[prs] ${action.kind} on a task's pull request: done`);
 }
 
@@ -228,7 +268,7 @@ async function runPrAction(cwd: string, where: string[], number: number, action:
         break;
       }
       case "updateBranch":
-        await gh(cwd, "pr", "update-branch", n, ...where);
+        await gh(cwd, "pr", "update-branch", n, "--rebase", ...where);
         break;
       case "merge":
         await gh(cwd, "pr", "merge", n, `--${action.method}`, ...(action.auto ? ["--auto"] : []), ...where);

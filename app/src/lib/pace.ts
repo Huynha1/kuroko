@@ -105,6 +105,13 @@ export function portkeyWindowMs(b: PortkeyBudget): number {
   return b.period === "monthly" ? 30 * DAY_MS : WEEK_MS;
 }
 
+/** When it runs out at this rate, "Fri 12:40 pm" (with the date when a week or more away, "Fri 8 Jan"); null unless ahead of pace, or too early to say. */
+export function runsOutText(p: Pace, percent: number, now = Date.now()): string | null {
+  if (p.pace !== "ahead" || p.early || p.runsOutAt == null || percent >= 100) return null;
+  const far = p.runsOutAt - now >= 6 * DAY_MS;
+  return new Date(p.runsOutAt).toLocaleString(undefined, far ? { weekday: "short", day: "numeric", month: "short" } : { weekday: "short", hour: "numeric", minute: "2-digit" });
+}
+
 /** The hover text's pace line: "Ahead of pace: … At this rate it runs out around Thu 3:10 pm." */
 export function paceText(p: Pace, percent: number, days: number[] = ALL_DAYS): string {
   const some = days.length > 0 && days.length < 7;
@@ -112,8 +119,8 @@ export function paceText(p: Pace, percent: number, days: number[] = ALL_DAYS): s
   const used = `${Math.round(percent)}% used`;
   if (p.early) return `Too early to judge pace: ${used}, ${gone}.`;
   if (p.pace === "ahead") {
-    if (p.runsOutAt == null) return `Ahead of pace: ${used}, ${gone}.`;
-    const when = new Date(p.runsOutAt).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
+    const when = runsOutText(p, percent);
+    if (!when) return `Ahead of pace: ${used}, ${gone}.`;
     return `Ahead of pace: ${used}, ${gone}. At this rate it runs out around ${when}, before it resets.`;
   }
   const rest = `About ${Math.round(p.leftAtReset)}% will be left when it resets.`;

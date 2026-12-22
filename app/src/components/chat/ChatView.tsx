@@ -520,7 +520,7 @@ export function ChatView({
             setFrom(at);
           }}
         />
-        <div ref={scroller} onScroll={onScroll} className="chat-timeline h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]">
+        <div ref={scroller} onScroll={onScroll} className="chat-timeline mx-2.5 h-full overflow-y-auto overscroll-contain [overflow-anchor:none] [scrollbar-gutter:stable_both-edges]">
           {/* Dimmed while Claude Code has the chat in a terminal: this view is behind until it's back. */}
           <div
             className={cn("mx-auto max-w-3xl px-6 pt-6 transition-opacity duration-300", current?.terminal && "opacity-45")}

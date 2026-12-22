@@ -12,6 +12,7 @@ import { learnPageIcon } from "@/lib/favicons";
 import { parkBrowser, unparkBrowser } from "@/lib/browserPark";
 import { SiteIcon } from "@/components/SiteIcon";
 import { hostOf, isFavorite, toggleFavorite, useFavorites, type Favorite } from "@/lib/favorites";
+import { draggingDivider } from "@/lib/dragGuard";
 import { cn } from "@/lib/utils";
 
 /**
@@ -118,6 +119,8 @@ if (typeof window !== "undefined") {
   window.addEventListener(
     "pointermove",
     (e) => {
+      // A divider's drag: WebKit can say no button is held in the middle of one (dragGuard.ts sorts it out).
+      if (draggingDivider()) return;
       buttonsDown = e.buttons !== 0;
       if (!buttonsDown && document.documentElement.classList.contains("no-select")) {
         perfLog("[browser] a drag's release was missed: ended it, so browser pages show again");

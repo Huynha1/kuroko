@@ -4,7 +4,7 @@
 // the page's own play / pause / next / previous. Settings → Spotify turns it all off, or hides the
 // cover art. Nothing is sent anywhere but Spotify's own page.
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 
@@ -72,6 +72,52 @@ export interface NowPlaying {
   at: number;
   /** The song after this one, when Spotify's page says. */
   next: { title: string; artist: string } | null;
+  /** Its bar can be dragged (not during an ad, say). */
+  canSeek: boolean;
+}
+
+export interface QueueSong {
+  title: string;
+  artist: string;
+  art: string;
+}
+/** What's coming up: songs you queued, then the rest of what's playing (`from`: its name, when known). */
+export interface SpotifyQueue {
+  queued: QueueSong[];
+  next: QueueSong[];
+  from: string;
+}
+/** undefined: not read yet; null: Spotify's page can't say. */
+let queue: SpotifyQueue | null | undefined;
+
+function readQueue(v: unknown): SpotifyQueue | null {
+  if (!v || typeof v !== "object") return null;
+  const q = v as Record<string, unknown>;
+  const songs = (list: unknown): QueueSong[] =>
+    (Array.isArray(list) ? (list as Partial<QueueSong>[]) : [])
+      .filter((s) => s?.title)
+      .map((s) => ({ title: String(s.title), artist: String(s.artist ?? ""), art: typeof s.art === "string" && s.art.startsWith("https://") ? s.art : "" }));
+  return { queued: songs(q.queued), next: songs(q.next), from: String(q.from ?? "") };
+}
+
+/** The queue, read from Spotify's page while this is on screen (again every few seconds, and as the song changes). */
+export function useSpotifyQueue(): SpotifyQueue | null | undefined {
+  const song = now ? `${now.title}:${now.artist}:${now.next?.title ?? ""}` : "";
+  useEffect(() => {
+    const ask = () => {
+      if (pageId) void invoke("browser_media", { id: pageId, action: "queue" }).catch(() => {});
+    };
+    ask();
+    const t = setInterval(ask, 4000);
+    return () => clearInterval(t);
+  }, [song]);
+  return useSyncExternalStore(
+    (l) => {
+      nowListeners.add(l);
+      return () => nowListeners.delete(l);
+    },
+    () => queue,
+  );
 }
 
 /** "Up next" shows for a song's last this many seconds. */
@@ -101,8 +147,14 @@ function startListening() {
   void listen<{ kind: string; id: string; data?: string }>("browser-event", ({ payload: e }) => {
     if (e.kind !== "media" || !e.id.startsWith(`${SPOTIFY_PAGE}-`) || !e.data) return;
     try {
-      const d = JSON.parse(e.data) as Partial<NowPlaying>;
+      const d = JSON.parse(e.data) as Partial<NowPlaying> & { queue?: unknown };
       pageId = e.id;
+      // The answer to useSpotifyQueue.
+      if ("queue" in d) {
+        queue = readQueue(d.queue);
+        notify();
+        return;
+      }
       // Nothing playing yet (the home page): no player until a track is known.
       if (!d.title) return;
       now = {
@@ -115,6 +167,7 @@ function startListening() {
         duration: Number(d.duration) || 0,
         at: Date.now(),
         next: d.next?.title ? { title: String(d.next.title), artist: String(d.next.artist ?? "") } : null,
+        canSeek: d.canSeek === true,
       };
       notify();
     } catch {
@@ -136,6 +189,16 @@ export function spotifyControl(action: MediaAction) {
   void invoke("browser_media", { id: pageId, action }).catch(() => {});
 }
 
+/** Jumps to this many seconds into the track. Shown at once, confirmed by the page. */
+export function spotifySeek(seconds: number) {
+  if (!pageId || !now?.canSeek || !(now.duration > 0)) return;
+  // Not the very end: that's the next song.
+  const at = Math.max(0, Math.min(now.duration - 1, seconds));
+  now = { ...now, position: at, at: Date.now() };
+  notify();
+  void invoke("browser_media", { id: pageId, action: "seekto", at }).catch(() => {});
+}
+
 /** Where a track is now, in seconds (moved on from its last report while playing). */
 export function positionOf(n: NowPlaying, at = Date.now()): number {
   const p = n.position + (n.playing ? (at - n.at) / 1000 : 0);
@@ -143,7 +206,8 @@ export function positionOf(n: NowPlaying, at = Date.now()): number {
 }
 
 /** The browser preview (?spotify): a made-up track, so the player can be seen without Spotify. */
-export function previewNowPlaying(n: Omit<NowPlaying, "at">) {
+export function previewNowPlaying(n: Omit<NowPlaying, "at">, coming: SpotifyQueue) {
+  queue = coming;
   now = { ...n, at: Date.now() };
   pageId = "spotify-preview";
   notify();
@@ -153,6 +217,7 @@ export function previewNowPlaying(n: Omit<NowPlaying, "at">) {
 export function clearNowPlaying() {
   now = null;
   pageId = null;
+  queue = undefined;
   notify();
 }
 

@@ -7,6 +7,7 @@ import { relative } from "node:path";
 import { promisify } from "node:util";
 import { checkOf, mergeStateOf } from "./checks.ts";
 import * as db from "./db.ts";
+import { butNot, leftOut, only } from "./leftOut.ts";
 import { baseRef } from "./tasks.ts";
 import type { GhState, IncomingCommits, PullRequest, ShipRepo, ShipStatus, Task, TaskRepo } from "./protocol.ts";
 
@@ -205,9 +206,17 @@ async function repoStatus(task: Task, r: TaskRepo, withPr: boolean): Promise<Shi
     const head = await git(wt, "rev-parse", "--abbrev-ref", "HEAD");
     out.branch = head === "HEAD" ? null : head;
     if (out.branch) out.upstream = (await git(wt, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}").catch(() => "")) || null;
-    out.uncommitted = (await git(wt, "status", "--porcelain")).split("\n").filter(Boolean).length;
+    // Files the user left out (a dev server's, say) aren't counted anywhere here.
+    const skip = leftOut(r.repoId);
+    const rest = butNot(skip);
+    // (File by file when some are left out: git names a new folder as one entry.)
+    out.uncommitted = (await git(wt, "status", "--porcelain", ...(skip.length ? ["--untracked-files=all"] : []), ...rest)).split("\n").filter(Boolean).length;
+    if (skip.length) {
+      const names = (s: string) => s.split("\0").filter(Boolean);
+      out.leftOut = [...names(await git(wt, "diff", "HEAD", "--name-only", "-z", ...only(skip)).catch(() => "")), ...names(await git(wt, "ls-files", "--others", "--exclude-standard", "-z", ...only(skip)).catch(() => ""))];
+    }
     if (out.uncommitted) {
-      const unc = await git(wt, "diff", "HEAD", "--shortstat").catch(() => "");
+      const unc = await git(wt, "diff", "HEAD", "--shortstat", ...rest).catch(() => "");
       out.uncommittedAdditions = Number(/(\d+) insertions?/.exec(unc)?.[1] ?? 0);
       out.uncommittedDeletions = Number(/(\d+) deletions?/.exec(unc)?.[1] ?? 0);
     }
@@ -229,12 +238,12 @@ async function repoStatus(task: Task, r: TaskRepo, withPr: boolean): Promise<Shi
     }
     if (from) {
       out.commits = Number(await git(wt, "rev-list", "--count", `${from}..HEAD`)) || 0;
-      const stat = await git(wt, "diff", "--shortstat", from);
+      const stat = await git(wt, "diff", "--shortstat", from, ...rest);
       out.files = Number(/(\d+) files? changed/.exec(stat)?.[1] ?? 0);
       out.additions = Number(/(\d+) insertions?/.exec(stat)?.[1] ?? 0);
       out.deletions = Number(/(\d+) deletions?/.exec(stat)?.[1] ?? 0);
     }
-    out.files += (await git(wt, "ls-files", "--others", "--exclude-standard")).split("\n").filter(Boolean).length;
+    out.files += (await git(wt, "ls-files", "--others", "--exclude-standard", ...rest)).split("\n").filter(Boolean).length;
     out.remote = (await git(wt, "remote", "get-url", "origin").catch(() => "")) || null;
     // Commits on no remote branch: pushed to the task's branch or straight to main both count.
     out.unpushed = Number(await git(wt, "rev-list", "--count", "HEAD", "--not", "--remotes").catch(() => "0")) || 0;

@@ -15,6 +15,8 @@ export const daemon = {
   /** Ends a side chat for good (nothing is saved). */
   sideClose: (sideId: string) => request<null>("side.close", { sideId }),
   /** Each repo's changes since the task started (committed or not, plus new files). */
+  /** Changed files that aren't part of the work: left out of the counts and commits, in every task of the repo (`out` false: back in). */
+  leaveOut: (taskId: string, repoId: string, paths: string[], out: boolean) => request<null>("tasks.leaveOut", { taskId, repoId, paths, out }),
   taskChanges: (taskId: string) => request<RepoChanges[]>("tasks.changes", { taskId }),
   listFiles: (taskId: string, path: string) => request<FileEntry[]>("files.list", { taskId, path }),
   readFile: (taskId: string, path: string) => request<FileContent>("files.read", { taskId, path }),

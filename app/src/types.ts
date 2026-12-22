@@ -661,6 +661,8 @@ export interface ShipRepo {
   unpushed: number;
   uncommittedAdditions: number;
   uncommittedDeletions: number;
+  /** Changed files the user left out (not in the counts above); missing: none. */
+  leftOut?: string[];
   /** Commits on the base branch (as last fetched) this branch doesn't have yet. */
   behind: number;
   files: number;
@@ -692,6 +694,10 @@ export interface DiffFile {
   truncated: boolean;
   /** The file's hunks (from its first "@@" line). */
   patch: string;
+  /** Changed since the last commit (or new). Missing from older daemons, as is leftOut. */
+  uncommitted?: boolean;
+  /** Left out by the user: not counted, nor to be committed. */
+  leftOut?: boolean;
 }
 
 export interface RepoChanges {

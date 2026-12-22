@@ -22,6 +22,28 @@ export function remarkObsidian() {
   };
 }
 
+/**
+ * GitHub's comments and pull request descriptions, where they differ from plain Markdown the same
+ * way: "> [!WARNING]" is a coloured box, and a single line break is a new line.
+ */
+export function remarkGithub() {
+  return (tree: Node) => {
+    callouts(tree);
+    breaks(tree);
+  };
+}
+
+function breaks(node: Node) {
+  if (!node.children) return;
+  node.children = node.children.flatMap((child): Node[] => {
+    if (child.type !== "text") {
+      breaks(child);
+      return [child];
+    }
+    return child.value!.split("\n").flatMap((line, i): Node[] => [...(i ? [{ type: "break" }] : []), ...(line ? [{ type: "text", value: line }] : [])]);
+  });
+}
+
 function callouts(node: Node) {
   for (const child of node.children ?? []) {
     if (child.type === "blockquote") callout(child);

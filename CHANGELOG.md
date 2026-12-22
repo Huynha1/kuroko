@@ -9,6 +9,32 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.64 (2026-12-22)
+
+- **See what's coming up on Spotify.** A queue button on the player lists the songs you queued, then what plays after them. It's for looking only; change the queue on Spotify's page.
+
+- **Dividers resize every time.** A drag could stop as soon as it began, or not start when you pressed beside the line or on the chat's scrollbar. The scrollbar now sits clear of the divider.
+
+- **Jump around in a song.** Click or drag along the Spotify player's bar; it jumps when you let go. Not during ads, which Spotify doesn't allow.
+
+- **Larger cover in the small Spotify player.**
+
+- **See when your budget runs out.** When you're ahead of pace, Settings → Usage says when the Portkey budget, or a Claude limit, runs out at this rate. It used to show only on hover.
+
+- **Leave files out of the git bar.** Files that aren't your work, like ones a dev server writes when it starts, kept the bar saying "Commit and push". Open the bar and choose Leave out (or Leave all out): they're no longer counted, in any task of that repo, and Claude is told to keep them out of commits. Put them back any time.
+
+- **The pull request always shows in the git bar.** Its number and checks used to disappear while there was something to commit, push or rebase.
+
+- **The git bar's branch name opens its pull request.** It opens in the side panel's Pull request tab, like the number beside it; with no pull request yet, the branch opens on GitHub. In a task with several repos, the tab shows the pull request you clicked.
+
+- **Click code to copy it.** Anything a reply writes as `code` (a name, a command, a password) copies with a click. A web address opens with ⌘-click. File paths still open the file.
+
+- **Rebase branch.** A pull request's Update branch button now rebases onto the latest base, as GitHub's does, instead of adding a merge commit. The task's own copy follows, when it has nothing unpushed or uncommitted.
+
+- **Wide tables show there's more.** A table that scrolls sideways fades at the edge with more past it, and its scrollbar is thin, so there's no blank strip under the last row. Pull request comments also have more room between them.
+
+- **Tidier bot comments on pull requests.** Icons and badges sit in the line with their text, at their own size, instead of each taking a line. Line breaks show as GitHub shows them, and `[!WARNING]`-style notes are coloured boxes.
+
 ## v0.1.63 (2026-12-22)
 
 - **Spotify player reacts at once.** Playing or pausing with the keyboard's media keys, Control Centre or Spotify itself shows in the sidebar straight away, not up to a second later.

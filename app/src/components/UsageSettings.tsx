@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
-import { daysText, paceOf, paceText, portkeyWindowMs, resetText } from "@/lib/pace";
+import { daysText, paceOf, paceText, portkeyWindowMs, resetText, runsOutText } from "@/lib/pace";
 import { setPortkeyPaceDays, usePortkeyPaceDays } from "@/lib/paceDays";
 import { daemon, errorText } from "@/lib/daemon";
 import { budgetColor, periodWord, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
@@ -470,6 +470,11 @@ function Limits({ stats }: { stats: UsageStats }) {
   );
 }
 
+/** Beside "Ahead of pace": when it's used up at this rate. */
+function RunsOut({ when }: { when: string | null }) {
+  return when && <span className="tabular-nums">· runs out around {when}</span>;
+}
+
 /** Portkey's budget (Claude Code through Portkey; weekly or monthly): spent of the cap, when it resets, and each day's spend. */
 function PortkeyCard({ b }: { b: PortkeyBudget }) {
   const paceDays = usePortkeyPaceDays();
@@ -511,6 +516,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
           >
             {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
             {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}
+            <RunsOut when={runsOutText(pace, shown)} />
           </span>
         )}
         <span className="ml-auto tabular-nums text-muted-foreground">
@@ -709,6 +715,7 @@ function LimitBar({ label, percent, resetsAt, windowMs }: { label: string; perce
           >
             {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
             {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}
+            <RunsOut when={runsOutText(pace, p)} />
           </span>
         )}
         <span className="ml-auto tabular-nums text-muted-foreground">

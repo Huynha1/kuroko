@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 71;
+export const PROTOCOL_VERSION = 72;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -708,6 +708,8 @@ export interface ShipRepo {
   /** Lines added and removed in the changes not committed yet (new files count as files only). */
   uncommittedAdditions: number;
   uncommittedDeletions: number;
+  /** Changed files the user left out (not in the counts above); missing: none. */
+  leftOut?: string[];
   /** Commits on the base branch (on GitHub, as last fetched) that this branch doesn't have yet. */
   behind: number;
   /** Everything the branch changes compared with the base: files, lines added and removed. */
@@ -874,6 +876,10 @@ export interface DiffFile {
   truncated: boolean;
   /** The file's hunks (from its first "@@" line). */
   patch: string;
+  /** Changed since the last commit (or new). Missing from older daemons, as is leftOut. */
+  uncommitted?: boolean;
+  /** Left out by the user: not counted, nor to be committed. */
+  leftOut?: boolean;
 }
 
 export interface RepoChanges {

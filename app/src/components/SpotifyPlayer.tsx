@@ -1,8 +1,9 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import { Maximize2, Minimize2, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { ListMusic, Maximize2, Minimize2, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SpotifyIcon } from "@/components/SpotifyIcon";
 import { stopSpotify } from "@/lib/sidePanel";
-import { UP_NEXT_SECONDS, clock, positionOf, setSpotifySettings, spotifyControl, useNowPlaying, useSpotifySettings, type NowPlaying } from "@/lib/spotify";
+import { UP_NEXT_SECONDS, clock, positionOf, setSpotifySettings, spotifyControl, spotifySeek, useNowPlaying, useSpotifyQueue, useSpotifySettings, type NowPlaying, type QueueSong } from "@/lib/spotify";
 import { cn } from "@/lib/utils";
 
 const EXPANDED_KEY = "kuroko.spotify.expanded";
@@ -76,8 +77,9 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
         <div className="group/art relative cursor-pointer overflow-hidden rounded-lg" onClick={onOpen} title="Open Spotify in this task's side panel">
           <img ref={cover} src={art} alt="" draggable={false} className="aspect-square w-full rounded-lg object-cover" />
           {/* On hover: the buttons over the cover. */}
-          <div className="absolute inset-0 flex flex-col justify-between bg-black/45 p-1.5 opacity-0 transition-opacity duration-150 group-hover/art:opacity-100">
+          <div className="absolute inset-0 flex flex-col justify-between bg-black/45 p-1.5 opacity-0 transition-opacity duration-150 group-hover/art:opacity-100 has-data-[state=open]:opacity-100">
             <div className="flex justify-end gap-0.5">
+              <QueueButton />
               <Small title="Make it small" onClick={() => setExpanded(false)}>
                 <Minimize2 className="size-3.5" />
               </Small>
@@ -92,11 +94,11 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
       ) : (
         <div className="group/player flex cursor-pointer items-center gap-2" onClick={onOpen} title="Open Spotify in this task's side panel">
           {art ? (
-            <img ref={cover} src={art} alt="" draggable={false} className="relative z-10 size-10 shrink-0 rounded object-cover" />
+            <img ref={cover} src={art} alt="" draggable={false} className="relative z-10 size-13 shrink-0 rounded-md object-cover" />
           ) : settings.hideArt ? null : (
             // A track with no cover of its own (hidden in Settings: nothing at all).
-            <span className="flex size-10 shrink-0 items-center justify-center rounded bg-muted">
-              <SpotifyIcon className="size-5" />
+            <span className="flex size-13 shrink-0 items-center justify-center rounded-md bg-muted">
+              <SpotifyIcon className="size-6" />
             </span>
           )}
           <div data-words className="min-w-0 flex-1">
@@ -128,8 +130,16 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
           <Byline now={now} upNext={settings.upNext} />
         </div>
       )}
-      <Progress now={now} />
-      {!big && <Controls now={now} />}
+      {/* A new track starts its bar afresh (and ends a drag on the last one's). */}
+      <Progress key={`${now.title}:${now.artist}`} now={now} />
+      {!big && (
+        <div className="relative">
+          <Controls now={now} />
+          <div data-words className="absolute inset-y-0 right-0 flex items-center">
+            <QueueButton />
+          </div>
+        </div>
+      )}
     </div>
   );
 }
@@ -152,15 +162,67 @@ function Byline({ now, upNext }: { now: NowPlaying; upNext: boolean }) {
   );
 }
 
+/** The time and the track's bar: click or drag along it to jump (← → by 5 seconds). */
 function Progress({ now }: { now: NowPlaying }) {
-  const at = positionOf(now);
+  const bar = useRef<HTMLDivElement>(null);
+  /** Where it's being dragged to, in seconds: Spotify jumps on letting go. */
+  const [drag, setDrag] = useState<number | null>(null);
+  const at = drag ?? positionOf(now);
   const pct = now.duration > 0 ? (at / now.duration) * 100 : 0;
+  // It glides with the song, but goes straight to where it's dragged or jumps.
+  const before = useRef(at);
+  const glides = drag == null && Math.abs(at - before.current) < 2;
+  useEffect(() => {
+    before.current = at;
+  });
+  const can = now.canSeek && now.duration > 0;
+  const under = (e: React.PointerEvent) => {
+    const r = bar.current!.getBoundingClientRect();
+    return Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * now.duration;
+  };
   return (
     <div data-words className="mt-1.5 flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground tabular-nums">
-      <span className="min-w-7">{clock(at)}</span>
-      <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-        {/* A new track starts its bar afresh, rather than sliding back from the last one's end. */}
-        <div key={`${now.title}:${now.artist}`} className="h-full rounded-full bg-[#1DB954] transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
+      <span className={cn("min-w-7", drag != null && "text-foreground")}>{clock(at)}</span>
+      {/* Taller than it looks, so it's easy to grab. */}
+      <div
+        ref={bar}
+        role="slider"
+        aria-label="Position in the song"
+        aria-valuemin={0}
+        aria-valuemax={Math.round(now.duration)}
+        aria-valuenow={Math.round(at)}
+        aria-valuetext={clock(at)}
+        aria-disabled={!can}
+        tabIndex={can ? 0 : -1}
+        onPointerDown={(e) => {
+          if (!can || e.button !== 0) return;
+          e.preventDefault();
+          e.currentTarget.setPointerCapture(e.pointerId);
+          setDrag(under(e));
+        }}
+        onPointerMove={(e) => drag != null && setDrag(under(e))}
+        onPointerUp={(e) => {
+          if (drag == null) return;
+          setDrag(null);
+          spotifySeek(under(e));
+        }}
+        onPointerCancel={() => setDrag(null)}
+        onKeyDown={(e) => {
+          if (!can || (e.key !== "ArrowLeft" && e.key !== "ArrowRight")) return;
+          e.preventDefault();
+          spotifySeek(positionOf(now) + (e.key === "ArrowLeft" ? -5 : 5));
+        }}
+        className={cn("group/bar relative -my-1.5 flex h-4 min-w-0 flex-1 touch-none items-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring", can && "cursor-pointer")}
+      >
+        <div className={cn("h-1 w-full overflow-hidden rounded-full bg-muted transition-[height]", can && "group-hover/bar:h-1.5", drag != null && "h-1.5")}>
+          <div className={cn("h-full rounded-full bg-[#1DB954]", glides && "transition-[width] duration-1000 ease-linear")} style={{ width: `${pct}%` }} />
+        </div>
+        {can && (
+          <span
+            className={cn("pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full bg-white opacity-0 shadow group-hover/bar:opacity-100 group-focus-visible/bar:opacity-100", drag != null && "opacity-100", glides && "transition-[left] duration-1000 ease-linear")}
+            style={{ left: `${pct}%` }}
+          />
+        )}
       </div>
       <span className="min-w-7 text-right">{now.duration > 0 ? clock(now.duration) : "–:––"}</span>
     </div>
@@ -188,6 +250,71 @@ function Controls({ now, large = false }: { now: NowPlaying; large?: boolean }) 
       <button onClick={go("nexttrack")} title="Next" className={cn("rounded-full p-1 transition-colors", large ? "text-white hover:bg-white/15" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
         <SkipForward className={cn(icon, "fill-current")} />
       </button>
+    </div>
+  );
+}
+
+/** What's coming up, to look at only: changing it is done on Spotify's page. */
+function QueueButton() {
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          title="Queue"
+          aria-label="Queue"
+          onClick={(e) => e.stopPropagation()}
+          className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
+        >
+          <ListMusic className="size-3.5" />
+        </button>
+      </PopoverTrigger>
+      {/* Clicks in it mustn't reach the cover it sits on (which opens Spotify). */}
+      <PopoverContent side="top" align="end" collisionPadding={8} className="w-72 gap-0 p-0" onClick={(e) => e.stopPropagation()}>
+        <QueueList />
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+function QueueList() {
+  const queue = useSpotifyQueue();
+  const { hideArt } = useSpotifySettings();
+  const empty = queue && !queue.queued.length && !queue.next.length;
+  if (!queue || empty) {
+    return <p className="p-4 text-center text-xs text-muted-foreground">{queue === undefined ? "Reading the queue…" : empty ? "Nothing's coming up." : "Spotify's page isn't sharing its queue right now."}</p>;
+  }
+  const section = (heading: string, songs: QueueSong[]) =>
+    songs.length > 0 && (
+      <div>
+        <div className="sticky top-0 z-10 truncate bg-popover px-3 pt-2.5 pb-1.5 text-xs font-medium text-muted-foreground" title={heading}>
+          {heading}
+        </div>
+        {songs.map((s, i) => (
+          <div key={i} className="flex items-center gap-2.5 px-3 py-1.5">
+            {!hideArt &&
+              (s.art ? (
+                <img src={s.art} alt="" draggable={false} loading="lazy" className="size-8 shrink-0 rounded object-cover" />
+              ) : (
+                <span className="flex size-8 shrink-0 items-center justify-center rounded bg-muted">
+                  <SpotifyIcon className="size-4" />
+                </span>
+              ))}
+            <div className="min-w-0 flex-1">
+              <div className="truncate text-[13px]" title={s.title}>
+                {s.title}
+              </div>
+              <div className="truncate text-xs text-muted-foreground" title={s.artist}>
+                {s.artist}
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+    );
+  return (
+    <div className="max-h-80 overflow-y-auto overscroll-contain rounded-lg pb-1.5">
+      {section("Your queue", queue.queued)}
+      {section(queue.from ? `Next from ${queue.from}` : "Next up", queue.next)}
     </div>
   );
 }

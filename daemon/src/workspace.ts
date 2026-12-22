@@ -9,6 +9,7 @@ import { homedir } from "node:os";
 import { isAbsolute, join, relative, sep } from "node:path";
 import * as db from "./db.ts";
 import { baseRef } from "./tasks.ts";
+import { leftOut } from "./leftOut.ts";
 import type { DiffFile, FileContent, FileEntry, RepoChanges, Task } from "./protocol.ts";
 
 const run = promisify(execFile);
@@ -51,6 +52,10 @@ export async function repoChanges(repoId: string, name: string, worktree: string
     out.files = parsePatch(await git(worktree, "diff", "--no-color", "--no-ext-diff", "-M", from));
     const untracked = (await git(worktree, "ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean);
     for (const path of untracked.slice(0, MAX_UNTRACKED)) out.files.push(await newFile(worktree, path));
+    // Which aren't committed yet, and which of those the user has left out.
+    const pending = new Set([...(await git(worktree, "diff", "HEAD", "--name-only", "-z").catch(() => "")).split("\0").filter(Boolean), ...untracked]);
+    const skip = new Set(leftOut(repoId));
+    for (const f of out.files) if (pending.has(f.path)) Object.assign(f, { uncommitted: true, leftOut: skip.has(f.path) });
     out.files.sort((a, b) => a.path.localeCompare(b.path));
   } catch (err) {
     const stderr = String((err as { stderr?: string }).stderr ?? "").trim().split("\n")[0];

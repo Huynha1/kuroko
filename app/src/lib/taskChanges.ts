@@ -34,6 +34,8 @@ export interface TaskGit {
   prs: { repo: string; pr: PullRequest; current: boolean }[];
   /** Several repos: figures name theirs. */
   multiRepo: boolean;
+  /** Changed files the user left out: Claude's told to keep them out of commits. */
+  leftOut: string[];
   /** GitHub has been asked about pull requests (before that, none is assumed missing). */
   prsKnown: boolean;
 }
@@ -85,6 +87,7 @@ export function setTaskChanges(taskId: string, status: ShipStatus | null, prsKno
         .map((pr) => ({ repo: r.name, pr, current: false })),
     ]),
     multiRepo: all.length > 1,
+    leftOut: all.flatMap((r) => (r.leftOut ?? []).map((f) => (all.length > 1 ? `${r.name}/${f}` : f))),
     // GitHub didn't answer for a repo whose pull request isn't known: none is assumed missing.
     prsKnown: prsKnown && !all.some((r) => r.prUnknown && !r.pr),
   };
@@ -103,7 +106,7 @@ export function githubUrl(remote: string | null): string | null {
 
 const active = (r: ShipStatus["repos"][number]) => r.files > 0 || r.uncommitted > 0 || r.unpushed > 0 || !!r.upstream;
 
-const NO_GIT: TaskGit = { changes: null, branches: [], prs: [], multiRepo: false, prsKnown: false };
+const NO_GIT: TaskGit = { changes: null, branches: [], prs: [], multiRepo: false, leftOut: [], prsKnown: false };
 
 export function useTaskGit(taskId: string): TaskGit {
   return useSyncExternalStore(

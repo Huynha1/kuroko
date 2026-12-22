@@ -154,6 +154,7 @@ pub fn run() {
             browser::browser_history,
             browser::browser_focus,
             browser::browser_unfocus,
+            browser::mouse_button_down,
             browser::browser_set_zoom,
             browser::browser_find,
             browser::browser_media,

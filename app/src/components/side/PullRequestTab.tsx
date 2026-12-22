@@ -27,6 +27,7 @@ import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescript
 import { Markdown } from "@/components/chat/Markdown";
 import { daemon, errorText } from "@/lib/daemon";
 import { useOpenLink } from "@/lib/links";
+import { openSideTab } from "@/lib/sidePanel";
 import { formatWhen } from "@/lib/duration";
 import { cn } from "@/lib/utils";
 import type { MergeState, TaskPr, TaskPrAction, TaskPrCheck, TaskPullRequests } from "@/types";
@@ -80,7 +81,15 @@ export function PullRequestDetail({
   // In the side panel: GitHub opens in its browser; on the Pull requests page, in your web browser.
   const openLink = useOpenLink();
   // The one shown, by its address (a task can have two in one repo: one by branch, one linked by hand).
-  const [shownUrl, setShownUrl] = useState<string | null>(null);
+  const [shownUrl, setShownUrl] = useState<string | null>(() => wanted.get(cacheKey) ?? null);
+  useEffect(() => {
+    const show = (e: Event) => {
+      const d = (e as CustomEvent<ShowPr>).detail;
+      if (d.taskId === cacheKey) setShownUrl(d.url);
+    };
+    window.addEventListener(SHOW_PR, show);
+    return () => window.removeEventListener(SHOW_PR, show);
+  }, [cacheKey]);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<TaskPrAction["kind"] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -165,7 +174,10 @@ export function PullRequestDetail({
             {data.prs.map((p) => (
               <button
                 key={p.url}
-                onClick={() => setShownUrl(p.url)}
+                onClick={() => {
+                  wanted.set(cacheKey, p.url);
+                  setShownUrl(p.url);
+                }}
                 className={cn("rounded-md px-2 py-0.5 text-xs", p.url === pr.url ? "bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/60")}
               >
                 {p.repoName} #{p.number}
@@ -214,8 +226,8 @@ export function PullRequestDetail({
               </Button>
             )}
             {pr.behind && (
-              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void act({ kind: "updateBranch" })} disabled={!!busy} title={`Merge ${pr.base} into ${pr.branch}`}>
-                {busy === "updateBranch" ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3.5" />} Update branch
+              <Button size="sm" variant="outline" className="h-7 text-xs" onClick={() => void act({ kind: "updateBranch" })} disabled={!!busy} title={`Replay this branch on the latest ${pr.base}, on GitHub. Checks run again, and some repos ask for approval again.`}>
+                {busy === "updateBranch" ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3.5" />} Rebase branch
               </Button>
             )}
             <MoreMenu pr={pr} busy={!!busy} failed={failed} onAct={act} />
@@ -284,7 +296,7 @@ function Standing({ pr }: { pr: TaskPr }) {
   const merge = mergeLine(pr);
   if (merge) items.push(merge);
   if (pr.mergeable === "conflicts") items.push({ icon: X, text: `Conflicts with ${pr.base}: resolve them in the task (ask the agent) and push`, className: "text-red-400" });
-  if (pr.behind) items.push({ icon: CircleDot, text: `${pr.base} has moved on: update the branch before merging`, className: "text-amber-400" });
+  if (pr.behind) items.push({ icon: CircleDot, text: `${pr.base} has moved on: rebase the branch before merging`, className: "text-amber-400" });
   if (pr.review === "approved") items.push({ icon: Check, text: "Approved", className: "text-emerald-400" });
   else if (pr.review === "changes") items.push({ icon: CircleDot, text: "Changes requested", className: "text-amber-400" });
   else if (pr.review === "waiting" && pr.state === "open") items.push({ icon: CircleDashed, text: "Waiting for a review", className: "text-muted-foreground" });
@@ -403,7 +415,7 @@ function MoreMenu({ pr, busy, failed, onAct }: { pr: TaskPr; busy: boolean; fail
             <RotateCcw className="size-3.5" /> Re-run failed checks
           </button>
           <button className={item} onClick={() => (setOpen(false), void onAct({ kind: "updateBranch" }))}>
-            <RefreshCw className="size-3.5" /> Update branch from {pr.base}
+            <RefreshCw className="size-3.5" /> Rebase branch on {pr.base}
           </button>
           <button className={item} onClick={() => (setOpen(false), navigator.clipboard.writeText(pr.url).catch(() => {}))}>
             <ArrowUpRight className="size-3.5" /> Copy link
@@ -446,9 +458,18 @@ const CHECK_ORDER: Record<TaskPrCheck["state"], number> = { fail: 0, blocked: 1,
 
 /** Whether the Checks list was left open (kept while the app runs). */
 let checksOpen = false;
-/** Opens the Checks list the next time a Pull request tab shows (the git bar's CI status asks). */
-export function openChecksList() {
-  checksOpen = true;
+/** Asks a Pull request tab that's already showing: { taskId, url, checks }. */
+const SHOW_PR = "ao:show-pull-request";
+type ShowPr = { taskId: string; url: string; checks: boolean };
+/** The pull request each task's tab should show, when it has several (one per repo). */
+const wanted = new Map<string, string>();
+
+/** The task's Pull request tab at this pull request; `checks`: with its Checks list open. */
+export function openPullRequest(taskId: string, url: string, { checks = false } = {}) {
+  wanted.set(taskId, url);
+  if (checks) checksOpen = true;
+  openSideTab(taskId, "pr");
+  window.dispatchEvent(new CustomEvent<ShowPr>(SHOW_PR, { detail: { taskId, url, checks } }));
 }
 
 /**
@@ -475,6 +496,12 @@ function Checks({
   mergeState?: MergeState;
 }) {
   const [open, setOpenState] = useState(checksOpen);
+  // The git bar's CI status clicked while this is already showing.
+  useEffect(() => {
+    const show = (e: Event) => (e as CustomEvent<ShowPr>).detail.checks && setOpenState(true);
+    window.addEventListener(SHOW_PR, show);
+    return () => window.removeEventListener(SHOW_PR, show);
+  }, []);
   const openLink = useOpenLink();
   // The open list's scroll: faded edges (and a "more below" line) say there's more to scroll to.
   const list = useRef<HTMLUListElement>(null);
@@ -731,7 +758,7 @@ function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: str
         Conversation {items.length > 0 && <span className="font-normal">{items.length}</span>}
       </h3>
       {items.length > 0 && (
-        <ul className="mb-4 space-y-4">
+        <ul className="mb-6 space-y-6">
           {items.map((c, i) => (
             <li key={`${c.at}:${i}`} className="flex gap-3">
               <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-muted text-[10px] font-medium text-muted-foreground uppercase">{c.author.slice(0, 2)}</span>
@@ -747,7 +774,7 @@ function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: str
                   )}
                   {c.at && <span className="text-muted-foreground">{formatWhen(c.at)}</span>}
                 </div>
-                <Markdown text={c.body} drafts={false} html className="mt-0.5 [&>:first-child]:mt-0 [&>:last-child]:mb-0" />
+                <Markdown text={c.body} drafts={false} html className="mt-1 [&>:first-child]:mt-0 [&>:last-child]:mb-0" />
               </div>
             </li>
           ))}

@@ -3,7 +3,7 @@ import { Check, ChevronDown, CircleDot, EyeOff, GitBranch, GitPullRequest, Hand,
 import { daemon, errorText } from "@/lib/daemon";
 import { useOpenLink } from "@/lib/links";
 import { openSideTab, showDiff } from "@/lib/sidePanel";
-import { openChecksList } from "@/components/side/PullRequestTab";
+import { openPullRequest } from "@/components/side/PullRequestTab";
 import { useTaskGit, type TaskGit } from "@/lib/taskChanges";
 import { cn } from "@/lib/utils";
 import type { DiffFile, IncomingCommits, MergeState, PullRequest, Task, TaskPrCheck } from "@/types";
@@ -106,7 +106,10 @@ export function GitStrip({
     sentRef.current = text;
     setSent(text);
     setSawWork(false);
-    onSend(text);
+    // Files left out stay out: Claude would otherwise commit them, or stop at them.
+    const out = git.leftOut;
+    const note = out.length && text !== openPr?.text ? ` Leave these files out, they aren't part of this work: ${out.slice(0, 20).join(", ")}${out.length > 20 ? ` and ${out.length - 20} more` : ""}.` : "";
+    onSend(text + note);
   };
   useEffect(() => {
     if (open) setListed(true);
@@ -140,7 +143,7 @@ export function GitStrip({
   const showChanges = () => openSideTab(task.id, "changes");
   // The task's pull request: its Pull request tab in the side panel (checks, reviews, merge). An
   // earlier branch's (that tab shows the current one): its page, in a browser.
-  const showPr = (p: (typeof prs)[number]) => (p.current ? openSideTab(task.id, "pr") : openLink(p.pr.url));
+  const showPr = (p: (typeof prs)[number]) => (p.current ? openPullRequest(task.id, p.pr.url) : openLink(p.pr.url));
 
   const primary = uncommitted
     ? { label: "Commit and push", text: "Commit and push." }
@@ -234,7 +237,7 @@ export function GitStrip({
             {/* Wraps onto more lines when narrow; the hide and open buttons stay at the top right. */}
             <div className="flex min-h-8 min-w-0 flex-1 flex-wrap items-center gap-x-3 gap-y-1">
               {state}
-              {git.branches.length > 0 && <BranchLinks branches={git.branches} />}
+              {git.branches.length > 0 && <BranchLinks taskId={task.id} branches={git.branches} />}
               {!open && behind > 0 && (
                 <span
                   className="text-amber-400"
@@ -244,8 +247,6 @@ export function GitStrip({
                 </span>
               )}
               {!open &&
-                !primary &&
-                !rebase &&
                 prs.slice(0, 2).map((p) => (
                   <button
                     key={p.pr.url}
@@ -257,7 +258,7 @@ export function GitStrip({
                     {git.multiRepo && <span className="text-muted-foreground">{p.repo}</span>}#{p.pr.number}
                   </button>
                 ))}
-              {!open && !primary && !rebase && prs.filter((p) => p.current && p.pr.checks?.length).slice(0, 2).map((p) => <ChecksBadge key={`c:${p.pr.url}`} checks={p.pr.checks!} mergeState={p.pr.mergeState} onOpen={() => showChecks(task.id)} />)}
+              {!open && prs.filter((p) => p.current && p.pr.checks?.length).slice(0, 2).map((p) => <ChecksBadge key={`c:${p.pr.url}`} checks={p.pr.checks!} mergeState={p.pr.mergeState} onOpen={() => openPullRequest(task.id, p.pr.url, { checks: true })} />)}
               <span className="flex-1" />
               {!open && (combined ?? primary ?? rebase ?? fixChecks ?? openPr) && (
                 <ActionButton
@@ -312,7 +313,7 @@ export function GitStrip({
                     </button>
                   ))}
                   {prs.filter((p) => p.current && p.pr.checks?.length).map((p) => (
-                    <ChecksBadge key={`c:${p.pr.url}`} checks={p.pr.checks!} mergeState={p.pr.mergeState} onOpen={() => showChecks(task.id)} />
+                    <ChecksBadge key={`c:${p.pr.url}`} checks={p.pr.checks!} mergeState={p.pr.mergeState} onOpen={() => openPullRequest(task.id, p.pr.url, { checks: true })} />
                   ))}
                 </div>
               )}
@@ -344,7 +345,7 @@ export function GitStrip({
  * request if it has one, else the branch on GitHub (main, if that's where it is).
  * Every repo on the same branch: shown once; otherwise one per repo.
  */
-function BranchLinks({ branches }: { branches: TaskGit["branches"] }) {
+function BranchLinks({ taskId, branches }: { taskId: string; branches: TaskGit["branches"] }) {
   const openLink = useOpenLink();
   const same = new Set(branches.map((b) => b.remote)).size === 1;
   const shown = same ? [branches[0]] : branches;
@@ -356,8 +357,9 @@ function BranchLinks({ branches }: { branches: TaskGit["branches"] }) {
         return b.url ? (
           <button
             key={b.repo}
-            onClick={() => openLink(b.url!)}
-            title={opensPr ? `Open its pull request (${b.remote})` : `Open ${b.remote.replace(/^[^/]+\//, "")} on GitHub`}
+            // Its pull request, in the side panel's Pull request tab; with none, the branch on GitHub.
+            onClick={() => (opensPr ? openPullRequest(taskId, b.url!) : openLink(b.url!))}
+            title={opensPr ? `Its pull request, in the side panel (${b.remote})` : `Open ${b.remote.replace(/^[^/]+\//, "")} on GitHub`}
             className="-my-1 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-xs transition-colors hover:bg-muted hover:text-foreground"
           >
             <GitBranch className="size-3.5 shrink-0" />
@@ -372,12 +374,6 @@ function BranchLinks({ branches }: { branches: TaskGit["branches"] }) {
       })}
     </span>
   );
-}
-
-/** The task's Pull request tab, with its Checks list open. */
-function showChecks(taskId: string) {
-  openChecksList();
-  openSideTab(taskId, "pr");
 }
 
 /**
@@ -470,9 +466,21 @@ function ActionButton({
  * a few rows. A file opens the side panel's Changes at its diff. Read again
  * when the task's figures change (`version`).
  */
+const LEAVE_OUT_TIP = "Not part of your work (a file a dev server writes, say): not counted, and Claude keeps it out of commits. For every task in this repo, until you put it back. The file itself isn't touched.";
+
 function FileList({ taskId, version, multiRepo }: { taskId: string; version: string; multiRepo: boolean }) {
   const [repos, setRepos] = useState<{ repoId: string; name: string; files: DiffFile[] }[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Bumped after leaving files out or putting them back, to read the list again.
+  const [again, setAgain] = useState(0);
+  const leave = (repoId: string, files: DiffFile[], out: boolean) =>
+    void daemon.leaveOut(taskId, repoId, files.map((f) => f.path), out).then(
+      () => {
+        setAgain((n) => n + 1);
+        window.dispatchEvent(new CustomEvent("ao:recount"));
+      },
+      (err) => setError(errorText(err)),
+    );
   useEffect(() => {
     let cancelled = false;
     daemon
@@ -486,22 +494,23 @@ function FileList({ taskId, version, multiRepo }: { taskId: string; version: str
     return () => {
       cancelled = true;
     };
-  }, [taskId, version]);
+  }, [taskId, version, again]);
   if (error) return <p className="px-3 py-2 text-xs text-red-400">{error}</p>;
   if (!repos) return <p className="px-3 py-2 text-xs">Reading the changes…</p>;
   const withFiles = repos.filter((r) => r.files.length);
   if (!withFiles.length) return <p className="px-3 py-2.5 text-xs">Nothing differs from the base branch: the changes are in it.</p>;
   return (
     <div className="max-h-56 overflow-y-auto overscroll-contain p-1.5 font-mono text-xs">
-      {withFiles.map((r) => (
-        <div key={r.repoId}>
-          {multiRepo && <div className="px-2 pt-1.5 pb-1 font-sans text-[11px] font-medium text-muted-foreground">{r.name}</div>}
-          {r.files.map((f) => (
+      {withFiles.map((r) => {
+        const kept = r.files.filter((f) => !f.leftOut);
+        const pending = kept.filter((f) => f.uncommitted);
+        const left = r.files.filter((f) => f.leftOut);
+        const row = (f: DiffFile) => (
+          <div key={f.path} className={cn("group/file flex items-center rounded-md transition-colors hover:bg-muted", f.leftOut && "opacity-60")}>
             <button
-              key={f.path}
               onClick={() => showDiff(taskId, `${r.repoId}:${f.path}`)}
               title={`${f.path}: open its diff in the side panel`}
-              className="flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted"
+              className="flex min-w-0 flex-1 items-center gap-2.5 px-2 py-1.5 text-left"
             >
               <span className={cn("w-3 shrink-0 text-center", f.status === "added" || f.status === "untracked" ? "text-emerald-400" : f.status === "deleted" ? "text-red-400" : f.status === "renamed" ? "text-sky-400" : "text-amber-400")}>
                 {f.status === "added" ? "A" : f.status === "untracked" ? "U" : f.status === "deleted" ? "D" : f.status === "renamed" ? "R" : "M"}
@@ -510,9 +519,45 @@ function FileList({ taskId, version, multiRepo }: { taskId: string; version: str
               {f.additions > 0 && <span className="text-emerald-400">+{f.additions}</span>}
               {f.deletions > 0 && <span className="text-red-400">−{f.deletions}</span>}
             </button>
-          ))}
-        </div>
-      ))}
+            {f.uncommitted && (
+              <button
+                onClick={() => leave(r.repoId, [f], !f.leftOut)}
+                title={f.leftOut ? "Count it again, and let it be committed" : LEAVE_OUT_TIP}
+                className="mr-1 hidden shrink-0 rounded px-1.5 py-0.5 font-sans text-[11px] text-muted-foreground group-hover/file:block hover:bg-background hover:text-foreground focus-visible:block"
+              >
+                {f.leftOut ? "Put back" : "Leave out"}
+              </button>
+            )}
+          </div>
+        );
+        const heading = "flex items-center justify-between gap-2 px-2 pt-1.5 pb-1 font-sans text-[11px] text-muted-foreground";
+        const all = "rounded px-1.5 py-0.5 transition-colors hover:bg-muted hover:text-foreground";
+        return (
+          <div key={r.repoId}>
+            {multiRepo && <div className="px-2 pt-1.5 pb-1 font-sans text-[11px] font-medium text-muted-foreground">{r.name}</div>}
+            {pending.length > 1 && (
+              <div className={heading}>
+                <span>{pending.length} not committed</span>
+                <button onClick={() => leave(r.repoId, pending, true)} title={LEAVE_OUT_TIP} className={all}>
+                  Leave all out
+                </button>
+              </div>
+            )}
+            {kept.map(row)}
+            {left.length > 0 && (
+              <>
+                <div className={heading}>
+                  <span title={LEAVE_OUT_TIP}>Left out · {left.length}</span>
+                  <button onClick={() => leave(r.repoId, left, false)} className={all}>
+                    Put {left.length > 1 ? "all " : ""}back
+                  </button>
+                </div>
+                {left.map(row)}
+              </>
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

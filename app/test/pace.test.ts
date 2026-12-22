@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DAY_MS, HOUR_MS, WEEK_MS, daysText, paceOf, portkeyWindowMs, resetText } from "../src/lib/pace.ts";
+import { DAY_MS, HOUR_MS, WEEK_MS, daysText, paceOf, portkeyWindowMs, resetText, runsOutText } from "../src/lib/pace.ts";
 
 const now = Date.parse("2026-12-18T12:00:00Z");
 const resetIn = (ms: number) => new Date(now + ms).toISOString();
@@ -96,4 +96,14 @@ test("daysText names the days counted", () => {
   assert.equal(daysText([1, 2, 3, 4, 5]), "Mon–Fri");
   assert.equal(daysText([1, 3, 5]), "Mon, Wed, Fri");
   assert.equal(daysText([0, 1, 2, 3, 4, 5, 6]), "every day");
+});
+
+test("when it runs out: only when ahead of pace, with the date when far off", () => {
+  const now = new Date(2026, 11, 22, 12).getTime();
+  const at = (days: number) => ({ elapsed: 0.3, pace: "ahead" as const, early: false, runsOutAt: now + days * 86_400_000, leftAtReset: 0 });
+  assert.match(runsOutText(at(3), 40, now)!, /12:00/);
+  assert.doesNotMatch(runsOutText(at(12), 40, now)!, /:/);
+  assert.equal(runsOutText({ ...at(3), pace: "on" }, 40, now), null);
+  assert.equal(runsOutText({ ...at(3), early: true }, 40, now), null);
+  assert.equal(runsOutText(at(0), 100, now), null);
 });

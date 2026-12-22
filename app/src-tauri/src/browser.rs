@@ -287,7 +287,34 @@ const SPOTIFY_SCRIPT: &str = r#"
   };
   // A hidden page may stop redrawing its clock: the time moves on from when it last changed.
   let shown = { s: -1, title: "", at: 0 };
+  // Just jumped (the app's bar): there, until Spotify's clock shows it (a hidden page's may not).
+  let sought = null;
   const times = (playing, title) => {
+    const t = readTimes(playing, title);
+    if (!sought) return t;
+    const p = clockOf("playback-position"), at = Date.now();
+    if (title !== sought.title || (p ? p.s !== sought.s : at - sought.from > 1500)) { sought = null; return t; }
+    if (playing) sought.to += (at - sought.at) / 1000;
+    sought.at = at;
+    return { duration: t.duration, position: t.duration ? Math.min(t.duration, sought.to) : sought.to };
+  };
+  // Not during an ad, say.
+  const canSeek = () => {
+    const st = stateOf();
+    return st && st.item ? !(st.restrictions && st.restrictions.canSeek === false) : !!handlers.seekto;
+  };
+  const seek = (to) => {
+    if (!canSeek()) return;
+    const p = clockOf("playback-position"), at = Date.now();
+    const mine = (sought = { to, s: p ? p.s : -1, title: ms && ms.metadata ? ms.metadata.title : "", at, from: at });
+    const failed = () => { if (sought === mine) sought = null; last = ""; report(); };
+    try {
+      if (player && typeof player.seekTo === "function") Promise.resolve(player.seekTo(Math.round(to * 1000))).catch(failed);
+      else if (handlers.seekto) handlers.seekto({ action: "seekto", seekTime: to });
+      else failed();
+    } catch (_) { failed(); }
+  };
+  const readTimes = (playing, title) => {
     const p = clockOf("playback-position"), d = clockOf("playback-duration");
     if (p && d) {
       if (p.s !== shown.s || title !== shown.title || !playing) shown = { s: p.s, title, at: Date.now() };
@@ -299,10 +326,28 @@ const SPOTIFY_SCRIPT: &str = r#"
     return el ? { duration: el.duration, position: el.currentTime } : { duration: 0, position: 0 };
   };
   const button = (id) => document.querySelector('[data-testid="' + id + '"]');
-  window.__aoMedia = (action) => {
+  // What's coming up, for the app's list: your queue, then the rest of the playlist or album.
+  // Null when Spotify's player can't be read (signed out, say).
+  const queue = () => {
+    try {
+      const st = stateOf(), q = st && player.getQueue();
+      if (!q) return null;
+      const song = (n) => {
+        const pics = n.images || (n.album && n.album.images) || [];
+        const pic = pics.find((i) => i && i.label === "small") || pics[0];
+        return { title: n.name, artist: (n.artists || []).map((a) => a.name).filter(Boolean).join(", ") || (n.show && n.show.name) || "", art: String((pic && pic.url) || "").replace(/^spotify:image:/, "https://i.scdn.co/image/") };
+      };
+      const songs = (list, max) => (list || []).filter((n) => n && n.name && n.type !== "ad").slice(0, max).map(song);
+      const c = st.context && st.context.metadata;
+      return { queued: songs(q.queued, 50), next: songs(q.nextUp, 30), from: String((c && c.context_description) || "") };
+    } catch (_) { return null; }
+  };
+  window.__aoMedia = (action, at) => {
+    if (action === "queue") return send("media?d=" + encodeURIComponent(JSON.stringify({ queue: queue() })));
     meant.until = 0;
     // What it came to is reported shortly after, changed or not: the app showed its guess at once.
     setTimeout(() => { last = ""; report(); }, 600);
+    if (action === "seekto") return seek(at);
     // Spotify's own button switches whichever way is right.
     if (action === "toggle" && button("control-button-playpause")) return button("control-button-playpause").click();
     const h = handlers[action === "toggle" ? (isPlaying() ? "pause" : "play") : action];
@@ -319,7 +364,7 @@ const SPOTIFY_SCRIPT: &str = r#"
     if (!Number.isFinite(duration)) duration = 0;
     if (!Number.isFinite(position)) position = 0;
     const art = m && m.artwork && m.artwork.length ? m.artwork[m.artwork.length - 1].src : "";
-    const now = { title: m ? m.title : "", artist: m ? m.artist : "", album: m ? m.album : "", art, playing, next: upNext() };
+    const now = { title: m ? m.title : "", artist: m ? m.artist : "", album: m ? m.album : "", art, playing, next: upNext(), canSeek: canSeek() };
     const key = JSON.stringify([now, Math.round(duration)]);
     // A change or a skip within the track at once; while playing, the position every 5 s (the app
     // moves it on in between).
@@ -814,18 +859,35 @@ pub async fn browser_find(
     browsers.get(&id)?.eval(&script).map_err(|e| e.to_string())
 }
 
-/// The Spotify page's playback: "toggle", "play", "pause", "nexttrack" or "previoustrack".
+/// The Spotify page's playback: "toggle", "play", "pause", "nexttrack", "previoustrack", or
+/// "seekto" with `at`, the seconds into the track. "queue" changes nothing: the page answers with
+/// what's coming up.
 #[tauri::command]
-pub async fn browser_media(browsers: tauri::State<'_, Browsers>, id: String, action: String) -> Result<(), String> {
-    if !["toggle", "play", "pause", "nexttrack", "previoustrack"].contains(&action.as_str()) {
+pub async fn browser_media(browsers: tauri::State<'_, Browsers>, id: String, action: String, at: Option<f64>) -> Result<(), String> {
+    if !["toggle", "play", "pause", "nexttrack", "previoustrack", "seekto", "queue"].contains(&action.as_str()) {
         return Err("unknown action".into());
     }
-    browsers.get(&id)?.eval(&format!("window.__aoMedia && window.__aoMedia({action:?})")).map_err(|e| e.to_string())
+    let at = at.filter(|s| s.is_finite() && *s >= 0.0).unwrap_or(0.0);
+    browsers.get(&id)?.eval(&format!("window.__aoMedia && window.__aoMedia({action:?}, {at})")).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub async fn browser_focus(browsers: tauri::State<'_, Browsers>, id: String) -> Result<(), String> {
     browsers.get(&id)?.set_focus().map_err(|e| e.to_string())
+}
+
+/// Whether the mouse's main button is really held, as macOS has it: WebKit can say it isn't in
+/// the middle of a drag (dragGuard.ts).
+#[tauri::command]
+pub fn mouse_button_down() -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use objc2::{class, msg_send};
+        let buttons: usize = unsafe { msg_send![class!(NSEvent), pressedMouseButtons] };
+        buttons & 1 == 1
+    }
+    #[cfg(not(target_os = "macos"))]
+    false
 }
 
 /// Gives keyboard focus back to the app's own page. A hidden browser keeps macOS's

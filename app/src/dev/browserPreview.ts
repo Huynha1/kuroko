@@ -481,10 +481,16 @@ const PREVIEW_CHECKS = [
 // ?spotify: something playing, so the sidebar's player shows (no real Spotify in the preview).
 if (new URLSearchParams(location.search).has("spotify")) {
   void import("@/lib/spotify").then((m) =>
-    m.previewNowPlaying({ title: "Night Drive (Extended Mix)", artist: "Preview Artist", album: "Late Hours", art: "", playing: true, position: 42, duration: 214, next: { title: "City Lights", artist: "Another Artist" } }),
+    m.previewNowPlaying({ title: "Night Drive (Extended Mix)", artist: "Preview Artist", album: "Late Hours", art: "", playing: true, position: 42, duration: 214, next: { title: "City Lights", artist: "Another Artist" }, canSeek: true }, {
+      queued: [{ title: "City Lights", artist: "Another Artist", art: "" }],
+      next: Array.from({ length: 14 }, (_, i) => ({ title: i === 2 ? "A Much Longer Song Title That Has To Be Cut Off (Remastered)" : `Song ${i + 1}`, artist: "Preview Artist", art: "" })),
+      from: "Late Night Mix",
+    }),
   );
 }
 
+/** Files left out in the git bar. */
+const previewLeftOut = new Set<string>();
 /** Pull requests linked to tasks by hand (the Pull requests page). */
 const previewPrLinks: Record<string, string> = {};
 
@@ -888,6 +894,10 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "editor.open":
       console.info("[preview] open in VS Code", JSON.stringify(p));
       return null;
+    case "tasks.leaveOut":
+      for (const f of p.paths as string[]) if (p.out) previewLeftOut.add(f);
+      else previewLeftOut.delete(f);
+      return null;
     case "tasks.changes": {
       const t = findTask(p.taskId);
       return t.repos.map((r, i) => ({
@@ -896,7 +906,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
         base: r.baseBranch,
         folder: repos.find((x) => x.id === r.repoId)?.name ?? r.repoId,
         error: null,
-        files: i > 0 ? [] : SAMPLE_DIFF,
+        files: i > 0 ? [] : SAMPLE_DIFF.map((f) => ({ ...f, uncommitted: true, leftOut: previewLeftOut.has(f.path) })),
       }));
     }
     case "files.list": {
@@ -1247,6 +1257,12 @@ function handle(method: string, p: Record<string, unknown>): unknown {
             comments: [
               { author: "sam-k", body: "This rounds before the gift card is taken off; it should round after.", at: at(5.1), path: "src/checkout/total.ts", line: 48, url: "https://github.com/example/web-app/pull/142#discussion_r1" },
               { author: "you", body: "Good catch, fixing.", at: at(4), path: null, line: null, url: null },
+              // A bot's report: icons in the line, line breaks kept, a warning box, a fold.
+              {
+                author: "quality-bot",
+                body: "## Quality Gate passed\n**Issues**\n<img src=\"https://github.githubassets.com/images/icons/emoji/unicode/2705.png\" width=\"16\"> [0 New issues](https://example.com)\n<img src=\"https://github.githubassets.com/images/icons/emoji/unicode/1f527.png\" width=\"16\"> [0 Fixed issues](https://example.com)\n\n> [!WARNING]\n> One finding has no fix yet.\n\n<details><summary>21 findings</summary><ul><li><code>base-image</code></li></ul></details>\n\n| Policy | Policy value | Current value | Policy status | Approval |\n|---|---|---|---|---|\n| TestCoverage_Overall_Minimum | 70% | 93% | PASSED | [See the report](https://example.com) |\n| CodeQuality_QualityGate_Level | Medium_No_Coverage | Medium_No_Coverage | PASSED | [See the report](https://example.com) |",
+                at: at(3), path: null, line: null, url: null,
+              },
             ],
           },
         ],
