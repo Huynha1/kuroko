@@ -33,6 +33,8 @@ enum BrowserEvent {
     Focus { id: String },
     /** A link to open in a new tab (⌘-click, middle-click, target="_blank"). */
     Open { id: String, url: String, background: bool },
+    /** A link right-clicked: the app shows its menu (default browser, new tab, copy) at x, y (page px). */
+    LinkMenu { id: String, url: String, x: f64, y: f64 },
     /** ⌘F's result: matches on the page, and which one is selected (-1: none). */
     Find { id: String, count: i64, index: i64 },
 }
@@ -142,6 +144,16 @@ const PAGE_SCRIPT: &str = r#"
     if (e.metaKey) open(e, a.href, !e.shiftKey);
     else if (!e.shiftKey && (a.target === "_blank" || a.target === "_new")) open(e, a.href, false);
   }, true);
+  // Right-click on a link: the app's menu (open in your default browser, in a new tab, copy the
+  // link) instead of WebKit's. ⇧ right-click still gives WebKit's own.
+  window.addEventListener("contextmenu", (e) => {
+    if (e.shiftKey) return;
+    const a = linkOf(e);
+    if (!a) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    send("menu/" + Math.round(e.clientX) + "/" + Math.round(e.clientY) + "?u=" + encodeURIComponent(a.href));
+  }, true);
   window.addEventListener("auxclick", (e) => {
     if (e.button !== 1) return;
     const a = linkOf(e);
@@ -247,6 +259,12 @@ pub async fn browser_open(
                     .query_pairs()
                     .find(|(k, _)| k == "u")
                     .map(|(_, v)| BrowserEvent::Open { id: nav_id.clone(), url: v.into_owned(), background: background == "1" }),
+                (Some("menu"), Some(x), Some(y)) => url.query_pairs().find(|(k, _)| k == "u").map(|(_, v)| BrowserEvent::LinkMenu {
+                    id: nav_id.clone(),
+                    url: v.into_owned(),
+                    x: x.parse().unwrap_or(0.0),
+                    y: y.parse().unwrap_or(0.0),
+                }),
                 (Some("url"), _, _) => url
                     .query_pairs()
                     .find(|(k, _)| k == "u")

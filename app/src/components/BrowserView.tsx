@@ -1,9 +1,10 @@
 import { FindBar, useFindRequest } from "@/components/FindBar";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, Link2, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
 import { bare, inlineCompletion, localSuggestions, recordTitle, recordVisit, type Suggestion } from "@/lib/browserHistory";
 import { daemon } from "@/lib/daemon";
 import { perfLog } from "@/lib/perfLog";
@@ -75,6 +76,7 @@ type BrowserEvent =
   | { kind: "key"; id: string; code: string; shift: boolean; alt: boolean }
   | { kind: "focus"; id: string }
   | { kind: "open"; id: string; url: string; background: boolean }
+  | { kind: "linkMenu"; id: string; url: string; x: number; y: number }
   | { kind: "find"; id: string; count: number; index: number };
 
 // Anything the app draws that could overlap a native page: dialogs, menus,
@@ -229,6 +231,8 @@ export function BrowserView({
   const slotRef = useRef<HTMLDivElement>(null);
   /** A still of the page, shown while it's hidden under something of the app's (a dialog). */
   const [still, setStill] = useState<string | null>(null);
+  /** A link right-clicked in the page: its menu, at that point in the window. */
+  const [linkMenu, setLinkMenu] = useState<{ url: string; x: number; y: number } | null>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   // Nothing around a browser tab scrolls, but WebKit still scrolls a clipped (overflow-hidden)
   // box to bring a focused field or the address bar's suggestions into view. Outside full
@@ -544,6 +548,10 @@ export function BrowserView({
         setFound({ count: e.count, index: e.index >= 0 ? e.index : null });
       } else if (e.kind === "open") {
         live.current.onOpenTab?.(e.url, e.background);
+      } else if (e.kind === "linkMenu") {
+        // The page's own position, scaled by its zoom, from where the page sits in the window.
+        const r = slotRef.current?.getBoundingClientRect();
+        if (r && /^https?:/i.test(e.url)) setLinkMenu({ url: e.url, x: r.left + e.x * zoomRef.current, y: r.top + e.y * zoomRef.current });
       } else if (e.kind === "focus") {
         live.current.onPageFocus();
       } else if (e.kind === "key") {
@@ -817,6 +825,13 @@ export function BrowserView({
             : undefined
         }
       >
+        {linkMenu && (
+          <LinkMenu
+            {...linkMenu}
+            onClose={() => setLinkMenu(null)}
+            onOpenTab={live.current.onOpenTab ? (u) => live.current.onOpenTab?.(u, false) : undefined}
+          />
+        )}
         {still && <img src={still} alt="" aria-hidden className="pointer-events-none absolute inset-0 z-10 size-full select-none" draggable={false} />}
         {!hasPage ? (
           // Scrolls when there are many favourites; centred while they fit.
@@ -972,6 +987,65 @@ const CARDS_FOLDED = 11;
  * A new tab's favourites, as cards: centred whatever the count (a lone pair sits in
  * the middle, not off to the left); past four rows, the rest open from "+N more".
  */
+/**
+ * A link's right-click menu (the page asked for it: see browser.rs). Fixed at the click, over the
+ * page, which is hidden meanwhile (it's marked as covering the app). Closes on a choice, a click
+ * elsewhere, Escape, or the window losing focus.
+ */
+function LinkMenu({ url, x, y, onClose, onOpenTab }: { url: string; x: number; y: number; onClose: () => void; onOpenTab?: (url: string) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    ref.current?.focus();
+    const away = (e: PointerEvent) => !ref.current?.contains(e.target as Node) && onClose();
+    const key = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    window.addEventListener("pointerdown", away, true);
+    window.addEventListener("keydown", key, true);
+    window.addEventListener("blur", onClose);
+    return () => {
+      window.removeEventListener("pointerdown", away, true);
+      window.removeEventListener("keydown", key, true);
+      window.removeEventListener("blur", onClose);
+    };
+  }, [onClose]);
+  // Kept inside the window.
+  const W = 232;
+  const H = onOpenTab ? 120 : 88;
+  const left = Math.min(x, window.innerWidth - W - 8);
+  const top = y + H > window.innerHeight - 8 ? Math.max(8, y - H) : y;
+  const choose = (f: () => void) => () => {
+    f();
+    onClose();
+  };
+  const item = "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left text-xs hover:bg-muted focus:bg-muted focus:outline-none";
+  // In the body: fixed means the window, whatever the panels around it do.
+  return createPortal(
+    <div
+      ref={ref}
+      data-covers-app=""
+      role="menu"
+      tabIndex={-1}
+      style={{ left, top, width: W }}
+      className="fixed z-50 rounded-md border bg-popover p-1 text-popover-foreground shadow-md outline-none duration-100 animate-in fade-in-0 zoom-in-95"
+    >
+      <p className="truncate px-2 pt-1 pb-1.5 text-[11px] text-muted-foreground" title={url}>
+        {bare(url)}
+      </p>
+      <button role="menuitem" className={item} onClick={choose(() => void openUrl(url))}>
+        <ExternalLink className="size-3.5" /> Open in default browser
+      </button>
+      {onOpenTab && (
+        <button role="menuitem" className={item} onClick={choose(() => onOpenTab(url))}>
+          <Globe className="size-3.5" /> Open in new tab
+        </button>
+      )}
+      <button role="menuitem" className={item} onClick={choose(() => void navigator.clipboard.writeText(url))}>
+        <Link2 className="size-3.5" /> Copy link
+      </button>
+    </div>,
+    document.body,
+  );
+}
+
 function FavoriteTiles({ favorites, onOpen }: { favorites: Favorite[]; onOpen: (url: string) => void }) {
   const [all, setAll] = useState(false);
   if (!favorites.length) return null;

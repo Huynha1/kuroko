@@ -5,14 +5,19 @@ import { Input } from "@/components/ui/input";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { prParts } from "@/components/RepoView";
 import { TicketIcon } from "@/components/JiraIcon";
+import { PullRequestDetail } from "@/components/side/PullRequestTab";
 import { daemon, errorText } from "@/lib/daemon";
 import { useJiraStatus } from "@/lib/jira";
 import { openExternally } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import type { MyPullRequest, MyPullRequests, Task } from "@/types";
+import type { MyPullRequest, MyPullRequests, Task, TaskPr, TaskPrAction } from "@/types";
 
 // Your pull requests on GitHub, across every repo: what's waiting on your review, yours, others'
-// you're involved in, and yours merged this week. Read through `gh` when the page opens.
+// you're involved in, and yours merged this week. Read through `gh` when the page opens. Picking one
+// shows it beside the list (as Issues shows a ticket): checks, reviews, conversation and actions.
+
+/** The pull request picked last (its URL), kept while the app runs. */
+let lastPicked: string | null = null;
 
 const GROUPS: { id: MyPullRequest["group"]; title: string }[] = [
   { id: "review", title: "Waiting on your review" },
@@ -46,6 +51,11 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [query, setQuery] = useState("");
+  const [picked, setPickedState] = useState<string | null>(lastPicked);
+  const pick = (url: string) => {
+    lastPicked = url;
+    setPickedState(url);
+  };
   const jira = useJiraStatus();
 
   const load = useCallback(async () => {
@@ -74,6 +84,8 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
 
   const q = query.trim().toLowerCase();
   const shown = (data?.prs ?? []).filter((p) => !q || [p.title, p.repo, p.author, p.branch, `#${p.number}`].some((s) => s.toLowerCase().includes(q)));
+  // The one picked, else the first shown (as Issues does).
+  const current = shown.find((p) => p.url === picked) ?? shown[0] ?? null;
   const site = jira?.connected && jira.site ? (jira.site.startsWith("http") ? jira.site : `https://${jira.site}`).replace(/\/+$/, "") : null;
 
   if (data && data.gh !== "ready") {
@@ -101,10 +113,16 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
         <div
           role="button"
           tabIndex={0}
-          onClick={() => openExternally(p.url)}
-          onKeyDown={(e) => e.key === "Enter" && openExternally(p.url)}
-          title={`Open #${p.number} on GitHub`}
-          className={cn("group flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60", p.state === "merged" && "opacity-70")}
+          aria-current={current?.url === p.url ? "true" : undefined}
+          onClick={() => pick(p.url)}
+          onKeyDown={(e) => e.key === "Enter" && pick(p.url)}
+          onDoubleClick={() => openExternally(p.url)}
+          title={`Show #${p.number} (double-click: open on GitHub)`}
+          className={cn(
+            "group flex cursor-pointer items-start gap-2.5 rounded-md px-2 py-2 hover:bg-muted/60",
+            current?.url === p.url && "bg-muted hover:bg-muted",
+            p.state === "merged" && current?.url !== p.url && "opacity-70",
+          )}
         >
           <Icon className={cn("mt-0.5 size-4 shrink-0", p.state === "merged" ? "text-violet-400" : p.state === "draft" ? "text-muted-foreground" : "text-emerald-400")} />
           <div className="min-w-0 flex-1">
@@ -182,15 +200,17 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
       ) : data.prs.length === 0 ? (
         <p className="py-16 text-center text-sm text-muted-foreground">No open pull requests of yours, none waiting on you, and nothing merged this week.</p>
       ) : (
-        <>
-          <div className="mx-auto w-full max-w-3xl shrink-0 px-4 pt-3 pb-1">
+        <div className="flex min-h-0 flex-1">
+          {/* The list, then the one picked beside it. */}
+          <div className="flex w-[42%] max-w-md min-w-72 shrink-0 flex-col border-r">
+          <div className="w-full shrink-0 px-3 pt-3 pb-1">
             <div className="relative">
               <Search className="pointer-events-none absolute top-1/2 left-2 size-3.5 -translate-y-1/2 text-muted-foreground" />
               <Input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Filter by title, repo, branch or person" className="h-7 pl-7 text-xs" />
             </div>
           </div>
           <ScrollArea className="min-h-0 flex-1">
-            <div className="mx-auto w-full max-w-3xl space-y-4 px-4 pt-2 pb-6">
+            <div className="w-full space-y-4 px-2 pt-2 pb-6">
               {shown.length === 0 && <p className="py-16 text-center text-sm text-muted-foreground">Nothing matches "{query.trim()}".</p>}
               {GROUPS.map((g) => {
                 const list = shown.filter((p) => p.group === g.id);
@@ -206,8 +226,20 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
               })}
             </div>
           </ScrollArea>
-        </>
+          </div>
+          <div className="min-w-0 flex-1">
+            {current ? <PrPane key={current.url} pr={current} onChanged={() => void load()} /> : null}
+          </div>
+        </div>
       )}
     </div>
   );
+}
+
+/** The picked pull request, read by its repo and number; an action refreshes the list too. */
+function PrPane({ pr, onChanged }: { pr: MyPullRequest; onChanged: () => void }) {
+  const { repo, number } = pr;
+  const load = useCallback(() => daemon.pullRequest(repo, number), [repo, number]);
+  const act = useCallback((_p: TaskPr, action: TaskPrAction) => daemon.pullRequestAction(repo, number, action), [repo, number]);
+  return <PullRequestDetail cacheKey={`gh:${repo}#${number}`} load={load} act={act} active onChanged={onChanged} empty="GitHub didn't find this pull request." />;
 }

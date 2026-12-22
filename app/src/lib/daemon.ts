@@ -67,6 +67,9 @@ export const daemon = {
   /** Your open pull requests in the repo, and ones merged this week (read with gh). */
   repoPullRequests: (repoId: string) => request<RepoPullRequests>("repos.pullRequests", { repoId }),
   myPullRequests: () => request<MyPullRequests>("github.myPullRequests"),
+  /** Any pull request by repo ("owner/name") and number, shaped as a task's (one in prs). */
+  pullRequest: (repo: string, number: number) => request<TaskPullRequests>("github.pullRequest", { repo, number }),
+  pullRequestAction: (repo: string, number: number, action: TaskPrAction) => request<void>("github.pullRequestAction", { repo, number, action }),
   taskPullRequests: (taskId: string) => request<TaskPullRequests>("tasks.pullRequests", { taskId }),
   taskPullRequestAction: (taskId: string, repoId: string, number: number, action: TaskPrAction) => request<void>("tasks.pullRequestAction", { taskId, repoId, number, action }),
   createProject: (title: string, description: string, defaultRepoIds: string[]) =>

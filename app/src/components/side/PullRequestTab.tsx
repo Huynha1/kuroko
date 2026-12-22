@@ -49,7 +49,32 @@ const STATE_COLOR = { open: "text-emerald-400", draft: "text-muted-foreground", 
 const STATE_LABEL = { open: "Open", draft: "Draft", merged: "Merged", closed: "Closed" };
 
 export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; active: boolean; onChanged?: () => void }) {
-  const [data, setData] = useState<TaskPullRequests | null>(() => cache.get(taskId) ?? null);
+  const load = useCallback(() => daemon.taskPullRequests(taskId), [taskId]);
+  const act = useCallback((pr: TaskPr, action: TaskPrAction) => daemon.taskPullRequestAction(taskId, pr.repoId, pr.number, action), [taskId]);
+  return <PullRequestDetail cacheKey={taskId} load={load} act={act} active={active} onChanged={onChanged} empty="This task's branch has no pull request yet." />;
+}
+
+/**
+ * A pull request: title, state, actions, standing, checks, reviewers, description and conversation.
+ * The task's Pull request tab and the Pull requests page both show it; `load` and `act` say where
+ * it comes from (a task's branch, or a repo and number). `load` and `act` must keep their identity.
+ */
+export function PullRequestDetail({
+  cacheKey,
+  load: loader,
+  act: actor,
+  active,
+  onChanged,
+  empty,
+}: {
+  cacheKey: string;
+  load: () => Promise<TaskPullRequests>;
+  act: (pr: TaskPr, action: TaskPrAction) => Promise<void>;
+  active: boolean;
+  onChanged?: () => void;
+  empty: string;
+}) {
+  const [data, setData] = useState<TaskPullRequests | null>(() => cache.get(cacheKey) ?? null);
   const [repoId, setRepoId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<TaskPrAction["kind"] | null>(null);
@@ -58,8 +83,8 @@ export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; 
   const load = useCallback(async () => {
     setLoading(true);
     try {
-      const r = await daemon.taskPullRequests(taskId);
-      cache.set(taskId, r);
+      const r = await loader();
+      cache.set(cacheKey, r);
       setData(r);
       setError(null);
     } catch (err) {
@@ -67,7 +92,12 @@ export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; 
     } finally {
       setLoading(false);
     }
-  }, [taskId]);
+  }, [cacheKey, loader]);
+  // Another pull request picked: show its last read (if any) at once, not the previous one's.
+  useEffect(() => {
+    setData(cache.get(cacheKey) ?? null);
+    setError(null);
+  }, [cacheKey]);
   useEffect(() => {
     if (active) void load();
   }, [active, load]);
@@ -79,7 +109,7 @@ export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; 
     setBusy(action.kind);
     setError(null);
     try {
-      await daemon.taskPullRequestAction(taskId, pr.repoId, pr.number, action);
+      await actor(pr, action);
       await load();
       onChanged?.();
       return true;
@@ -109,7 +139,7 @@ export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; 
     return (
       <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center">
         <GitPullRequest className="size-6 text-muted-foreground/60" />
-        <p className="text-sm text-muted-foreground">This task's branch has no pull request yet.</p>
+        <p className="text-sm text-muted-foreground">{empty}</p>
         <Button size="sm" variant="ghost" className="h-7 text-xs" onClick={() => void load()} disabled={loading}>
           <RefreshCw className={cn("size-3.5", loading && "animate-spin")} /> Refresh
         </Button>
@@ -210,7 +240,7 @@ export function PullRequestTab({ taskId, active, onChanged }: { taskId: string; 
           )}
         </section>
 
-        <Conversation pr={pr} taskId={taskId} busy={busy === "comment"} onComment={(body) => act({ kind: "comment", body })} />
+        <Conversation pr={pr} taskId={cacheKey} busy={busy === "comment"} onComment={(body) => act({ kind: "comment", body })} />
       </div>
     </div>
   );

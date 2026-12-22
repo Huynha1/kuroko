@@ -1228,6 +1228,15 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     }
     case "tasks.pullRequestAction":
       return undefined;
+    case "github.pullRequest": {
+      // Sample: the task tab's pull request, under the repo and number picked on the Pull requests page.
+      const base = handle("tasks.pullRequests", { taskId: tasks.find((x) => x.repos.length)?.id }) as { gh: string; prs: Record<string, unknown>[] };
+      const repo = String(p.repo);
+      const number = Number(p.number);
+      return { ...base, prs: base.prs.slice(0, 1).map((x) => ({ ...x, repoId: `gh:${repo}`, repoName: repo, number, url: `https://github.com/${repo}/pull/${number}` })) };
+    }
+    case "github.pullRequestAction":
+      return undefined;
     case "github.myPullRequests": {
       // Sample: two waiting on your review, yours (one from a task's branch), one you commented on, one merged.
       const day = 86_400_000;

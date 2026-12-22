@@ -7,6 +7,18 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.60 (2026-12-22)
+
+- Right-click a link in a browser tab for Open in default browser, Open in new tab, or Copy link. ⇧ right-click still gives WebKit's own menu, and right-clicking anything that isn't a link is unchanged.
+
+- Dividers are easier to grab: the pointer catches one within 10 px of the line (it was 5), and the line turns blue while you're on it and while dragging.
+
+- Pull requests page shows only pull requests about you: reviews requested of you by name (not of a team you're in, which in a big org was nearly every pull request), yours, ones assigned to you, ones you've reviewed or commented on, and yours merged this week.
+
+- Picking a pull request on the Pull requests page shows it beside the list, as Issues shows a ticket: checks, reviewers, description, conversation, and the same actions as a task's Pull request tab (ready or draft, merge, update branch, re-run failed checks, request reviewers, comment, close or reopen). Double-click a pull request to open it on GitHub.
+
+- The git bar could offer "Open pull request" for a branch that already had one. If GitHub didn't answer (busy, rate-limited, offline), Kuroko took that as "no pull request"; now it keeps the one it knew and doesn't offer the button. A branch pushed under another name on GitHub now finds its pull request too, in the git bar and in the Pull request tab. daemon.log notes a failed lookup (its HTTP code only).
+
 ## v0.1.59 (2026-12-22)
 
 - Claude Agent SDK updated to 0.3.354.

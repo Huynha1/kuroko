@@ -9,7 +9,7 @@
 import { claudeInfo, updateClaude } from "./claudeCode.ts";
 import { repoPullRequests } from "./repoPrs.ts";
 import { myPullRequests } from "./myPrs.ts";
-import { taskPrAction, taskPullRequests } from "./taskPr.ts";
+import { pullRequestByRepo, pullRequestByRepoAction, taskPrAction, taskPullRequests } from "./taskPr.ts";
 import type { TaskPrAction } from "./protocol.ts";
 import { gatewayModels } from "./gateway.ts";
 import { checkModel, checkModelSettings, forgetModelChecks } from "./modelCheck.ts";
@@ -217,6 +217,10 @@ async function handle(req: Request): Promise<unknown> {
 
     case "github.myPullRequests":
       return myPullRequests();
+    case "github.pullRequest":
+      return pullRequestByRepo(str(p, "repo"), Number(p.number));
+    case "github.pullRequestAction":
+      return pullRequestByRepoAction(str(p, "repo"), Number(p.number), prActionOf(p.action));
 
     case "tasks.pullRequests":
       return taskPullRequests(str(p, "taskId"));

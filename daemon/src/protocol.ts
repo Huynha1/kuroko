@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 70;
+export const PROTOCOL_VERSION = 71;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -694,6 +694,8 @@ export interface ShipRepo {
   /** origin's URL; null: nowhere to push. */
   remote: string | null;
   pr: PullRequest | null;
+  /** GitHub couldn't be asked about the current branch's pull request (an error, not "none"): don't offer to open one. */
+  prUnknown?: boolean;
   /** The pull requests of every branch the task has worked on in this repo (the current one too). */
   prs: PullRequest[];
   error: string | null;

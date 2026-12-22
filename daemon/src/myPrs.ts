@@ -1,6 +1,6 @@
 // The Pull requests page: your pull requests across every repo on GitHub, not only those Kuroko
 // knows. Waiting on your review, yours (open), others' you're involved in, and yours merged this week.
-// Four GitHub searches (through `gh`), side by side, read when the page opens or is refreshed; nothing in
+// Six GitHub searches (through `gh`), side by side, read when the page opens or is refreshed; nothing in
 // the background. Asked as one query, GitHub could give up on it (HTTP 502) in big orgs; separately each is
 // light, one that fails is asked again once, and the others still show.
 
@@ -19,15 +19,27 @@ const PR_FIELDS = `
 
 const GROUPS = ["review", "mine", "involved", "merged"] as const;
 type Group = (typeof GROUPS)[number];
-const FIRST: Record<Group, number> = { review: 30, mine: 30, involved: 30, merged: 20 };
-const queryFor = (g: Group) => `query($q: String!) { s: search(query: $q, type: ISSUE, first: ${FIRST[g]}) { nodes { ... on PullRequest { ${PR_FIELDS} } } } }`;
+
+// The searches, each about you, not your teams: a review asked of you by name (not of a team you're
+// in, which in a big org is every pull request touching its code), yours, ones assigned to you, ones
+// you've reviewed or commented on, and yours merged this week. GitHub's search can't OR these, so
+// "involved" is three searches. (involves:@me was too wide too: it counts mentions of your teams.)
+const SEARCHES = [
+  { group: "review", first: 30, q: "is:pr is:open user-review-requested:@me archived:false sort:updated-desc" },
+  { group: "mine", first: 30, q: "is:pr is:open author:@me archived:false sort:updated-desc" },
+  { group: "involved", first: 20, q: "is:pr is:open assignee:@me -author:@me archived:false sort:updated-desc" },
+  { group: "involved", first: 20, q: "is:pr is:open reviewed-by:@me -author:@me archived:false sort:updated-desc" },
+  { group: "involved", first: 20, q: "is:pr is:open commenter:@me -author:@me archived:false sort:updated-desc" },
+  { group: "merged", first: 20, q: "is:pr is:merged author:@me merged:>={since} sort:updated-desc" },
+] as const satisfies readonly { group: Group; first: number; q: string }[];
+const queryFor = (first: number) => `query($q: String!) { s: search(query: $q, type: ISSUE, first: ${first}) { nodes { ... on PullRequest { ${PR_FIELDS} } } } }`;
 
 /** GitHub was busy or slow (5xx, a timeout, a dropped connection): worth asking again. */
 const passing = (e: unknown) => /\b50[234]\b|timed? ?out|timeout|ECONNRESET|EOF|something went wrong/i.test(e instanceof Error ? e.message : String(e));
 
-async function searchOnce(g: Group, q: string): Promise<{ nodes?: unknown[] }> {
+async function searchOnce(first: number, q: string): Promise<{ nodes?: unknown[] }> {
   const ask = async () => {
-    const out = await gh(homedir(), "api", "graphql", "-f", `query=${queryFor(g)}`, "-f", `q=${q}`);
+    const out = await gh(homedir(), "api", "graphql", "-f", `query=${queryFor(first)}`, "-f", `q=${q}`);
     return (JSON.parse(out) as { data?: { s?: { nodes?: unknown[] } } }).data?.s ?? {};
   };
   try {
@@ -43,17 +55,17 @@ export async function myPullRequests(): Promise<MyPullRequests> {
   const state = await ghState();
   if (state !== "ready") return { gh: state, prs: [] };
   const since = new Date(Date.now() - MERGED_SHOWN_MS).toISOString().slice(0, 10);
-  const queries: Record<Group, string> = {
-    review: "is:pr is:open review-requested:@me archived:false sort:updated-desc",
-    mine: "is:pr is:open author:@me archived:false sort:updated-desc",
-    involved: "is:pr is:open involves:@me -author:@me archived:false sort:updated-desc",
-    merged: `is:pr is:merged author:@me merged:>=${since} sort:updated-desc`,
-  };
-  const results = await Promise.allSettled(GROUPS.map((g) => searchOnce(g, queries[g])));
+  const results = await Promise.allSettled(SEARCHES.map((x) => searchOnce(x.first, x.q.replace("{since}", since))));
+  // Each group's searches as one list (involved's three, most recently updated first).
   const data: Record<string, { nodes?: unknown[] }> = {};
   const missed: Group[] = [];
-  results.forEach((r, i) => (r.status === "fulfilled" ? (data[GROUPS[i]] = r.value) : missed.push(GROUPS[i])));
-  if (missed.length === GROUPS.length) throw (results[0] as PromiseRejectedResult).reason;
+  results.forEach((r, i) => {
+    const g = SEARCHES[i].group;
+    if (r.status === "fulfilled") (data[g] ??= { nodes: [] }).nodes!.push(...(r.value.nodes ?? []));
+    else if (!missed.includes(g)) missed.push(g);
+  });
+  if (results.every((r) => r.status === "rejected")) throw (results[0] as PromiseRejectedResult).reason;
+  if (data.involved?.nodes) data.involved.nodes.sort((a, b) => String((b as Node).updatedAt ?? "").localeCompare(String((a as Node).updatedAt ?? "")));
   const prs = parseMyPullRequests(data);
   console.log(`[prs] ${prs.length} pull request(s): ${GROUPS.map((g) => `${g} ${prs.filter((p) => p.group === g).length}`).join(", ")}${missed.length ? `; not read: ${missed.join(", ")}` : ""}`);
   return { gh: state, prs, ...(missed.length ? { missed } : {}) };

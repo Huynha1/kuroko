@@ -85,7 +85,8 @@ export function setTaskChanges(taskId: string, status: ShipStatus | null, prsKno
         .map((pr) => ({ repo: r.name, pr, current: false })),
     ]),
     multiRepo: all.length > 1,
-    prsKnown,
+    // GitHub didn't answer for a repo whose pull request isn't known: none is assumed missing.
+    prsKnown: prsKnown && !all.some((r) => r.prUnknown && !r.pr),
   };
   if (JSON.stringify(gitByTask.get(taskId) ?? null) === JSON.stringify(git)) return;
   byTask.set(taskId, next);

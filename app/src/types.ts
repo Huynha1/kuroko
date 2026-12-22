@@ -650,6 +650,8 @@ export interface ShipRepo {
   deletions: number;
   remote: string | null;
   pr: PullRequest | null;
+  /** GitHub couldn't be asked about the current branch's pull request (an error, not "none"): don't offer to open one. */
+  prUnknown?: boolean;
   /** Every task branch's pull request in this repo (the current one too). */
   prs: PullRequest[];
   error: string | null;

@@ -11,7 +11,7 @@ import type { GhState, IncomingCommits, PullRequest, ShipRepo, ShipStatus, Task,
 
 const run = promisify(execFile);
 
-async function git(cwd: string, ...args: string[]): Promise<string> {
+export async function git(cwd: string, ...args: string[]): Promise<string> {
   const { stdout } = await run("git", ["-C", cwd, ...args], { maxBuffer: 64 * 1024 * 1024 });
   return stdout.trim();
 }
@@ -76,10 +76,20 @@ export async function ghState(): Promise<GhState> {
 }
 
 async function pullRequest(cwd: string, branch: string): Promise<PullRequest | null> {
-  return (await pullRequestWithHead(cwd, branch))?.pr ?? null;
+  try {
+    return (await pullRequestWithHead(cwd, branch))?.pr ?? null;
+  } catch {
+    return null; // an earlier branch's: not shown this time
+  }
 }
 
-/** A branch's pull request, and the commit it was last at (its head when merged). */
+/** Not a GitHub repo (or gh can't read it at all): "no pull request", not a failure to report. */
+const notGitHub = (e: unknown) => /not a git(hub)? repo|none of the git remotes|no git remotes|could not determine|not found: repository/i.test(e instanceof Error ? e.message : String(e));
+
+/**
+ * A branch's pull request, and the commit it was last at (its head when merged). Null: it has
+ * none. Throws when GitHub couldn't be asked (busy, offline, rate-limited): that's not "none".
+ */
 async function pullRequestWithHead(cwd: string, branch: string): Promise<{ pr: PullRequest; head: string } | null> {
   try {
     const list = JSON.parse(await gh(cwd, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,isDraft,title,headRefOid")) as {
@@ -94,8 +104,9 @@ async function pullRequestWithHead(cwd: string, branch: string): Promise<{ pr: P
     if (!pr) return null;
     const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
     return { pr: { number: pr.number, url: pr.url, state, title: pr.title, branch }, head: pr.headRefOid ?? "" };
-  } catch {
-    return null; // not a GitHub repo, offline, …: no PR shown
+  } catch (e) {
+    if (notGitHub(e)) return null;
+    throw e;
   }
 }
 
@@ -223,13 +234,25 @@ async function repoStatus(task: Task, r: TaskRepo, withPr: boolean): Promise<Shi
     // Commits on no remote branch: pushed to the task's branch or straight to main both count.
     out.unpushed = Number(await git(wt, "rev-list", "--count", "HEAD", "--not", "--remotes").catch(() => "0")) || 0;
     if (out.branch && withPr && out.remote) {
-      const found = await pullRequestWithHead(wt, out.branch);
+      // Pushed under another name on GitHub (git push origin HEAD:other): its pull request is that
+      // branch's. Not when it tracks the base itself (pushed straight to main).
+      const remoteBranch = out.upstream?.replace(/^[^/]+\//, "") ?? null;
+      const heads = [...new Set([remoteBranch && remoteBranch !== r.baseBranch ? remoteBranch : null, out.branch].filter((b): b is string => !!b))];
+      let found: Awaited<ReturnType<typeof pullRequestWithHead>> = null;
+      try {
+        for (const h of heads) if ((found = await pullRequestWithHead(wt, h))) break;
+      } catch (e) {
+        // GitHub didn't answer: unknown, so the bar keeps what it knew and doesn't offer to open one.
+        out.prUnknown = true;
+        console.log(`[ship] a pull request lookup failed (${/HTTP \d{3}/.exec(failure(e))?.[0] ?? "no answer"}): kept as unknown`);
+      }
+      if (found) found.pr.branch = out.branch;
       out.pr = found?.pr ?? null;
       const sha = headSha || (await git(wt, "rev-parse", "HEAD").catch(() => ""));
       if (found?.pr.state === "merged" && sha && found.head === sha) {
         mergedAt.set(wt, sha);
         out.behind = 0;
-      } else mergedAt.delete(wt);
+      } else if (!out.prUnknown) mergedAt.delete(wt);
     }
     // Earlier branches' pull requests too (a chat may have opened several in turn).
     if (withPr && out.remote) {

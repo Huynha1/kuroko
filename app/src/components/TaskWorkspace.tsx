@@ -349,6 +349,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             // yet), the last full read's: else a task whose PRs merged offered "Open pull
             // request" until GitHub answered again.
             const was = cur ?? lastFullShip.get(id);
+            // A full read where GitHub didn't answer for a repo: that repo keeps the pull request known.
+            if (prs && was && s.repos.some((r) => r.prUnknown))
+              s = {
+                ...s,
+                repos: s.repos.map((r) => {
+                  const known = was.repos.find((c) => c.repoId === r.repoId);
+                  return r.prUnknown && known && known.branch === r.branch ? { ...r, pr: known.pr, prs: r.prs.length ? r.prs : known.prs } : r;
+                }),
+              };
             if (prs) lastFullShip.set(id, s);
             else if (was)
               s = {
