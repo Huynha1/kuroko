@@ -9,6 +9,8 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## v0.1.59 (2026-12-22)
 
+- Claude Agent SDK updated to 0.3.354.
+
 - Browser tabs could all go black (new ones) or freeze on an old picture that Reload didn't change, after a drag whose release Kuroko missed (let go over a page or outside the window): pages stayed hidden as if the drag were still going. A drag now only hides pages while a button is really down, and moving the pointer ends a stuck one. A menu left behind fully faded no longer hides pages either. If pages stay hidden or a new page never starts loading, daemon.log says why (kind of cause only).
 
 - Removed the Sprint view from Issues: Issues now shows only the tickets assigned to you. Signed in with Atlassian, Jira's answers leave out the Sprint field, so the view couldn't find a sprint.
