@@ -7,6 +7,20 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.59 (2026-12-22)
+
+- Browser tabs could all go black (new ones) or freeze on an old picture that Reload didn't change, after a drag whose release Kuroko missed (let go over a page or outside the window): pages stayed hidden as if the drag were still going. A drag now only hides pages while a button is really down, and moving the pointer ends a stuck one. A menu left behind fully faded no longer hides pages either. If pages stay hidden or a new page never starts loading, daemon.log says why (kind of cause only).
+
+- Removed the Sprint view from Issues: Issues now shows only the tickets assigned to you. Signed in with Atlassian, Jira's answers leave out the Sprint field, so the view couldn't find a sprint.
+
+- Open in Jira in a task's Ticket tab now opens the ticket in the side panel's browser, beside the chat, instead of your web browser. Its epic link does too. The Issues page still opens Jira in your web browser.
+
+- The Pull requests page could fail with "gh: HTTP 502" in big GitHub orgs, because GitHub gave up on its one large search. The four groups are now asked separately, side by side, each one asked again once if GitHub doesn't answer. Any that still fail are named in a note, and the rest still show.
+
+- A pull request's Checks list is folded to one line by default, showing passing, failing and running counts, with any failing checks listed under it. Opened, the full list (failing first) sits in its own scrolling box, so a long list no longer pushes the reviewers, description and conversation far down.
+
+- Issues and Pull requests moved out of the sidebar's crowded footer, which now holds only Settings, Usage, the gateway switcher and the status dot. They're named rows under the search box, highlighted while open. In the collapsed rail, they sit under New project.
+
 ## v0.1.58 (2026-12-21)
 
 - New Pull request tab in a task's side panel (offered in + once the task's branch has one): the description, every check (a failed one opens its log), reviewers and their verdicts, and the conversation with line comments. From it: mark ready for review or back to draft, merge (squash, merge commit or rebase, or merge when ready), cancel auto-merge, update the branch, re-run failed checks, request reviewers, comment, close (confirmed first) or reopen.

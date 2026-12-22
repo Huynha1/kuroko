@@ -9,7 +9,7 @@ import { daemon, errorText } from "@/lib/daemon";
 import { useJiraStatus } from "@/lib/jira";
 import { openExternally } from "@/lib/links";
 import { cn } from "@/lib/utils";
-import type { GhState, MyPullRequest, Task } from "@/types";
+import type { MyPullRequest, MyPullRequests, Task } from "@/types";
 
 // Your pull requests on GitHub, across every repo: what's waiting on your review, yours, others'
 // you're involved in, and yours merged this week. Read through `gh` when the page opens.
@@ -20,9 +20,10 @@ const GROUPS: { id: MyPullRequest["group"]; title: string }[] = [
   { id: "involved", title: "You're involved in" },
   { id: "merged", title: "Merged this week" },
 ];
+const GROUP_LABEL: Record<string, string> = { review: "waiting on your review", mine: "yours", involved: "you're involved in", merged: "merged this week" };
 
 /** Kept between visits, so the page shows at once and refreshes behind. */
-let cached: { gh: GhState; prs: MyPullRequest[] } | null = null;
+let cached: MyPullRequests | null = null;
 
 /** A Jira key in the title or branch ("PAY-431 Fix…", "pay-431-fix-…"). */
 function ticketKeyOf(pr: MyPullRequest): string | null {
@@ -55,7 +56,9 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
       cached = r;
       setData(r);
     } catch (err) {
-      setError(errorText(err));
+      const text = errorText(err);
+      // GitHub gave up (busy, or the search took too long): say so plainly.
+      setError(/HTTP 50[234]/.test(text) ? `GitHub didn't answer in time (${text.match(/HTTP 50[234]/)![0]}). Refresh to try again.` : text);
     } finally {
       setLoading(false);
     }
@@ -165,6 +168,11 @@ export function PullRequestsView({ tasks, onOpenTask }: { tasks: Task[]; onOpenT
         </Button>
       </header>
       {error && <p className="mx-4 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-xs text-destructive">{error}</p>}
+      {!error && !!data?.missed?.length && (
+        <p className="mx-4 mt-3 rounded-md bg-amber-500/10 px-3 py-2 text-xs text-amber-400">
+          GitHub didn't answer for {data.missed.map((g) => GROUP_LABEL[g] ?? g).join(", ")}, so those aren't shown. Refresh to try again.
+        </p>
+      )}
       {!data ? (
         !error && (
           <div className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">

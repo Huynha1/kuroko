@@ -6,6 +6,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
 import { bare, inlineCompletion, localSuggestions, recordTitle, recordVisit, type Suggestion } from "@/lib/browserHistory";
 import { daemon } from "@/lib/daemon";
+import { perfLog } from "@/lib/perfLog";
 import { learnPageIcon } from "@/lib/favicons";
 import { parkBrowser, unparkBrowser } from "@/lib/browserPark";
 import { SiteIcon } from "@/components/SiteIcon";
@@ -83,13 +84,47 @@ type BrowserEvent =
 const OVERLAYS =
   '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]';
 
-function coveredByOverlay(r: DOMRect): boolean {
+/** What of the app's sits over the page area (for the log: its kind and size only), or null. */
+function overlayOver(r: DOMRect): string | null {
   for (const el of document.querySelectorAll(OVERLAYS)) {
     if (el.querySelector('[data-slot="tooltip-content"]')) continue;
     const o = el.getBoundingClientRect();
-    if (o.width && o.height && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top) return true;
+    if (!(o.width && o.height && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top)) continue;
+    // Left behind fully faded or hidden (a menu that didn't finish closing): it covers nothing.
+    const cs = getComputedStyle(el);
+    if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) continue;
+    const inner = el.firstElementChild;
+    if (inner && getComputedStyle(inner).opacity === "0") continue;
+    const kind = el.getAttribute("role") ?? el.getAttribute("data-slot") ?? (el.hasAttribute("data-radix-popper-content-wrapper") ? "popper" : "covers-app");
+    return `${kind} ${Math.round(o.width)}x${Math.round(o.height)}${inner?.getAttribute("data-state") ? ` (${inner.getAttribute("data-state")})` : ""}`;
   }
-  return false;
+  return null;
+}
+
+// A drag (a tab, a task, a split) hides browser pages while it's under way: the class "no-select"
+// marks one. If its release was missed (let go over a page, or outside the window), the class
+// stayed and every page stayed hidden: black, or a frozen picture that a reload didn't change.
+// So a drag only counts while a button is really down, and a move with no button down ends a
+// stuck one (a pointerup is sent for the drag's own listeners to finish with).
+let buttonsDown = false;
+if (typeof window !== "undefined") {
+  const up = () => (buttonsDown = false);
+  window.addEventListener("pointerdown", (e) => (buttonsDown = e.buttons !== 0), true);
+  window.addEventListener("pointerup", up, true);
+  window.addEventListener("pointercancel", up, true);
+  window.addEventListener("blur", up);
+  window.addEventListener(
+    "pointermove",
+    (e) => {
+      buttonsDown = e.buttons !== 0;
+      if (!buttonsDown && document.documentElement.classList.contains("no-select")) {
+        perfLog("[browser] a drag's release was missed: ended it, so browser pages show again");
+        window.dispatchEvent(new PointerEvent("pointerup", { clientX: e.clientX, clientY: e.clientY, bubbles: true }));
+        document.documentElement.classList.remove("no-select");
+      }
+    },
+    true,
+  );
 }
 
 /**
@@ -299,6 +334,8 @@ export function BrowserView({
   const leaving = useRef(false);
   /** The page was kept from before: already loaded, so the dev-server check doesn't reload it. */
   const keptPage = useRef(false);
+  /** Page views that have sent any event (a load starting, a title…). */
+  const heard = useRef(new Set<string>());
   useEffect(() => {
     leaving.current = false;
     return () => {
@@ -340,6 +377,11 @@ export function BrowserView({
         else {
           opened.current = true;
           liveViews.add(id);
+          // A new page that never starts loading means WebKit itself isn't answering (not the
+          // app hiding it): noted, to tell the two apart.
+          setTimeout(() => {
+            if (!closed && !heard.current.has(id)) perfLog(`[browser] a new page sent nothing in 10 s (${liveViews.size} page(s) open)`);
+          }, 10_000);
           if (zoomRef.current !== 1) void invoke("browser_set_zoom", { id, scale: zoomRef.current }).catch(() => {});
         }
       })
@@ -386,6 +428,8 @@ export function BrowserView({
     // Each show or hide: a still that arrives after a newer one is dropped.
     let visToken = 0;
     let lastId = "";
+    let coveredSince = 0;
+    let coverLogged = false;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const el = slotRef.current;
@@ -406,8 +450,21 @@ export function BrowserView({
         live.current.target !== "";
       // Something of the app's over it (a dialog, a menu) or a drag under way: the page is
       // hidden (it would sit above them), and a still of it shows in its place.
-      const covered = shown && (document.documentElement.classList.contains("no-select") || coveredByOverlay(r));
+      const dragging = buttonsDown && document.documentElement.classList.contains("no-select");
+      const over = shown && !dragging ? overlayOver(r) : null;
+      const covered = shown && (dragging || !!over);
       const visible = shown && !covered;
+      // Kept hidden by something for a while: noted once (what kind, never the page).
+      if (covered) {
+        coveredSince ||= performance.now();
+        if (!coverLogged && performance.now() - coveredSince > 8000) {
+          coverLogged = true;
+          perfLog(`[browser] a page has been kept hidden 8 s by ${dragging ? "a drag" : over}`);
+        }
+      } else {
+        coveredSince = 0;
+        coverLogged = false;
+      }
       if (visible) {
         const bounds = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
         const place = (check = false) =>
@@ -461,6 +518,7 @@ export function BrowserView({
   useEffect(() => {
     if (!isNative()) return;
     const unlisten = listen<BrowserEvent>("browser-event", ({ payload: e }) => {
+      heard.current.add(e.id);
       if (e.id !== instance.current) return;
       if (e.kind === "loading") {
         setLoading(true);

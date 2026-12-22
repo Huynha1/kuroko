@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 69;
+export const PROTOCOL_VERSION = 70;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:
@@ -591,6 +591,8 @@ export interface MyPullRequest extends RepoPullRequest {
 export interface MyPullRequests {
   gh: GhState;
   prs: MyPullRequest[];
+  /** Groups GitHub didn't answer for (asked twice); the rest are shown. */
+  missed?: ("review" | "mine" | "involved" | "merged")[];
 }
 
 /** Settings → About: the Claude Code chats run (yours when it's at least as new as Kuroko's own). */
@@ -789,33 +791,6 @@ export interface JiraIssue {
   url: string;
   /** Its epic (or, for a subtask, its parent ticket). Missing from older daemons. */
   parent?: JiraParent | null;
-  /** Who it's assigned to: only in the Sprint view (undefined elsewhere; null: no one). */
-  assignee?: JiraAssignee | null;
-}
-
-/** Who a ticket is assigned to (the Sprint view shows everyone's). */
-export interface JiraAssignee {
-  name: string;
-  /** You. */
-  me: boolean;
-}
-
-/** A sprint on your team's board. */
-export interface JiraSprint {
-  id: number;
-  name: string;
-  /** When it ends (ISO), if set. */
-  endDate: string | null;
-  goal: string | null;
-}
-
-/** The Sprint view: your team's active sprint and every ticket in it. */
-export interface JiraSprintView {
-  /** Active sprints you could mean: yours first (the ones your tickets are in). */
-  sprints: JiraSprint[];
-  /** The one shown; null when none could be found. */
-  sprint: JiraSprint | null;
-  issues: JiraIssue[];
 }
 
 /** A ticket's parent: its epic, or a subtask's story. */

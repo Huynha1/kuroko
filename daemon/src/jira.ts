@@ -20,7 +20,7 @@ import { dirname, join } from "node:path";
 import * as atlassian from "./atlassian.ts";
 import { claudeEnv, gatewayFetch } from "./gateway.ts";
 import { theKeychain } from "./portkeyGateways.ts";
-import { STATE_DIR, type JiraComment, type JiraIssue, type JiraIssueDetail, type JiraMoves, type JiraParent, type JiraSprint, type JiraSprintView, type JiraSite, type JiraStatus, type JiraTransitions, type ShipStatus } from "./protocol.ts";
+import { STATE_DIR, type JiraComment, type JiraIssue, type JiraIssueDetail, type JiraMoves, type JiraParent, type JiraSite, type JiraStatus, type JiraTransitions, type ShipStatus } from "./protocol.ts";
 
 const FILE = join(STATE_DIR, "jira.json");
 const SERVICE = "kuroko-jira";
@@ -502,139 +502,6 @@ export async function myIssues(): Promise<JiraIssue[]> {
     if (!next || r.isLast === true) break;
   }
   return out;
-}
-
-// ── The Sprint view ────────────────────────────────────────────────────────────────────────
-//
-// Jira doesn't know "your team", but a sprint belongs to one team's board, and your own
-// tickets say which sprint you're in. So: your tickets in an open sprint → their active
-// sprint(s) → every ticket in the one picked. Works signed in with Atlassian or with a token,
-// through the same ticket search. Nothing's assigned to you in a sprint: the active sprints of
-// the projects your tickets are in are offered instead.
-
-/** The Sprint field's id (a custom field: its id differs between sites), per site. */
-const sprintFields = new Map<string, string>();
-
-/** The Sprint field's id among a ticket's fields, known by its value: a list of sprints. */
-function sprintFieldIn(fields: Record<string, unknown>): string | null {
-  const isSprint = (x: unknown) =>
-    (typeof x === "string" && /Sprint@.*\bstate=/.test(x)) ||
-    (!!x && typeof x === "object" && "state" in x && "id" in x && /^(active|closed|future)$/i.test(String((x as Record<string, unknown>).state)));
-  return Object.keys(fields).find((k) => Array.isArray(fields[k]) && (fields[k] as unknown[]).length > 0 && (fields[k] as unknown[]).every(isSprint)) ?? null;
-}
-
-async function sprintField(o: Ops): Promise<string | null> {
-  const known = sprintFields.get(o.site);
-  if (known) return known;
-  // Any ticket in an open sprint.
-  const r = obj(await o.search("sprint in openSprints() ORDER BY updated DESC", ["summary"], 1));
-  const first = Array.isArray(r.issues) ? strOf(obj(r.issues[0]).key) : null;
-  if (!first) {
-    console.log("[jira] sprint field: no ticket in an open sprint was found");
-    return null;
-  }
-  const raw = obj(await o.issue(first, { names: true }));
-  // By its name, when Jira sends the names (with a token it does; Atlassian's tool may not)...
-  const names = obj(raw.names);
-  let id = Object.keys(names).find((k) => /^sprints?$/i.test(String(names[k]).trim())) ?? null;
-  let how = "by name";
-  // ...or by its value: a list of sprints ({ id, name, state, boardId }).
-  if (!id) {
-    id = sprintFieldIn(obj(raw.fields));
-    how = "by its value";
-  }
-  // ...or where Jira Cloud nearly always keeps it.
-  if (!id) {
-    id = "customfield_10020";
-    how = "guessed";
-  }
-  console.log(`[jira] sprint field found ${how} (names ${Object.keys(names).length}, fields ${Object.keys(obj(raw.fields)).length})`);
-  sprintFields.set(o.site, id);
-  return id;
-}
-
-/** The active sprints a ticket's Sprint field names. */
-function activeSprints(raw: unknown): JiraSprint[] {
-  return (Array.isArray(raw) ? raw : []).flatMap((s) => {
-    // Older sites send each as text: "...Sprint@1a2b[id=71,rapidViewId=5,state=ACTIVE,name=Sprint 24,...]".
-    const o = typeof s === "string" ? Object.fromEntries([...s.matchAll(/(\w+)=([^,\]]*)/g)].map((m) => [m[1], m[2] === "<null>" ? null : m[2]])) : obj(s);
-    const id = typeof o.id === "number" ? o.id : Number(o.id);
-    if (!Number.isFinite(id) || strOf(o.state)?.toLowerCase() !== "active") return [];
-    return [{ id, name: strOf(o.name) ?? `Sprint ${id}`, endDate: strOf(o.endDate), goal: strOf(o.goal) }];
-  });
-}
-
-/** Active sprints among tickets a search finds, most-used first. */
-async function sprintsIn(o: Ops, field: string, jql: string): Promise<JiraSprint[]> {
-  const raw = await o.search(jql, [field], 100);
-  const r = obj(raw);
-  if (!Array.isArray(r.issues)) console.log(`[jira] sprint search answered with no list of tickets: ${atlassian.shapeOf(raw)}`);
-  const count = new Map<number, { sprint: JiraSprint; n: number }>();
-  let list = Array.isArray(r.issues) ? r.issues : [];
-  let withField = list.filter((i) => Array.isArray(obj(obj(i).fields)[field])).length;
-  console.log(`[jira] sprint search: ${list.length} ticket(s), ${withField} with the sprint field`);
-  if (list.length && !withField) {
-    // The field guessed (or found) isn't the one: ask for every field and spot the Sprint field by its value.
-    const wide = obj(await o.search(jql, ["*navigable"], 20));
-    const wideList = Array.isArray(wide.issues) ? wide.issues : [];
-    const found = wideList.map((i) => sprintFieldIn(obj(obj(i).fields))).find((f) => f) ?? null;
-    const f0 = obj(obj(wideList[0]).fields);
-    const lists = Object.keys(f0).filter((k) => Array.isArray(f0[k]) && (f0[k] as unknown[]).length);
-    console.log(
-      `[jira] sprint field ${found ? "found by its value in a wider search" : "still not found"}: ${wideList.length} ticket(s), ${Object.keys(f0).length} field(s) each; lists: ${lists.map((k) => `${k} (${atlassian.shapeOf(f0[k])})`).join("; ") || "none"}`,
-    );
-    if (found && found !== field) {
-      sprintFields.set(o.site, found);
-      field = found;
-      const again = obj(await o.search(jql, [field], 100));
-      list = Array.isArray(again.issues) ? again.issues : [];
-      withField = list.filter((i) => Array.isArray(obj(obj(i).fields)[field])).length;
-      console.log(`[jira] sprint search again: ${list.length} ticket(s), ${withField} with the sprint field`);
-    }
-  }
-  for (const i of list) {
-    for (const s of activeSprints(obj(obj(i).fields)[field])) {
-      const had = count.get(s.id);
-      count.set(s.id, { sprint: s, n: (had?.n ?? 0) + 1 });
-    }
-  }
-  return [...count.values()].sort((a, b) => b.n - a.n).map((x) => x.sprint);
-}
-
-/** Your team's active sprint (or `sprintId`, one of the sprints offered) and its tickets. */
-export async function sprint(sprintId?: number): Promise<JiraSprintView> {
-  const o = await ops();
-  const field = await sprintField(o);
-  if (!field) return { sprints: [], sprint: null, issues: [] };
-  let sprints = await sprintsIn(o, field, "assignee = currentUser() AND sprint in openSprints()");
-  console.log(`[jira] sprint view: ${sprints.length} active sprint(s) among your tickets`);
-  if (!sprints.length) {
-    // Nothing of yours in a sprint: the active sprints of the projects you have tickets in.
-    const mine = obj(await o.search("assignee = currentUser() ORDER BY updated DESC", ["project"], 50));
-    const projects = [...new Set((Array.isArray(mine.issues) ? mine.issues : []).flatMap((i) => strOf(obj(obj(obj(i).fields).project).key) ?? []))].slice(0, 10);
-    if (projects.length) sprints = await sprintsIn(o, sprintFields.get(o.site) ?? field, `project in (${projects.map((p) => `"${p}"`).join(", ")}) AND sprint in openSprints()`);
-    console.log(`[jira] sprint view: ${sprints.length} active sprint(s) in your ${projects.length} project(s)`);
-  }
-  const chosen = sprints.find((s) => s.id === sprintId) ?? sprints[0] ?? null;
-  if (!chosen) return { sprints, sprint: null, issues: [] };
-  const out: JiraIssue[] = [];
-  let next: string | undefined;
-  for (let page = 0; page < 3; page++) {
-    const r = obj(await o.search(`sprint = ${chosen.id} ORDER BY Rank ASC`, [...LIST_FIELDS, "assignee"], 100, next));
-    for (const i of Array.isArray(r.issues) ? r.issues : []) {
-      const issue = issueOf(i, o.site);
-      if (!issue) continue;
-      const a = obj(obj(obj(i).fields).assignee);
-      out.push({ ...issue, assignee: strOf(a.displayName) ? { name: strOf(a.displayName)!, me: false } : null });
-    }
-    next = strOf(r.nextPageToken) ?? undefined;
-    if (!next || r.isLast === true) break;
-  }
-  // Which are yours: asked of Jira (currentUser()), so no account id is needed.
-  const minesRaw = obj(await o.search(`sprint = ${chosen.id} AND assignee = currentUser()`, ["summary"], 100));
-  const mineKeys = new Set((Array.isArray(minesRaw.issues) ? minesRaw.issues : []).flatMap((i) => strOf(obj(i).key) ?? []));
-  for (const i of out) if (i.assignee && mineKeys.has(i.key)) i.assignee.me = true;
-  return { sprints, sprint: chosen, issues: out };
 }
 
 /** One ticket, with its description and acceptance criteria as plain text. */

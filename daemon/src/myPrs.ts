@@ -1,6 +1,8 @@
 // The Pull requests page: your pull requests across every repo on GitHub, not only those Kuroko
 // knows. Waiting on your review, yours (open), others' you're involved in, and yours merged this week.
-// One GitHub search (through `gh`), read when the page opens or is refreshed; nothing in the background.
+// Four GitHub searches (through `gh`), side by side, read when the page opens or is refreshed; nothing in
+// the background. Asked as one query, GitHub could give up on it (HTTP 502) in big orgs; separately each is
+// light, one that fails is asked again once, and the others still show.
 
 import { homedir } from "node:os";
 import { gh, ghState } from "./ship.ts";
@@ -15,37 +17,46 @@ const PR_FIELDS = `
   commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
 `;
 
-const QUERY = `
-query($review: String!, $mine: String!, $involved: String!, $merged: String!) {
-  review: search(query: $review, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
-  mine: search(query: $mine, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
-  involved: search(query: $involved, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
-  merged: search(query: $merged, type: ISSUE, first: 30) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
-}`;
+const GROUPS = ["review", "mine", "involved", "merged"] as const;
+type Group = (typeof GROUPS)[number];
+const FIRST: Record<Group, number> = { review: 30, mine: 30, involved: 30, merged: 20 };
+const queryFor = (g: Group) => `query($q: String!) { s: search(query: $q, type: ISSUE, first: ${FIRST[g]}) { nodes { ... on PullRequest { ${PR_FIELDS} } } } }`;
+
+/** GitHub was busy or slow (5xx, a timeout, a dropped connection): worth asking again. */
+const passing = (e: unknown) => /\b50[234]\b|timed? ?out|timeout|ECONNRESET|EOF|something went wrong/i.test(e instanceof Error ? e.message : String(e));
+
+async function searchOnce(g: Group, q: string): Promise<{ nodes?: unknown[] }> {
+  const ask = async () => {
+    const out = await gh(homedir(), "api", "graphql", "-f", `query=${queryFor(g)}`, "-f", `q=${q}`);
+    return (JSON.parse(out) as { data?: { s?: { nodes?: unknown[] } } }).data?.s ?? {};
+  };
+  try {
+    return await ask();
+  } catch (e) {
+    if (!passing(e)) throw e;
+    await new Promise((r) => setTimeout(r, 1500));
+    return ask();
+  }
+}
 
 export async function myPullRequests(): Promise<MyPullRequests> {
   const state = await ghState();
   if (state !== "ready") return { gh: state, prs: [] };
   const since = new Date(Date.now() - MERGED_SHOWN_MS).toISOString().slice(0, 10);
-  const out = await gh(
-    homedir(),
-    "api",
-    "graphql",
-    "-f",
-    `query=${QUERY}`,
-    "-f",
-    "review=is:pr is:open review-requested:@me archived:false sort:updated-desc",
-    "-f",
-    "mine=is:pr is:open author:@me archived:false sort:updated-desc",
-    "-f",
-    "involved=is:pr is:open involves:@me -author:@me archived:false sort:updated-desc",
-    "-f",
-    `merged=is:pr is:merged author:@me merged:>=${since} sort:updated-desc`,
-  );
-  const data = (JSON.parse(out) as { data?: Record<string, { nodes?: unknown[] }> }).data ?? {};
+  const queries: Record<Group, string> = {
+    review: "is:pr is:open review-requested:@me archived:false sort:updated-desc",
+    mine: "is:pr is:open author:@me archived:false sort:updated-desc",
+    involved: "is:pr is:open involves:@me -author:@me archived:false sort:updated-desc",
+    merged: `is:pr is:merged author:@me merged:>=${since} sort:updated-desc`,
+  };
+  const results = await Promise.allSettled(GROUPS.map((g) => searchOnce(g, queries[g])));
+  const data: Record<string, { nodes?: unknown[] }> = {};
+  const missed: Group[] = [];
+  results.forEach((r, i) => (r.status === "fulfilled" ? (data[GROUPS[i]] = r.value) : missed.push(GROUPS[i])));
+  if (missed.length === GROUPS.length) throw (results[0] as PromiseRejectedResult).reason;
   const prs = parseMyPullRequests(data);
-  console.log(`[prs] ${prs.length} pull request(s): ${(["review", "mine", "involved", "merged"] as const).map((g) => `${g} ${prs.filter((p) => p.group === g).length}`).join(", ")}`);
-  return { gh: state, prs };
+  console.log(`[prs] ${prs.length} pull request(s): ${GROUPS.map((g) => `${g} ${prs.filter((p) => p.group === g).length}`).join(", ")}${missed.length ? `; not read: ${missed.join(", ")}` : ""}`);
+  return { gh: state, prs, ...(missed.length ? { missed } : {}) };
 }
 
 type Node = {

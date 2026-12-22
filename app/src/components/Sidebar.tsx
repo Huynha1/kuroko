@@ -584,6 +584,24 @@ export function Sidebar({
         </Tooltip>
       </div>
 
+      {/* Pages: Issues (Jira) and Pull requests (GitHub), as rows under search, out of the footer. */}
+      {(onOpenIssues || onOpenPullRequests) && (
+        <nav className="flex shrink-0 flex-col gap-px border-b px-1.5 py-1.5" aria-label="Pages">
+          {onOpenIssues && (
+            <PageRow icon={<JiraIcon className="size-3.5" />} label="Issues" title="Your Jira tickets" active={!!issuesOpen} onClick={onOpenIssues} />
+          )}
+          {onOpenPullRequests && (
+            <PageRow
+              icon={<GitPullRequest className="size-3.5" />}
+              label="Pull requests"
+              title="Yours on GitHub, and those waiting on your review"
+              active={!!prsOpen}
+              onClick={onOpenPullRequests}
+            />
+          )}
+        </nav>
+      )}
+
       {/* What the project filter shows when it's narrowed to one (or nothing): the
           filter button is icon-only. With several, the group headings already say. */}
       {projectFilter && projectFilter.length <= 1 && (
@@ -866,7 +884,7 @@ export function Sidebar({
       </ScrollArea>
       </div>
 
-      {/* Footer: settings, and the daemon's status, centred in the bar. */}
+      {/* Footer: settings, usage, the gateway, and the daemon's status. */}
       <div className="flex h-[46px] shrink-0 items-center gap-2 border-t pr-3 pl-1.5 text-xs text-muted-foreground">
         <button
           onClick={onOpenSettings}
@@ -884,34 +902,6 @@ export function Sidebar({
         >
           <BarChart3 className="size-4" />
         </button>
-        {/* Jira's tickets assigned to you; before Jira is connected, the page offers to connect it. */}
-        {onOpenIssues && (
-          <button
-            onClick={onOpenIssues}
-            title="Issues: your Jira tickets"
-            aria-label="Issues"
-            className={cn(
-              "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
-              issuesOpen && "bg-sidebar-accent text-foreground",
-            )}
-          >
-            <JiraIcon className="size-4" />
-          </button>
-        )}
-        {/* Your pull requests on GitHub, across repos, and those waiting on your review. */}
-        {onOpenPullRequests && (
-          <button
-            onClick={onOpenPullRequests}
-            title="Pull requests: yours on GitHub, and those waiting on your review"
-            aria-label="Pull requests"
-            className={cn(
-              "flex size-7 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
-              prsOpen && "bg-sidebar-accent text-foreground",
-            )}
-          >
-            <GitPullRequest className="size-4" />
-          </button>
-        )}
         {/* Which gateway Claude Code goes through, and a menu to switch (with gateways set up). */}
         <GatewaySwitcher />
         <span className="flex-1" />
@@ -975,6 +965,24 @@ function SectionHeader({
   );
 }
 
+/** A page in the sidebar's list under search: icon and name, highlighted while it's open. */
+function PageRow({ icon, label, title, active, onClick }: { icon: React.ReactNode; label: string; title: string; active: boolean; onClick: () => void }) {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      aria-current={active ? "page" : undefined}
+      className={cn(
+        "flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground",
+        active && "bg-sidebar-accent font-medium text-foreground",
+      )}
+    >
+      <span className="flex size-4 shrink-0 items-center justify-center">{icon}</span>
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
 function IconButton({ title, onClick, children }: { title: string; onClick: () => void; children: React.ReactNode }) {
   return (
     <button
@@ -1023,7 +1031,7 @@ export function SidebarRail({
       <RailButton title="New project (⌘⌥N)" onClick={onNewProject}>
         <FolderPlus className="size-4" />
       </RailButton>
-      <div className="flex-1" />
+      {(onIssues || onPullRequests) && <div className="my-1 h-px w-6 bg-border" />}
       {onIssues && (
         <RailButton title="Issues: your Jira tickets" onClick={onIssues}>
           <JiraIcon className="size-4" />
@@ -1034,6 +1042,7 @@ export function SidebarRail({
           <GitPullRequest className="size-4" />
         </RailButton>
       )}
+      <div className="flex-1" />
       <RailButton title="Usage" onClick={openUsage}>
         <BarChart3 className="size-4" />
       </RailButton>

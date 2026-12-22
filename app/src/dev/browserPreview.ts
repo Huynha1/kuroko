@@ -433,25 +433,6 @@ const JIRA_ISSUES = [
   jiraIssue("WEB-93", "Add keyboard shortcuts to the order list", "To Do", "todo", "Low", "Story", "Web", 4),
   jiraIssue("PAY-440", "Retry failed refunds overnight", "Selected for Development", "todo", "Medium", "Task", "Payments", 6),
 ];
-// The Sprint view: a made-up team's active sprint (yours and your teammates' tickets).
-const me = { name: "You Preview", me: true };
-const JIRA_SPRINT = {
-  sprints: [
-    { id: 71, name: "Payments Sprint 24", endDate: new Date(Date.now() + 4 * 86_400_000).toISOString(), goal: "Checkout totals are right everywhere, and saved cards ship to 10% of users." },
-    { id: 69, name: "Platform Sprint 12", endDate: new Date(Date.now() + 9 * 86_400_000).toISOString(), goal: null },
-  ],
-  issues: [
-    { ...JIRA_ISSUES[0], assignee: me },
-    { ...JIRA_ISSUES[1], assignee: me },
-    { ...jiraIssue("PAY-433", "Card form loses focus on Safari", "In Progress", "doing", "High", "Bug", "Payments", 0), assignee: { name: "Sam Lee", me: false }, parent: { key: "PAY-420", summary: "Saved payment methods", epic: true, url: `${JIRA_SITE}/browse/PAY-420` } },
-    { ...jiraIssue("PAY-428", "Invoice totals use the cart's rounding", "In Review", "doing", "Medium", "Story", "Payments", 1), assignee: { name: "Priya Nair", me: false }, parent: { key: "PAY-400", summary: "Checkout reliability", epic: true, url: `${JIRA_SITE}/browse/PAY-400` } },
-    { ...jiraIssue("PAY-436", "Feature flag for saved cards", "To Do", "todo", "Medium", "Task", "Payments", 2), assignee: { name: "Sam Lee", me: false }, parent: { key: "PAY-420", summary: "Saved payment methods", epic: true, url: `${JIRA_SITE}/browse/PAY-420` } },
-    { ...jiraIssue("PAY-437", "Load test the refund queue", "To Do", "todo", "Low", "Task", "Payments", 3), assignee: null },
-    { ...JIRA_ISSUES[4], assignee: me },
-    { ...jiraIssue("PAY-425", "Remove the old checkout endpoint", "Done", "done", "Medium", "Task", "Payments", 5), assignee: { name: "Alex Chen", me: false } },
-    { ...jiraIssue("PAY-424", "Show card brand icons", "Done", "done", "Low", "Story", "Payments", 6), assignee: { name: "Priya Nair", me: false }, parent: { key: "PAY-420", summary: "Saved payment methods", epic: true, url: `${JIRA_SITE}/browse/PAY-420` } },
-  ],
-};
 const JIRA_TEXT: Record<string, { description: string; acceptanceCriteria: string | null }> = {
   "PAY-412": {
     description:
@@ -500,13 +481,8 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       return { connected: true, auth: new URLSearchParams(location.search).get("jira") === "token" ? "token" : "atlassian", sites: [{ id: "c1", url: JIRA_SITE, name: "Your team" }, { id: "c2", url: "https://other-team.example.net", name: "Other team" }], site: JIRA_SITE, email: "you@example.com", tokenLast4: "x7Qa", savedAt: new Date(Date.now() - 3 * 86_400_000).toISOString(), refused: new URLSearchParams(location.search).get("jira") === "refused", moves: jiraMoves };
     case "jira.issues":
       return JIRA_ISSUES;
-    case "jira.sprint": {
-      if (new URLSearchParams(location.search).get("sprint") === "none") return { sprints: [], sprint: null, issues: [] };
-      const id = typeof p.sprintId === "number" ? p.sprintId : 71;
-      return { ...JIRA_SPRINT, sprint: JIRA_SPRINT.sprints.find((x) => x.id === id) ?? JIRA_SPRINT.sprints[0] };
-    }
     case "jira.issue": {
-      const i = JIRA_SPRINT.issues.find((x) => x.key === p.key) ?? JIRA_ISSUES.find((x) => x.key === p.key);
+      const i = JIRA_ISSUES.find((x) => x.key === p.key);
       if (!i) throw new Error("Jira couldn't find that ticket.");
       return { ...i, ...(JIRA_TEXT[i.key] ?? { description: "", acceptanceCriteria: null }), comments: [...(JIRA_COMMENTS[i.key] ?? [])] };
     }

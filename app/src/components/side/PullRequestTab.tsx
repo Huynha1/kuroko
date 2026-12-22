@@ -2,6 +2,8 @@ import { useCallback, useEffect, useState } from "react";
 import {
   ArrowUpRight,
   Check,
+  ChevronDown,
+  ChevronRight,
   CircleDashed,
   CircleDot,
   GitMerge,
@@ -352,43 +354,71 @@ const CHECK_ICON: Record<TaskPrCheck["state"], { icon: typeof Check; className: 
   skipped: { icon: CircleDashed, className: "text-muted-foreground" },
 };
 
+/** Whether the Checks list was left open (kept while the app runs). */
+let checksOpen = false;
+
+/**
+ * Checks, folded to one line by default (counts, and any failing ones under it). Opened, the whole
+ * list (failing first) sits in a box of its own height that scrolls, so a long list doesn't push the
+ * rest of the pull request down.
+ */
 function Checks({ checks, failed, busy, onRerun, live }: { checks: TaskPrCheck[]; failed: number; busy: boolean; onRerun: () => void; live: boolean }) {
+  const [open, setOpenState] = useState(checksOpen);
   if (!checks.length) return null;
+  const setOpen = (v: boolean) => {
+    checksOpen = v;
+    setOpenState(v);
+  };
   const order = { fail: 0, pending: 1, pass: 2, skipped: 3 };
   const sorted = [...checks].sort((a, b) => order[a.state] - order[b.state]);
   const passed = checks.filter((c) => c.state === "pass").length;
+  const pending = checks.filter((c) => c.state === "pending").length;
+  const shown = open ? sorted : sorted.filter((c) => c.state === "fail");
+  const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <section className="mt-6">
       <div className="mb-2 flex items-center gap-2">
-        <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Checks</h3>
-        <span className="text-xs text-muted-foreground">
-          {passed}/{checks.length} passing{failed ? ` · ${failed} failing` : ""}
-        </span>
+        <button
+          onClick={() => setOpen(!open)}
+          aria-expanded={open}
+          className="flex min-w-0 items-center gap-1.5 rounded text-left hover:text-foreground"
+          title={open ? "Fold the checks" : "Show every check"}
+        >
+          <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
+          <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Checks</h3>
+          <span className="truncate text-xs text-muted-foreground">
+            {passed}/{checks.length} passing
+            {failed ? <span className="text-red-400"> · {failed} failing</span> : null}
+            {pending ? <span className="text-amber-400"> · {pending} running</span> : null}
+          </span>
+        </button>
         {live && failed > 0 && (
           <Button size="sm" variant="ghost" className="ml-auto h-6 px-2 text-xs" onClick={onRerun} disabled={busy}>
             {busy ? <Loader2 className="size-3 animate-spin" /> : <RotateCcw className="size-3" />} Re-run failed
           </Button>
         )}
       </div>
-      <ul className="rounded-md border">
-        {sorted.map((c, i) => {
-          const s = CHECK_ICON[c.state];
-          return (
-            <li key={`${c.name}:${i}`} className={cn("flex items-center gap-2 px-3 py-1.5 text-xs", i > 0 && "border-t")}>
-              <s.icon className={cn("size-3.5 shrink-0", s.className)} />
-              <span className="min-w-0 flex-1 truncate">
-                {c.workflow && <span className="text-muted-foreground">{c.workflow} / </span>}
-                {c.name}
-              </span>
-              {c.url && (
-                <button onClick={() => openExternally(c.url!)} className="shrink-0 text-muted-foreground hover:text-foreground" title={c.state === "fail" ? "Open its log" : "Open"}>
-                  {c.state === "fail" ? "Log" : <ArrowUpRight className="size-3.5" />}
-                </button>
-              )}
-            </li>
-          );
-        })}
-      </ul>
+      {shown.length > 0 && (
+        <ul className={cn("rounded-md border", open && "max-h-72 overflow-y-auto overscroll-contain")}>
+          {shown.map((c, i) => {
+            const s = CHECK_ICON[c.state];
+            return (
+              <li key={`${c.name}:${i}`} className={cn("flex items-center gap-2 px-3 py-1.5 text-xs", i > 0 && "border-t")}>
+                <s.icon className={cn("size-3.5 shrink-0", s.className)} />
+                <span className="min-w-0 flex-1 truncate" title={c.workflow ? `${c.workflow} / ${c.name}` : c.name}>
+                  {c.workflow && <span className="text-muted-foreground">{c.workflow} / </span>}
+                  {c.name}
+                </span>
+                {c.url && (
+                  <button onClick={() => openExternally(c.url!)} className="shrink-0 text-muted-foreground hover:text-foreground" title={c.state === "fail" ? "Open its log" : "Open"}>
+                    {c.state === "fail" ? "Log" : <ArrowUpRight className="size-3.5" />}
+                  </button>
+                )}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </section>
   );
 }
