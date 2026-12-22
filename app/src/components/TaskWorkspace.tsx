@@ -542,11 +542,14 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
-    const stop = () => document.documentElement.classList.remove("no-select");
+    const stop = () => document.documentElement.classList.remove("no-select", "resizing-panes");
     const onDown = (e: PointerEvent) => {
-      // Tab drags and split resizes: either can pass over a browser tab's page.
-      if (e.button !== 0 || !(e.target as Element | null)?.closest?.("[data-tabset-header], [data-separator]")) return;
+      // Tab drags and split resizes: either can pass over a browser tab's page. A resize leaves
+      // the pages showing, so they follow the new width live (BrowserView).
+      const grabbed = e.button === 0 ? (e.target as Element | null)?.closest?.("[data-tabset-header], [data-separator]") : null;
+      if (!grabbed) return;
       document.documentElement.classList.add("no-select");
+      if (grabbed.hasAttribute("data-separator")) document.documentElement.classList.add("resizing-panes");
       window.getSelection()?.removeAllRanges();
       window.addEventListener("pointerup", stop, { once: true });
       window.addEventListener("pointercancel", stop, { once: true });

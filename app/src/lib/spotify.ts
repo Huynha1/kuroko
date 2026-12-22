@@ -19,14 +19,16 @@ export interface SpotifySettings {
   enabled: boolean;
   /** The player shows no cover art. */
   hideArt: boolean;
+  /** The next song shows as this one ends. */
+  upNext: boolean;
 }
 const SETTINGS_KEY = "kuroko.spotify";
 let settings: SpotifySettings = (() => {
   try {
     const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<SpotifySettings>;
-    return { enabled: v.enabled !== false, hideArt: v.hideArt === true };
+    return { enabled: v.enabled !== false, hideArt: v.hideArt === true, upNext: v.upNext !== false };
   } catch {
-    return { enabled: true, hideArt: false };
+    return { enabled: true, hideArt: false, upNext: true };
   }
 })();
 const settingsListeners = new Set<() => void>();
@@ -68,7 +70,12 @@ export interface NowPlaying {
   position: number;
   duration: number;
   at: number;
+  /** The song after this one, when Spotify's page says. */
+  next: { title: string; artist: string } | null;
 }
+
+/** "Up next" shows for a song's last this many seconds. */
+export const UP_NEXT_SECONDS = 15;
 
 let now: NowPlaying | null = null;
 /** The Spotify page's native view (for the buttons). */
@@ -107,6 +114,7 @@ function startListening() {
         position: Number(d.position) || 0,
         duration: Number(d.duration) || 0,
         at: Date.now(),
+        next: d.next?.title ? { title: String(d.next.title), artist: String(d.next.artist ?? "") } : null,
       };
       notify();
     } catch {

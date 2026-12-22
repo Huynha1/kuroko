@@ -481,7 +481,7 @@ const PREVIEW_CHECKS = [
 // ?spotify: something playing, so the sidebar's player shows (no real Spotify in the preview).
 if (new URLSearchParams(location.search).has("spotify")) {
   void import("@/lib/spotify").then((m) =>
-    m.previewNowPlaying({ title: "Night Drive (Extended Mix)", artist: "Preview Artist", album: "Late Hours", art: "", playing: true, position: 42, duration: 214 }),
+    m.previewNowPlaying({ title: "Night Drive (Extended Mix)", artist: "Preview Artist", album: "Late Hours", art: "", playing: true, position: 42, duration: 214, next: { title: "City Lights", artist: "Another Artist" } }),
   );
 }
 

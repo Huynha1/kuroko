@@ -9,6 +9,28 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.63 (2026-12-22)
+
+- **Spotify player reacts at once.** Playing or pausing with the keyboard's media keys, Control Centre or Spotify itself shows in the sidebar straight away, not up to a second later.
+
+- **Spotify player grows and shrinks smoothly.** Expanding or collapsing it animates the cover and the player's height.
+
+- **Spotify fits its panel.** Spotify's page won't lay itself out narrower than 800 px, so in a side panel its right side was cut off and resizing seemed to do nothing. It now zooms out until all of it fits, and follows as you resize.
+
+- **Larger text in the Spotify player.** The track, artist and times are each a step bigger.
+
+- **Browser pages resize live.** Dragging a divider next to a browser page now re-lays out the page as you go, instead of stretching a picture of it until you let go.
+
+- **Up next in the Spotify player.** For a song's last 15 seconds, the player shows the next song in place of the artist. Settings → Spotify turns it off.
+
+- **Hide the cover art hides it completely.** The Spotify player no longer puts a Spotify logo where the cover was.
+
+- **Simpler Spotify tab.** Its address is shown but locked, and the phone view, favourite and open-in-browser buttons are gone. Back, forward and reload stay.
+
+- **Lighter play button.** The Spotify player's play / pause is no longer a solid white disc: a plain icon in the small player, and see-through dark glass over the cover.
+
+- **Spotify player shows the right time.** On tracks with a looping background video, the sidebar player could time the video (a few seconds, over and over) instead of the song. It now uses the time in Spotify's own player bar, and play / pause goes by the song itself, so it no longer shows Play while music is playing.
+
 ## v0.1.62 (2026-12-22)
 
 - **Epic, reporter and acceptance criteria with Atlassian sign-in.** Signed in with Atlassian, Jira sends a ticket's custom fields as one bundle, by name. Kuroko now looks there for the epic ("Epic Link" or "Parent"), the reporter and the acceptance criteria when the usual fields are missing. daemon.log lists the bundle's field names (names only).

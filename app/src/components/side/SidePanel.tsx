@@ -195,8 +195,8 @@ export function SidePanel({
     e.preventDefault();
     const box = content.current?.getBoundingClientRect();
     if (!box) return;
-    // As every drag here: pages (native views) step aside meanwhile, so the pointer stays with the app.
-    document.documentElement.classList.add("no-select");
+    // No selecting text meanwhile; pages stay and follow the new size (BrowserView).
+    document.documentElement.classList.add("no-select", "resizing-panes");
     const move = (ev: PointerEvent) => {
       const pct = split.dir === "down" ? ((ev.clientY - box.top) / box.height) * 100 : ((ev.clientX - box.left) / box.width) * 100;
       setSplitSize(task.id, Math.min(80, Math.max(20, pct)));
@@ -205,7 +205,7 @@ export function SidePanel({
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
       window.removeEventListener("pointercancel", up);
-      document.documentElement.classList.remove("no-select");
+      document.documentElement.classList.remove("no-select", "resizing-panes");
     };
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);

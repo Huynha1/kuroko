@@ -196,39 +196,138 @@ const SPOTIFY_SCRIPT: &str = r#"
   const ms = navigator.mediaSession;
   const handlers = {};
   let pos = null;
+  /** What a media key just asked for, believed until Spotify has had time to do it. */
+  let meant = { playing: false, until: 0 };
+  // Something changed: report now, not at the next look (once a second, and a hidden page's
+  // timers are slowed). After whatever's running, so the page has taken the change in.
+  let due = false;
+  const soon = () => { if (due) return; due = true; Promise.resolve().then(() => { due = false; report(); }); };
   if (ms) {
     const realSet = ms.setActionHandler.bind(ms);
-    ms.setActionHandler = (action, h) => { handlers[action] = h; return realSet(action, h); };
+    ms.setActionHandler = (action, h) => {
+      handlers[action] = h;
+      // A media key (or Control Centre): the app is told at once, before Spotify has acted on it.
+      const told = h && (action === "play" || action === "pause") ? (d) => { meant = { playing: action === "play", until: Date.now() + 900 }; soon(); return h(d); } : h;
+      return realSet(action, told);
+    };
     if (ms.setPositionState) {
       const realPos = ms.setPositionState.bind(ms);
       ms.setPositionState = (s) => { pos = s ? { duration: s.duration, position: s.position, rate: s.playbackRate || 1, at: Date.now() } : null; return realPos(s); };
     }
   }
-  const media = () => [...document.querySelectorAll("audio, video")];
+  // The song's own player: often not attached to the page, so noted as it starts. Never a looping
+  // or muted clip (Canvas, the few-second video behind some tracks).
+  const started = new Set();
+  const realPlay = HTMLMediaElement.prototype.play;
+  HTMLMediaElement.prototype.play = function (...args) {
+    if (!started.has(this)) {
+      started.add(this);
+      for (const e of ["playing", "pause", "seeked"]) this.addEventListener(e, soon);
+    }
+    return realPlay.apply(this, args);
+  };
+  const media = () => [...new Set([...started, ...document.querySelectorAll("audio, video")])].filter((m) => !m.loop && !m.muted);
+  // The times in Spotify's player bar ("1:07", "1:02:03"; "-2:34" is time left), in seconds.
+  const clockOf = (id) => {
+    const el = document.querySelector('[data-testid="' + id + '"]');
+    const m = /^([-\u2212])?((?:\d+:)?\d{1,2}:\d{2})$/.exec(el ? el.textContent.trim() : "");
+    return m ? { left: !!m[1], s: m[2].split(":").reduce((t, x) => t * 60 + Number(x), 0) } : null;
+  };
+  // Spotify's own player, as its buttons get it (from the page's registry, up the React tree from
+  // the play button): read for what's paused and what's queued, nothing else. Null when it isn't
+  // where it was (Spotify changed its page): the rest here does without.
+  let player = null, looked = 0;
+  const spotify = () => {
+    if (player || Date.now() - looked < 3000) return player;
+    looked = Date.now();
+    try {
+      const el = document.querySelector('[data-testid="control-button-playpause"]');
+      const key = el && Object.keys(el).find((k) => k.startsWith("__reactFiber$"));
+      for (let f = key && el[key]; f && !player; f = f.return) {
+        const v = f.memoizedProps && f.memoizedProps.value;
+        if (!v || typeof v.resolve !== "function") continue;
+        try {
+          const p = v.resolve(Symbol.for("PlayerAPI"));
+          if (p && typeof p.getState === "function" && typeof p.getQueue === "function") {
+            player = p;
+            try { p.getEvents().addListener("update", soon); } catch (_) {}
+          }
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return player;
+  };
+  const stateOf = () => { try { return (spotify() && player.getState()) || null; } catch (_) { return null; } };
+  // The next song: one you queued, else the next in the playlist. None while a song repeats.
+  const upNext = () => {
+    try {
+      const st = stateOf();
+      if (!st || st.repeat === 2) return null;
+      const q = player.getQueue() || {};
+      const n = (q.queued || [])[0] || (q.nextUp || [])[0];
+      if (!n || !n.name || n.type === "ad") return null;
+      return { title: n.name, artist: (n.artists || []).map((a) => a.name).filter(Boolean).join(", ") };
+    } catch (_) { return null; }
+  };
+  // Playing, by Spotify's player; else by the song's own audio: the state the page reports can stay "none" or "paused" while
+  // it plays. No audio found: by its clock moving (a hidden page's may not: then as it was).
+  let tock = { s: -1, moved: 0 }, was = false;
+  const isPlaying = () => {
+    if (Date.now() < meant.until) return (was = meant.playing);
+    const st = stateOf();
+    if (st && st.item && typeof st.isPaused === "boolean") return (was = !st.isPaused);
+    const p = clockOf("playback-position");
+    if (p && p.s !== tock.s) tock = { s: p.s, moved: tock.s >= 0 && p.s > tock.s && p.s - tock.s <= 3 ? Date.now() : 0 };
+    const real = media();
+    if (ms && ms.playbackState === "playing") was = true;
+    else if (real.length) was = real.some((m) => !m.paused);
+    else if (tock.moved && Date.now() - tock.moved < 2500) was = true;
+    else if (!document.hidden) was = false;
+    return was;
+  };
+  // A hidden page may stop redrawing its clock: the time moves on from when it last changed.
+  let shown = { s: -1, title: "", at: 0 };
+  const times = (playing, title) => {
+    const p = clockOf("playback-position"), d = clockOf("playback-duration");
+    if (p && d) {
+      if (p.s !== shown.s || title !== shown.title || !playing) shown = { s: p.s, title, at: Date.now() };
+      const duration = d.left ? p.s + d.s : d.s;
+      return { duration, position: Math.min(duration, p.s + (playing ? (Date.now() - shown.at) / 1000 : 0)) };
+    }
+    if (pos) return { duration: pos.duration, position: pos.position + (playing ? ((Date.now() - pos.at) / 1000) * pos.rate : 0) };
+    const el = media().find((x) => x.duration > 0 && !x.paused) || media().find((x) => x.duration > 0);
+    return el ? { duration: el.duration, position: el.currentTime } : { duration: 0, position: 0 };
+  };
   const button = (id) => document.querySelector('[data-testid="' + id + '"]');
   window.__aoMedia = (action) => {
-    const h = handlers[action === "toggle" ? (media().some((m) => !m.paused) ? "pause" : "play") : action];
+    meant.until = 0;
+    // What it came to is reported shortly after, changed or not: the app showed its guess at once.
+    setTimeout(() => { last = ""; report(); }, 600);
+    // Spotify's own button switches whichever way is right.
+    if (action === "toggle" && button("control-button-playpause")) return button("control-button-playpause").click();
+    const h = handlers[action === "toggle" ? (isPlaying() ? "pause" : "play") : action];
     if (h) { try { h({ action }); return; } catch (_) {} }
     const b = { toggle: "control-button-playpause", play: "control-button-playpause", pause: "control-button-playpause", nexttrack: "control-button-skip-forward", previoustrack: "control-button-skip-back" }[action];
     const el = b && button(b);
     if (el) el.click();
   };
-  let last = "", lastAt = 0;
+  let last = "", lastAt = 0, lastPos = 0;
   const report = () => {
     const m = ms && ms.metadata;
-    const playing = (ms && ms.playbackState === "playing") || media().some((x) => !x.paused);
-    const el = media().find((x) => x.duration > 0);
-    let duration = pos ? pos.duration : el ? el.duration : 0;
-    let position = pos ? pos.position + (playing ? ((Date.now() - pos.at) / 1000) * pos.rate : 0) : el ? el.currentTime : 0;
+    const playing = isPlaying();
+    let { duration, position } = times(playing, m ? m.title : "");
     if (!Number.isFinite(duration)) duration = 0;
     if (!Number.isFinite(position)) position = 0;
     const art = m && m.artwork && m.artwork.length ? m.artwork[m.artwork.length - 1].src : "";
-    const now = { title: m ? m.title : "", artist: m ? m.artist : "", album: m ? m.album : "", art, playing };
-    const key = JSON.stringify(now);
-    // A change at once; while playing, the position every 5 s (the app moves it on in between).
-    if (key === last && !(playing && Date.now() - lastAt > 5000)) return;
+    const now = { title: m ? m.title : "", artist: m ? m.artist : "", album: m ? m.album : "", art, playing, next: upNext() };
+    const key = JSON.stringify([now, Math.round(duration)]);
+    // A change or a skip within the track at once; while playing, the position every 5 s (the app
+    // moves it on in between).
+    const expected = lastPos + (playing ? (Date.now() - lastAt) / 1000 : 0);
+    if (key === last && Math.abs(position - expected) < 2 && !(playing && Date.now() - lastAt > 5000)) return;
     last = key;
     lastAt = Date.now();
+    lastPos = position;
     send("media?d=" + encodeURIComponent(JSON.stringify({ ...now, position, duration })));
   };
   setInterval(report, 1000);

@@ -4,7 +4,7 @@ import { createPortal } from "react-dom";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, Link2, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Clock, ExternalLink, Globe, Link2, Lock, RotateCcwSquare, RotateCw, Search, Smartphone, Star, X } from "lucide-react";
 import { bare, inlineCompletion, localSuggestions, recordTitle, recordVisit, type Suggestion } from "@/lib/browserHistory";
 import { daemon } from "@/lib/daemon";
 import { perfLog } from "@/lib/perfLog";
@@ -122,7 +122,7 @@ if (typeof window !== "undefined") {
       if (!buttonsDown && document.documentElement.classList.contains("no-select")) {
         perfLog("[browser] a drag's release was missed: ended it, so browser pages show again");
         window.dispatchEvent(new PointerEvent("pointerup", { clientX: e.clientX, clientY: e.clientY, bubbles: true }));
-        document.documentElement.classList.remove("no-select");
+        document.documentElement.classList.remove("no-select", "resizing-panes");
       }
     },
     true,
@@ -266,7 +266,7 @@ export function BrowserView({
   }, []);
 
   // Phone view: the page in a phone-sized frame, as an iPhone (see browser.rs). Kept per tab.
-  const [device, setDeviceState] = useState<Device | null>(() => loadDevice(browserId));
+  const [device, setDeviceState] = useState<Device | null>(() => (spotify ? null : loadDevice(browserId))); // Spotify: no phone view (nor its button)
   const setDevice = (d: Device | null) => {
     setDeviceState(d);
     saveDevice(browserId, d);
@@ -329,7 +329,10 @@ export function BrowserView({
   const hasPage = target !== "";
 
   // The page's zoom: the tab's own (⌘+ / ⌘−), times phone view's fit.
-  const pageZoom = zoom * (device ? scale : 1);
+  // Spotify's page won't go narrower than 800 px or shorter than 600 (it cuts off the rest), so in
+  // less room it's zoomed out until all of it fits, following the panel's size.
+  const spotifyFit = spotify && area.w && area.h ? Math.max(0.3, Math.floor(Math.min(1, area.w / SPOTIFY_MIN.w, area.h / SPOTIFY_MIN.h) * 100) / 100) : 1;
+  const pageZoom = spotifyFit < 1 ? Math.min(zoom, spotifyFit) : zoom * (device ? scale : 1);
   const zoomRef = useRef(pageZoom);
   zoomRef.current = pageZoom;
   useEffect(() => {
@@ -440,6 +443,8 @@ export function BrowserView({
     let lastId = "";
     let coveredSince = 0;
     let coverLogged = false;
+    /** A move or resize of the page is on its way. */
+    let placing = false;
     const tick = () => {
       raf = requestAnimationFrame(tick);
       const el = slotRef.current;
@@ -460,7 +465,11 @@ export function BrowserView({
         live.current.target !== "";
       // Something of the app's over it (a dialog, a menu) or a drag under way: the page is
       // hidden (it would sit above them), and a still of it shows in its place.
-      const dragging = buttonsDown && document.documentElement.classList.contains("no-select");
+      // Not while resizing panes: the page stays and is laid out afresh as its width changes (a
+      // still would stretch). The drag isn't lost over it: macOS keeps sending a drag's moves and
+      // its release to the view it began in.
+      const root = document.documentElement.classList;
+      const dragging = buttonsDown && root.contains("no-select") && !root.contains("resizing-panes");
       const over = shown && !dragging ? overlayOver(r) : null;
       const covered = shown && (dragging || !!over);
       const visible = shown && !covered;
@@ -477,13 +486,20 @@ export function BrowserView({
       }
       if (visible) {
         const bounds = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
-        const place = (check = false) =>
+        const place = (check = false) => {
+          placing = true;
           void invoke<boolean>("browser_set_bounds", { id: instance.current, x: r.left, y: r.top, width: r.width, height: r.height, viewportHeight: window.innerHeight }).then((moved) => {
             // Its bounds hadn't changed here, yet the page wasn't over its slot: something on
             // the native side moved it (it's put back now). Logged, to find out what.
             if (check && moved) console.warn("[browser] the page had moved off its slot; put back", bounds);
-          });
-        if (bounds !== lastBounds) {
+          })
+          .catch(() => {})
+          .finally(() => (placing = false));
+        };
+        // One at a time: resizing, a slow page gets the latest size next, not every one between.
+        if (placing) {
+          // Looked at again next frame.
+        } else if (bounds !== lastBounds) {
           lastBounds = bounds;
           changedAt = performance.now();
           settled = false;
@@ -666,6 +682,16 @@ export function BrowserView({
         <NavButton title="Reload (⌘R)" disabled={!hasPage} onClick={() => history("reload")}>
           <RotateCw className={cn("size-3.5", loading && "animate-spin text-sky-400")} />
         </NavButton>
+        {spotify ? (
+          // Spotify's tab stays on Spotify: its address is shown, not typed in.
+          <div
+            title={pageUrl}
+            className="flex h-7 min-w-0 flex-1 cursor-default items-center gap-1.5 rounded-md bg-muted/40 px-2.5 text-xs text-muted-foreground select-none"
+          >
+            <Lock className="size-3 shrink-0" />
+            <span className="truncate">{bare(pageUrl)}</span>
+          </div>
+        ) : (
         <form
           className="relative min-w-0 flex-1"
           onSubmit={(e) => {
@@ -748,6 +774,10 @@ export function BrowserView({
             </ul>
           )}
         </form>
+        )}
+        {/* Not for Spotify: phone view, favourites and your own browser have no use there. */}
+        {!spotify && (
+          <>
         <NavButton
           title={device ? "Leave phone view" : "Phone view: the page as on a phone (an iPhone's size and browser; the mouse acts as a finger)"}
           disabled={!hasPage}
@@ -765,6 +795,8 @@ export function BrowserView({
         <NavButton title="Open in your browser" disabled={!hasPage} onClick={() => void openUrl(pageUrl).catch(() => window.open(pageUrl, "_blank"))}>
           <ExternalLink className="size-3.5" />
         </NavButton>
+          </>
+        )}
       </div>
 
       {/* Phone view's controls: the device, its size (type it, or drag the frame's edges), rotate. */}
@@ -955,6 +987,8 @@ const DEVICES: Device[] = [
 ];
 /** Room around the phone frame, and the resize handles' thickness. */
 const FRAME_PAD = 16;
+/** The least room Spotify's page lays itself out for. */
+const SPOTIFY_MIN = { w: 800, h: 600 };
 const HANDLE = 14;
 const clamp = (n: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, n));
 const DEVICE_KEY = (id: string) => `kuroko.browserDevice.${id}`;

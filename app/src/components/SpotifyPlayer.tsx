@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Maximize2, Minimize2, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
 import { SpotifyIcon } from "@/components/SpotifyIcon";
 import { stopSpotify } from "@/lib/sidePanel";
-import { clock, positionOf, setSpotifySettings, spotifyControl, useNowPlaying, useSpotifySettings, type NowPlaying } from "@/lib/spotify";
+import { UP_NEXT_SECONDS, clock, positionOf, setSpotifySettings, spotifyControl, useNowPlaying, useSpotifySettings, type NowPlaying } from "@/lib/spotify";
 import { cn } from "@/lib/utils";
 
 const EXPANDED_KEY = "kuroko.spotify.expanded";
@@ -23,7 +23,32 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
       return false;
     }
   });
+  // Growing and shrinking: the cover goes from its old size to the new one, the player's height
+  // with it, and the words fade in. Measured before the change, played after it.
+  const root = useRef<HTMLDivElement>(null);
+  const cover = useRef<HTMLImageElement>(null);
+  const from = useRef<{ height: number; cover: { x: number; y: number; w: number } } | null>(null);
+  const measure = () => {
+    if (!root.current || !cover.current) return null;
+    const r = root.current.getBoundingClientRect();
+    const c = cover.current.getBoundingClientRect();
+    return { height: r.height, cover: { x: c.left - r.left, y: c.top - r.top, w: c.width } };
+  };
+  useLayoutEffect(() => {
+    const was = from.current;
+    from.current = null;
+    const is = was && measure();
+    if (!was || !is || !is.cover.w || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const how = { duration: 280, easing: "cubic-bezier(0.22, 1, 0.36, 1)" };
+    root.current!.animate([{ height: `${was.height}px`, overflow: "hidden" }, { height: `${is.height}px`, overflow: "hidden" }], how);
+    cover.current!.animate(
+      [{ transformOrigin: "0 0", transform: `translate(${was.cover.x - is.cover.x}px, ${was.cover.y - is.cover.y}px) scale(${was.cover.w / is.cover.w})` }, { transformOrigin: "0 0", transform: "none" }],
+      how,
+    );
+    root.current!.querySelectorAll("[data-words]").forEach((el) => el.animate([{ opacity: 0 }, { opacity: 0, offset: 0.35 }, { opacity: 1 }], { ...how, easing: "ease-out" }));
+  }, [expanded]);
   const setExpanded = (v: boolean) => {
+    from.current = measure();
     setExpandedState(v);
     try {
       localStorage.setItem(EXPANDED_KEY, v ? "1" : "0");
@@ -46,10 +71,10 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
     stopSpotify();
   };
   return (
-    <div className="shrink-0 border-t px-2 pt-2 pb-1.5 duration-200 animate-in fade-in-0">
+    <div ref={root} className="shrink-0 border-t px-2 pt-2 pb-1.5 duration-200 animate-in fade-in-0">
       {big ? (
         <div className="group/art relative cursor-pointer overflow-hidden rounded-lg" onClick={onOpen} title="Open Spotify in this task's side panel">
-          <img src={art} alt="" draggable={false} className="aspect-square w-full object-cover" />
+          <img ref={cover} src={art} alt="" draggable={false} className="aspect-square w-full rounded-lg object-cover" />
           {/* On hover: the buttons over the cover. */}
           <div className="absolute inset-0 flex flex-col justify-between bg-black/45 p-1.5 opacity-0 transition-opacity duration-150 group-hover/art:opacity-100">
             <div className="flex justify-end gap-0.5">
@@ -67,40 +92,40 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
       ) : (
         <div className="group/player flex cursor-pointer items-center gap-2" onClick={onOpen} title="Open Spotify in this task's side panel">
           {art ? (
-            <img src={art} alt="" draggable={false} className="size-10 shrink-0 rounded object-cover" />
-          ) : (
+            <img ref={cover} src={art} alt="" draggable={false} className="relative z-10 size-10 shrink-0 rounded object-cover" />
+          ) : settings.hideArt ? null : (
+            // A track with no cover of its own (hidden in Settings: nothing at all).
             <span className="flex size-10 shrink-0 items-center justify-center rounded bg-muted">
               <SpotifyIcon className="size-5" />
             </span>
           )}
-          <div className="min-w-0 flex-1">
-            <div className="truncate text-xs font-medium" title={now.title}>
-              {now.title}
+          <div data-words className="min-w-0 flex-1">
+            <div className="flex items-center gap-1">
+              <div className="min-w-0 flex-1 truncate text-sm font-medium" title={now.title}>
+                {now.title}
+              </div>
+              {/* On the title's line only: the one below (artist, or what's next) gets the full width. */}
+              <div className="-my-1 flex shrink-0 items-center opacity-60 transition-opacity group-hover/player:opacity-100">
+                {art && (
+                  <Small title="Make it big: the cover fills the sidebar" onClick={() => setExpanded(true)}>
+                    <Maximize2 className="size-3" />
+                  </Small>
+                )}
+                <Small title="Stop and close Spotify" onClick={stop}>
+                  <X className="size-3.5" />
+                </Small>
+              </div>
             </div>
-            <div className="truncate text-[11px] text-muted-foreground" title={now.artist}>
-              {now.artist}
-            </div>
-          </div>
-          <div className="flex shrink-0 items-center gap-0.5 self-start opacity-60 transition-opacity group-hover/player:opacity-100">
-            {art && (
-              <Small title="Make it big: the cover fills the sidebar" onClick={() => setExpanded(true)}>
-                <Maximize2 className="size-3" />
-              </Small>
-            )}
-            <Small title="Stop and close Spotify" onClick={stop}>
-              <X className="size-3.5" />
-            </Small>
+            <Byline now={now} upNext={settings.upNext} />
           </div>
         </div>
       )}
       {big && (
-        <div className="mt-1.5 min-w-0 cursor-pointer px-0.5" onClick={onOpen}>
-          <div className="truncate text-xs font-medium" title={now.title}>
+        <div data-words className="mt-1.5 min-w-0 cursor-pointer px-0.5" onClick={onOpen}>
+          <div className="truncate text-sm font-medium" title={now.title}>
             {now.title}
           </div>
-          <div className="truncate text-[11px] text-muted-foreground" title={now.artist}>
-            {now.artist}
-          </div>
+          <Byline now={now} upNext={settings.upNext} />
         </div>
       )}
       <Progress now={now} />
@@ -109,16 +134,35 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+/** Under the track's name: its artist, and as it ends, what's next (in the same place, so nothing moves). */
+function Byline({ now, upNext }: { now: NowPlaying; upNext: boolean }) {
+  // Not on something shorter than a minute, where it'd show for much of it.
+  const ending = upNext && !!now.next && now.duration >= 60 && now.duration - positionOf(now) <= UP_NEXT_SECONDS;
+  const next = now.next ? [now.next.title, now.next.artist].filter(Boolean).join(" · ") : "";
+  return (
+    <div key={ending ? "next" : "artist"} className="truncate text-xs text-muted-foreground duration-500 animate-in fade-in-0" title={ending ? `Up next: ${next}` : now.artist}>
+      {ending ? (
+        <>
+          <span className="font-medium text-[#1DB954]">Up next</span> {next}
+        </>
+      ) : (
+        now.artist
+      )}
+    </div>
+  );
+}
+
 function Progress({ now }: { now: NowPlaying }) {
   const at = positionOf(now);
   const pct = now.duration > 0 ? (at / now.duration) * 100 : 0;
   return (
-    <div className="mt-1.5 flex items-center gap-1.5 px-0.5 text-[10px] text-muted-foreground tabular-nums">
-      <span className="w-7 text-right">{clock(at)}</span>
+    <div data-words className="mt-1.5 flex items-center gap-1.5 px-0.5 text-[11px] text-muted-foreground tabular-nums">
+      <span className="min-w-7">{clock(at)}</span>
       <div className="h-1 min-w-0 flex-1 overflow-hidden rounded-full bg-muted">
-        <div className="h-full rounded-full bg-[#1DB954] transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
+        {/* A new track starts its bar afresh, rather than sliding back from the last one's end. */}
+        <div key={`${now.title}:${now.artist}`} className="h-full rounded-full bg-[#1DB954] transition-[width] duration-1000 ease-linear" style={{ width: `${pct}%` }} />
       </div>
-      <span className="w-7">{now.duration > 0 ? clock(now.duration) : "–:––"}</span>
+      <span className="min-w-7 text-right">{now.duration > 0 ? clock(now.duration) : "–:––"}</span>
     </div>
   );
 }
@@ -130,16 +174,16 @@ function Controls({ now, large = false }: { now: NowPlaying; large?: boolean }) 
     spotifyControl(action);
   };
   return (
-    <div className={cn("flex items-center justify-center", large ? "gap-4" : "mt-1 gap-3")}>
+    <div data-words={large ? undefined : ""} className={cn("flex items-center justify-center", large ? "gap-4" : "mt-1 gap-3")}>
       <button onClick={go("previoustrack")} title="Previous" className={cn("rounded-full p-1 transition-colors", large ? "text-white hover:bg-white/15" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
         <SkipBack className={cn(icon, "fill-current")} />
       </button>
       <button
         onClick={go("toggle")}
         title={now.playing ? "Pause" : "Play"}
-        className={cn("flex items-center justify-center rounded-full transition-transform active:scale-90", large ? "size-11 bg-white text-black hover:scale-105" : "size-7 bg-foreground text-background hover:scale-105")}
+        className={cn("flex items-center justify-center rounded-full transition duration-150 active:scale-90", large ? "size-12 bg-black/40 text-white ring-1 ring-white/25 backdrop-blur-md hover:bg-black/55 hover:ring-white/40" : "size-8 text-foreground hover:bg-muted")}
       >
-        {now.playing ? <Pause className={cn(large ? "size-5" : "size-3.5", "fill-current")} /> : <Play className={cn(large ? "size-5" : "size-3.5", "translate-x-px fill-current")} />}
+        {now.playing ? <Pause className={cn(large ? "size-5" : "size-4.5", "fill-current")} /> : <Play className={cn(large ? "size-5" : "size-4.5", "translate-x-px fill-current")} />}
       </button>
       <button onClick={go("nexttrack")} title="Next" className={cn("rounded-full p-1 transition-colors", large ? "text-white hover:bg-white/15" : "text-muted-foreground hover:bg-muted hover:text-foreground")}>
         <SkipForward className={cn(icon, "fill-current")} />
@@ -183,6 +227,7 @@ export function SpotifySection() {
         }}
       />
       <Toggle label="Hide the cover art" hint="The player shows just the track, artist and buttons." on={s.hideArt} disabled={!s.enabled} onChange={(on) => setSpotifySettings({ hideArt: on })} />
+      <Toggle label="Show what's up next" hint="For a song's last 15 seconds, the player shows the next one in place of the artist." on={s.upNext} disabled={!s.enabled} onChange={(on) => setSpotifySettings({ upNext: on })} />
     </div>
   );
 }
