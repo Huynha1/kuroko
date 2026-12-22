@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, Bot, ChevronDown, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, GitPullRequest, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, SquareTerminal, X } from "lucide-react";
+import { ArrowDownToLine, ArrowLeftRight, Bot, ChevronDown, Columns2, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, GitPullRequest, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { withoutSiteName } from "@/lib/pageTitle";
@@ -13,7 +13,7 @@ import { NotesView } from "@/components/side/NotesView";
 import { AgentsView } from "@/components/side/AgentsView";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView, browserTitle } from "@/components/BrowserView";
-import { MULTI_KINDS, closeSideTab, moveSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab } from "@/lib/sidePanel";
+import { MULTI_KINDS, closeSideTab, flipSplit, moveSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, setSplitSize, splitSideTab, unsplitSide, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab, type SplitDir } from "@/lib/sidePanel";
 import { errorText } from "@/lib/daemon";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
@@ -154,12 +154,15 @@ export function SidePanel({
   onPullRequestChanged?: () => void;
 }) {
   const panel = usePanel(task.id);
-  // The side panel's terminal on screen: a command Claude runs there needs no dot.
-  const shownSession = panel.open ? panel.tabs.find((t) => t.id === panel.active && t.kind === "terminal")?.session : undefined;
+  const split = panel.split;
+  /** On screen: the main pane's tab, and the split pane's. */
+  const shown = (id: string) => id === panel.active || (!!split && split.tab === id);
+  // The side panel's terminals on screen: a command Claude runs there needs no dot.
+  const shownSessions = panel.open ? panel.tabs.flatMap((t) => (shown(t.id) && t.kind === "terminal" && t.session ? [t.session] : [])).join("\n") : "";
   useEffect(() => {
-    setVisibleTerminals("side", new Set(shownSession ? [shownSession] : []));
+    setVisibleTerminals("side", new Set(shownSessions ? shownSessions.split("\n") : []));
     return () => setVisibleTerminals("side", new Set());
-  }, [shownSession]);
+  }, [shownSessions]);
   hasPrevious = previousCount > 0;
   hasTicket = !!task.ticketKey;
   hasPr = hasPullRequest;
@@ -170,13 +173,55 @@ export function SidePanel({
   const find = useDomFind(activeTab, findOpen);
   const activeId = panel.active;
   useEffect(() => closeFind(), [activeId, closeFind]);
-  const add = (kind: SideKind) => {
+  const add = (kind: SideKind, intoSplit?: SplitDir) => {
     if (kind === "terminal") {
       void newTerminal()
-        .then((session) => openSideTab(task.id, "terminal", { session }))
+        .then((session) => openSideTab(task.id, "terminal", { session, intoSplit }))
         .catch((err) => onError(errorText(err)));
-    } else openSideTab(task.id, kind, { fresh: MULTI_KINDS.includes(kind) });
+    } else openSideTab(task.id, kind, { fresh: MULTI_KINDS.includes(kind), intoSplit });
   };
+  /** Where a new split's second pane goes: beside when the panel is wider than tall, else below. */
+  const splitDir = (): SplitDir => {
+    const r = root.current?.getBoundingClientRect();
+    return r && r.width > r.height * 1.1 ? "right" : "down";
+  };
+  // The split's divider, dragged: the main pane's share of the room (20–80%).
+  const content = useRef<HTMLDivElement>(null);
+  const dragSplit = (e: React.PointerEvent) => {
+    if (e.button !== 0 || !split) return;
+    e.preventDefault();
+    const box = content.current?.getBoundingClientRect();
+    if (!box) return;
+    // As every drag here: pages (native views) step aside meanwhile, so the pointer stays with the app.
+    document.documentElement.classList.add("no-select");
+    const move = (ev: PointerEvent) => {
+      const pct = split.dir === "down" ? ((ev.clientY - box.top) / box.height) * 100 : ((ev.clientX - box.left) / box.width) * 100;
+      setSplitSize(task.id, Math.min(80, Math.max(20, pct)));
+    };
+    const up = () => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", up);
+      window.removeEventListener("pointercancel", up);
+      document.documentElement.classList.remove("no-select");
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", up);
+    window.addEventListener("pointercancel", up);
+  };
+  // Where each pane sits in the content area (the split pane under its 28 px header).
+  const HEADER = 28;
+  const size = split?.size ?? 50;
+  const mainBox: React.CSSProperties = !split
+    ? { inset: 0 }
+    : split.dir === "down"
+      ? { top: 0, left: 0, right: 0, height: `calc(${size}% - 2px)` }
+      : { top: 0, bottom: 0, left: 0, width: `calc(${size}% - 2px)` };
+  const secondBox: React.CSSProperties =
+    split?.dir === "right" ? { top: HEADER, bottom: 0, right: 0, left: `calc(${size}% + 2px)` } : { left: 0, right: 0, bottom: 0, top: `calc(${size}% + 2px + ${HEADER}px)` };
+  const headerBox: React.CSSProperties =
+    split?.dir === "right" ? { top: 0, right: 0, height: HEADER, left: `calc(${size}% + 2px)` } : { left: 0, right: 0, height: HEADER, top: `calc(${size}% + 2px)` };
+  const boxOf = (id: string): React.CSSProperties | undefined => (id === panel.active ? mainBox : split && split.tab === id ? secondBox : undefined);
+  const splitTab = split?.tab ? panel.tabs.find((t) => t.id === split.tab) : undefined;
   const zoom = useSideZoom();
   // The list shown with nothing open: its keys work while the panel has focus (and the + menu is closed).
   const focusedRef = useRef(focused);
@@ -264,9 +309,11 @@ export function SidePanel({
               tab={t}
               title={tabTitle(t, task, panel.tabs.filter((x) => x.kind === "chat").indexOf(t), allChats)}
               selected={t.id === panel.active}
+              inSplit={split?.dir && split.tab === t.id ? split.dir : undefined}
+              onSplit={panel.tabs.length > 1 ? () => splitSideTab(task.id, t.id, splitDir()) : undefined}
               taskId={task.id}
-              // Squeezed: the others show just icons, the selected tab keeps its name in the room left.
-              iconOnly={iconsOnly && t.id !== panel.active}
+              // Squeezed: the others show just icons, the selected tab (and the split's) keep their names.
+              iconOnly={iconsOnly && !shown(t.id)}
               onDoubleClick={() => setPanelFull(task.id, !panel.full)}
               onMoveToRow={t.kind === "terminal" && t.session ? () => onMoveToRow(t.session!) : undefined}
               onDragStart={t.kind === "terminal" && t.session ? (e) => onDragTerminal(e, t.session!) : undefined}
@@ -278,6 +325,15 @@ export function SidePanel({
           <div data-spacer className="flex-1" />
           {/* Squeezed to icons: every tab by name, from a list (as in the workspace's panes). */}
           {iconsOnly && panel.tabs.length > 1 && <AllTabs task={task} tabs={panel.tabs} active={panel.active} chats={allChats} />}
+          {panel.tabs.length > 0 && (
+            <button
+              className={cn(TOOLBAR_BUTTON, split && "bg-sky-500/15 text-sky-300 hover:bg-sky-500/25")}
+              title={split ? "Close the split" : "Split: show two tabs at once (or right-click a tab: Open in split)"}
+              onClick={() => (split ? unsplitSide(task.id) : splitSideTab(task.id, null, splitDir()))}
+            >
+              {(split?.dir ?? "down") === "right" ? <Columns2 className="size-3.5" /> : <Rows2 className="size-3.5" />}
+            </button>
+          )}
           {panel.full ? (
             <button
               onClick={() => setPanelFull(task.id, false)}
@@ -300,7 +356,7 @@ export function SidePanel({
         </div>
       </div>
 
-      <div className="relative min-h-0 flex-1">
+      <div ref={content} className="relative min-h-0 flex-1">
         {zoomShown && (
           <div
             key={zoomShown.n}
@@ -320,9 +376,9 @@ export function SidePanel({
         {findOpen && <FindBar engine={find} onClose={closeFind} nonce={findNonce} className="absolute top-2 right-2" />}
         {/* Every tab stays mounted (a side chat keeps streaming, Files keeps its place); only the chosen one shows. */}
         {panel.tabs.map((t) => (
-          <div key={t.id} ref={t.id === panel.active ? activeTab : undefined} className={cn("absolute inset-0", t.id !== panel.active && "hidden")}>
+          <div key={t.id} ref={t.id === panel.active ? activeTab : undefined} className={cn("absolute", !shown(t.id) && "hidden")} style={boxOf(t.id)}>
             {t.kind === "chat" ? (
-              <SideChat id={t.id} task={task} chats={chats} defaultModel={sideModel} active={t.id === panel.active && panel.open} zoom={zoom} />
+              <SideChat id={t.id} task={task} chats={chats} defaultModel={sideModel} active={shown(t.id) && panel.open} zoom={zoom} />
             ) : t.kind === "terminal" ? (
               // Terminals and pages zoom their own way (font size, page zoom), not as a whole.
               t.session ? <TerminalView taskId={task.id} session={t.session} zoom={zoom} /> : null
@@ -336,7 +392,7 @@ export function SidePanel({
               </div>
             ) : t.kind === "doc" ? (
               <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
-                <DocView taskId={task.id} link={t.doc ?? ""} active={t.id === panel.active} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
+                <DocView taskId={task.id} link={t.doc ?? ""} active={shown(t.id)} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
               </div>
             ) : t.kind === "browser" ? (
               <BrowserView
@@ -353,11 +409,11 @@ export function SidePanel({
               // Changes, Files and Notes zoom as a whole.
               <div className="h-full" style={zoom !== 1 ? { zoom } : undefined}>
                 {t.kind === "changes" ? (
-                  <ChangesView taskId={task.id} active={t.id === panel.active} />
+                  <ChangesView taskId={task.id} active={shown(t.id)} />
                 ) : t.kind === "notes" ? (
-                  <NotesView taskId={task.id} active={t.id === panel.active} />
+                  <NotesView taskId={task.id} active={shown(t.id)} />
                 ) : t.kind === "vault" ? (
-                  <VaultView taskId={task.id} tabId={t.id} active={t.id === panel.active} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
+                  <VaultView taskId={task.id} tabId={t.id} active={shown(t.id)} onTitle={(title) => updateSideTab(task.id, t.id, { title })} />
                 ) : t.kind === "ticket" ? (
                   task.ticketKey ? (
                     <TicketTab ticketKey={task.ticketKey} />
@@ -365,16 +421,116 @@ export function SidePanel({
                     <p className="p-6 text-center text-sm text-muted-foreground">This task has no Jira ticket now.</p>
                   )
                 ) : t.kind === "pr" ? (
-                  <PullRequestTab taskId={task.id} active={t.id === panel.active} onChanged={onPullRequestChanged} />
+                  <PullRequestTab taskId={task.id} active={shown(t.id)} onChanged={onPullRequestChanged} />
                 ) : t.kind === "agents" ? (
-                  <AgentsView task={task} chats={chats} approvals={approvals} active={t.id === panel.active} />
+                  <AgentsView task={task} chats={chats} approvals={approvals} active={shown(t.id)} />
                 ) : (
-                  <FilesView taskId={task.id} active={t.id === panel.active} />
+                  <FilesView taskId={task.id} active={shown(t.id)} />
                 )}
               </div>
             )}
           </div>
         ))}
+        {split && (
+          <>
+            {/* The divider between the panes: dragged to share the room. */}
+            <div
+              role="separator"
+              aria-orientation={split.dir === "down" ? "horizontal" : "vertical"}
+              title="Drag to resize · double-click to share evenly"
+              onPointerDown={dragSplit}
+              onDoubleClick={() => setSplitSize(task.id, 50)}
+              className={cn(
+                "group/split absolute z-10 flex items-center justify-center",
+                split.dir === "down" ? "right-0 left-0 h-3 -translate-y-1/2 cursor-row-resize" : "top-0 bottom-0 w-3 -translate-x-1/2 cursor-col-resize",
+              )}
+              style={split.dir === "down" ? { top: `${size}%` } : { left: `${size}%` }}
+            >
+              <div className={cn("bg-border transition-colors group-hover/split:bg-sky-500/60", split.dir === "down" ? "h-px w-full" : "h-full w-px")} />
+            </div>
+            {/* The split pane's header: what it shows (pick another), flip, close. */}
+            <div className="absolute flex items-center gap-1 border-b bg-sidebar px-1.5 text-xs" style={headerBox}>
+              <SplitPicker task={task} tabs={panel.tabs.filter((t) => t.id !== panel.active)} current={splitTab ?? null} chats={allChats} onPick={(id) => splitSideTab(task.id, id)} />
+              <span className="flex-1" />
+              <button className={TOOLBAR_BUTTON} title={split.dir === "down" ? "Put it beside" : "Put it below"} onClick={() => flipSplit(task.id)}>
+                <ArrowLeftRight className={cn("size-3.5", split.dir === "down" && "rotate-90")} />
+              </button>
+              <button className={TOOLBAR_BUTTON} title="Close the split (its tab stays open)" onClick={() => unsplitSide(task.id)}>
+                <X className="size-3.5" />
+              </button>
+            </div>
+            {/* Nothing picked yet: what to show here (a tab already open, or a new one). */}
+            {split.tab === null && (
+              <div className="absolute overflow-y-auto bg-background p-3" style={secondBox}>
+                <SplitChoices task={task} tabs={panel.tabs.filter((t) => t.id !== panel.active)} chats={allChats} onPickTab={(id) => splitSideTab(task.id, id)} onPickKind={(k) => add(k, split.dir)} />
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** The split pane's tab, as a menu of the tabs it could show instead. */
+function SplitPicker({ task, tabs, current, chats, onPick }: { task: Task; tabs: SideTab[]; current: SideTab | null; chats: Chat[]; onPick: (id: string) => void }) {
+  const [open, setOpen] = useState(false);
+  const label = (t: SideTab) => tabTitle(t, task, tabs.filter((x) => x.kind === "chat").indexOf(t), chats);
+  const Icon = current ? itemOf(current.kind).icon : Plus;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-muted" title="Show another tab here">
+          {current?.kind === "browser" ? <TabSiteIcon url={current.url ?? ""} /> : <Icon className="size-3.5 shrink-0 text-muted-foreground" />}
+          <span className="truncate">{current ? label(current) : "Pick what to show"}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-60" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent data-covers-app align="start" className="w-56 gap-0 p-1 text-xs">
+        {tabs.length === 0 && <p className="px-2 py-1.5 text-muted-foreground">No other tab open.</p>}
+        {tabs.map((t) => {
+          const I = itemOf(t.kind).icon;
+          return (
+            <button
+              key={t.id}
+              onClick={() => {
+                onPick(t.id);
+                setOpen(false);
+              }}
+              className={cn("flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted", t.id === current?.id && "bg-muted/60 font-medium")}
+            >
+              {t.kind === "browser" ? <TabSiteIcon url={t.url ?? ""} /> : <I className="size-3.5 shrink-0 text-muted-foreground" />}
+              <span className="truncate">{label(t)}</span>
+            </button>
+          );
+        })}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/** A new split's choices: one of the tabs already open, or something new. */
+function SplitChoices({ task, tabs, chats, onPickTab, onPickKind }: { task: Task; tabs: SideTab[]; chats: Chat[]; onPickTab: (id: string) => void; onPickKind: (k: SideKind) => void }) {
+  const [index, setIndex] = useState(0);
+  return (
+    <div className="mx-auto w-64 space-y-3 duration-150 animate-in fade-in-0">
+      {tabs.length > 0 && (
+        <div>
+          <p className="mb-1 px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">Open tabs</p>
+          {tabs.map((t) => {
+            const I = itemOf(t.kind).icon;
+            return (
+              <button key={t.id} onClick={() => onPickTab(t.id)} className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted">
+                {t.kind === "browser" ? <TabSiteIcon url={t.url ?? ""} /> : <I className="size-4 shrink-0 text-muted-foreground" />}
+                <span className="truncate">{tabTitle(t, task, tabs.filter((x) => x.kind === "chat").indexOf(t), chats)}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
+      <div>
+        {tabs.length > 0 && <p className="mb-1 px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">New</p>}
+        <ItemList index={index} onHover={setIndex} onPick={onPickKind} />
       </div>
     </div>
   );
@@ -389,6 +545,8 @@ function Tab({
   tab,
   title,
   selected,
+  inSplit,
+  onSplit,
   taskId,
   iconOnly,
   onDoubleClick,
@@ -401,6 +559,10 @@ function Tab({
   tab: SideTab;
   title: string;
   selected: boolean;
+  /** Shown in the split pane (below or beside). */
+  inSplit?: SplitDir;
+  /** Right-click → Open in split (with another tab to show beside it). */
+  onSplit?: () => void;
   taskId: string;
   iconOnly: boolean;
   onDoubleClick: () => void;
@@ -445,6 +607,7 @@ function Tab({
       {tab.kind === "browser" ? <TabSiteIcon url={tab.url ?? ""} /> : <item.icon className={cn("size-3.5 shrink-0", busy && "text-sky-400")} />}
       {ran && <span title={ranTip(ran)} className="-ml-1 size-1.5 shrink-0 -translate-y-1 rounded-full bg-sky-400 duration-200 animate-in zoom-in-50" />}
       {!iconOnly && <span className={cn("truncate", busy && "shimmer-text")}>{tab.kind === "browser" ? withoutSiteName(title) : title}</span>}
+      {inSplit && (inSplit === "right" ? <Columns2 className="size-3 shrink-0 text-sky-400/80" aria-label="In the split" /> : <Rows2 className="size-3 shrink-0 text-sky-400/80" aria-label="In the split" />)}
       <button
         title={tab.kind === "chat" ? "Close (ends this side chat: it isn't saved)" : tab.kind === "terminal" ? "Close (ends this terminal)" : "Close"}
         onClick={(e) => {
@@ -474,37 +637,44 @@ function Tab({
       </TooltipContent>
     </Tooltip>
   );
-  // A file's tab: Show in Finder and Copy path on right-click.
-  if (tab.kind === "file" && tab.file) {
-    const path = parseFileLink(tab.file).path;
-    const resolve = () => resolveLinkedPath(taskId, path);
-    return (
-      <ContextMenu>
-        <ContextMenuTrigger asChild>{el}</ContextMenuTrigger>
-        <ContextMenuContent className="w-52">
-          <ContextMenuItem onSelect={() => void resolve().then((full) => revealItemInDir(full)).catch(() => {})}>
-            <FolderOpen /> Show in Finder
-          </ContextMenuItem>
-          <ContextMenuItem onSelect={() => void resolve().catch(() => path).then((full) => navigator.clipboard.writeText(full))}>
-            <Copy /> Copy path
-          </ContextMenuItem>
-          <ContextMenuSeparator />
-          <ContextMenuItem onSelect={() => closeSideTab(taskId, tab.id)}>
-            <X /> Close
-          </ContextMenuItem>
-        </ContextMenuContent>
-      </ContextMenu>
-    );
-  }
-  if (!onMoveToRow) return el;
+  // Right-click: Open in split for any tab; a file's tab also Show in Finder and Copy path; a
+  // terminal's, Move under the chat.
+  const path = tab.kind === "file" && tab.file ? parseFileLink(tab.file).path : null;
+  const resolve = () => resolveLinkedPath(taskId, path ?? "");
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{el}</ContextMenuTrigger>
       <ContextMenuContent className="w-52">
-        <ContextMenuItem onSelect={onMoveToRow}>
-          <ArrowDownToLine /> Move under the chat
-        </ContextMenuItem>
-        <ContextMenuSeparator />
+        {path && (
+          <>
+            <ContextMenuItem onSelect={() => void resolve().then((full) => revealItemInDir(full)).catch(() => {})}>
+              <FolderOpen /> Show in Finder
+            </ContextMenuItem>
+            <ContextMenuItem onSelect={() => void resolve().catch(() => path).then((full) => navigator.clipboard.writeText(full))}>
+              <Copy /> Copy path
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
+        {onMoveToRow && (
+          <>
+            <ContextMenuItem onSelect={onMoveToRow}>
+              <ArrowDownToLine /> Move under the chat
+            </ContextMenuItem>
+            <ContextMenuSeparator />
+          </>
+        )}
+        {inSplit ? (
+          <ContextMenuItem onSelect={() => unsplitSide(taskId)}>
+            <X /> Close the split
+          </ContextMenuItem>
+        ) : (
+          onSplit && (
+            <ContextMenuItem onSelect={onSplit}>
+              <Rows2 /> Open in split
+            </ContextMenuItem>
+          )
+        )}
         <ContextMenuItem onSelect={() => closeSideTab(taskId, tab.id)}>
           <X /> Close
         </ContextMenuItem>

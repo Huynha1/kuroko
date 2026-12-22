@@ -416,7 +416,8 @@ export function Sidebar({
       >
         <button
           onClick={() => onSelect({ kind: "task", id: task.id })}
-          title={[wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null, task.repos.length && task.branch ? `Branch: ${task.branch}` : null].filter(Boolean).join("\n")}
+          // Hover: its full name first (the row cuts long ones short), then where it stands.
+          title={[task.title, wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null, task.repos.length && task.branch ? `Branch: ${task.branch}` : null].filter(Boolean).join("\n")}
           className={cn(
             // On hover the title makes room for the label button instead of running under it.
             done ? "group-hover/task:pr-10 group-focus-within/task:pr-10" : "group-hover/task:pr-8",

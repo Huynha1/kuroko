@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
 import { setPlanLimits, setPortkeyBudget, setPortkeyGateways } from "@/lib/statusLine";
+import { setAgentSettingsStore } from "@/lib/agentSettings";
 import type { DaemonEvent, Snapshot } from "@/types";
 
 export type Connection = "connecting" | "connected" | "error";
@@ -12,7 +13,7 @@ export type Connection = "connecting" | "connected" | "error";
  * connection drops.
  */
 export function useDaemonState() {
-  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [], planLimits: null, account: null, settings: { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null, obsidianVault: null } });
+  const [snapshot, setSnapshot] = useState<Snapshot>({ projects: [], repos: [], tasks: [], chats: [], approvals: [], naming: [], planLimits: null, account: null, settings: { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null, obsidianVault: null, mcpScope: "task", mcpOff: [] } });
   const [connection, setConnection] = useState<Connection>("connecting");
   const [error, setError] = useState<string | null>(null);
 
@@ -26,6 +27,7 @@ export function useDaemonState() {
         .then((s) => {
           if (cancelled) return;
           setSnapshot(s);
+          setAgentSettingsStore(s.settings);
           setPlanLimits(s.planLimits ?? null);
           setPortkeyBudget(s.portkey ?? null);
           setPortkeyGateways(s.portkeyGateways ?? [], s.gatewayToAdd ?? null);
@@ -43,6 +45,7 @@ export function useDaemonState() {
     const unlisten = listen<DaemonEvent>("daemon-event", ({ payload }) => {
       if (payload.event === "state") {
         setSnapshot(payload.snapshot);
+        setAgentSettingsStore(payload.snapshot.settings);
         setPlanLimits(payload.snapshot.planLimits ?? null);
         setPortkeyBudget(payload.snapshot.portkey ?? null);
         setPortkeyGateways(payload.snapshot.portkeyGateways ?? [], payload.snapshot.gatewayToAdd ?? null);

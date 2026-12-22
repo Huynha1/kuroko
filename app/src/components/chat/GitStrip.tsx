@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Check, ChevronDown, EyeOff, GitBranch, GitPullRequest, Loader2 } from "lucide-react";
+import { Check, ChevronDown, CircleDot, EyeOff, GitBranch, GitPullRequest, Hand, Loader2, X } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { useOpenLink } from "@/lib/links";
 import { openSideTab, showDiff } from "@/lib/sidePanel";
+import { openChecksList } from "@/components/side/PullRequestTab";
 import { useTaskGit, type TaskGit } from "@/lib/taskChanges";
 import { cn } from "@/lib/utils";
-import type { DiffFile, IncomingCommits, PullRequest, Task } from "@/types";
+import type { DiffFile, IncomingCommits, MergeState, PullRequest, Task, TaskPrCheck } from "@/types";
 
 const OPEN_KEY = "kuroko.gitStrip.open";
 const HIDDEN_KEY = "kuroko.gitStrip.hidden";
@@ -169,6 +170,18 @@ export function GitStrip({
     git.prsKnown && pushed && !inBase && !rebase && !prs.some((p) => p.current) && git.branches.some((b) => b.pushed && !!b.url && b.local !== base)
       ? { label: "Open pull request", text: "Open a pull request for this branch." }
       : null;
+  // The current pull request's real failures (GitHub Actions jobs with a log): Claude can read
+  // and fix those. Ones waiting for approval, cancelled, or from outside Actions aren't offered.
+  const fixable = prs.filter((p) => p.current && (p.pr.state === "open" || p.pr.state === "draft")).flatMap((p) => (p.pr.checks ?? []).filter((c) => c.state === "fail" && c.actions).map((c) => ({ c, p })));
+  const fixChecks =
+    pushed && fixable.length
+      ? {
+          label: "Fix failing checks",
+          text:
+            `Fix the failing checks on ${[...new Set(fixable.map((x) => `#${x.p.pr.number}`))].join(", ")}: ${fixable.map((x) => (x.c.workflow ? `${x.c.workflow} / ${x.c.name}` : x.c.name)).join(", ")}. ` +
+            "Read their logs (gh run view --log-failed). Fix only failures caused by the code; if a log shows the cause is outside it (an approval, permissions, a secret, a flaky runner), say so and change nothing. Then commit and push the fix.",
+        }
+      : null;
   // The dot on the hidden button: amber while there's something to do, green once pushed.
   const dot = uncommitted || unpushed || behind > 0 ? "bg-amber-400" : pushed ? "bg-emerald-400" : "bg-muted-foreground";
 
@@ -241,9 +254,17 @@ export function GitStrip({
                     {git.multiRepo && <span className="text-muted-foreground">{p.repo}</span>}#{p.pr.number}
                   </button>
                 ))}
+              {!open && !primary && !rebase && prs.filter((p) => p.current && p.pr.checks?.length).slice(0, 2).map((p) => <ChecksBadge key={`c:${p.pr.url}`} checks={p.pr.checks!} mergeState={p.pr.mergeState} onOpen={() => showChecks(task.id)} />)}
               <span className="flex-1" />
-              {!open && (combined ?? primary ?? rebase ?? openPr) && (
-                <ActionButton action={(combined ?? primary ?? rebase ?? openPr)!} tone={rebase && !primary ? "warn" : "primary"} onSend={send} disabled={waiting} working={working} sent={sent} />
+              {!open && (combined ?? primary ?? rebase ?? fixChecks ?? openPr) && (
+                <ActionButton
+                  action={(combined ?? primary ?? rebase ?? fixChecks ?? openPr)!}
+                  tone={(rebase || fixChecks) && !primary ? "warn" : "primary"}
+                  onSend={send}
+                  disabled={waiting}
+                  working={working}
+                  sent={sent}
+                />
               )}
             </div>
             <button
@@ -285,6 +306,9 @@ export function GitStrip({
                       <span className="shrink-0 capitalize">{p.pr.state}</span>
                     </button>
                   ))}
+                  {prs.filter((p) => p.current && p.pr.checks?.length).map((p) => (
+                    <ChecksBadge key={`c:${p.pr.url}`} checks={p.pr.checks!} mergeState={p.pr.mergeState} onOpen={() => showChecks(task.id)} />
+                  ))}
                 </div>
               )}
               {behind > 0 && (
@@ -294,9 +318,10 @@ export function GitStrip({
                   {incoming && incoming.length > 0 && <IncomingList repos={incoming} />}
                 </p>
               )}
-              {(primary || rebase || openPr) && (
+              {(primary || rebase || openPr || fixChecks) && (
                 <div className="flex items-center justify-end gap-2 border-t px-2 py-2">
                   {openPr && <ActionButton action={openPr} tone="primary" onSend={send} disabled={waiting} working={working} sent={sent} />}
+                  {fixChecks && <ActionButton action={fixChecks} tone="warn" onSend={send} disabled={waiting} working={working} sent={sent} />}
                   {rebase && <ActionButton action={rebase} tone="warn" onSend={send} disabled={waiting} working={working} sent={sent} />}
                   {primary && <ActionButton action={primary} tone="primary" onSend={send} disabled={waiting} working={working} sent={sent} />}
                 </div>
@@ -341,6 +366,54 @@ function BranchLinks({ branches }: { branches: TaskGit["branches"] }) {
         );
       })}
     </span>
+  );
+}
+
+/** The task's Pull request tab, with its Checks list open. */
+function showChecks(taskId: string) {
+  openChecksList();
+  openSideTab(taskId, "pr");
+}
+
+/**
+ * A pull request's CI at a glance: ✗ failing (red), ✋ waiting for approval (amber), ◌ running
+ * (amber), else ✓ passed. Hovering names the ones not passed; clicking opens the Checks list.
+ */
+function ChecksBadge({ checks, mergeState, onOpen }: { checks: TaskPrCheck[]; mergeState?: MergeState; onOpen: () => void }) {
+  // GitHub says it can merge (only optional checks are left): the ones not passing show in grey.
+  const optional = mergeState === "clean" || mergeState === "unstable" || mergeState === "hooks";
+  const of = (s: TaskPrCheck["state"]) => checks.filter((c) => c.state === s);
+  const fail = of("fail");
+  const blocked = of("blocked");
+  const pending = of("pending");
+  const done = checks.filter((c) => c.state === "pass" || c.state === "skipped").length;
+  const parts: { icon: typeof Check; text: string; className: string }[] = [];
+  if (fail.length) parts.push({ icon: X, text: `${fail.length} failing`, className: optional ? "text-muted-foreground" : "text-red-400" });
+  if (blocked.length) parts.push({ icon: Hand, text: `${blocked.length} need${blocked.length === 1 ? "s" : ""} approval`, className: optional ? "text-muted-foreground" : "text-amber-400" });
+  if (pending.length) parts.push({ icon: CircleDot, text: `${pending.length} running`, className: optional ? "text-muted-foreground" : "text-amber-400" });
+  if (optional && parts.length) parts.unshift({ icon: Check, text: "Can merge", className: "text-emerald-400" });
+  if (!parts.length) parts.push({ icon: Check, text: of("cancelled").length ? `${done}/${checks.length} passed` : "Checks passed", className: "text-emerald-400" });
+  const name = (c: TaskPrCheck) => (c.workflow ? `${c.workflow} / ${c.name}` : c.name);
+  const title = [
+    ...fail.map((c) => `✗ ${name(c)}${c.actions ? "" : " (outside GitHub Actions)"}`),
+    ...blocked.map((c) => `✋ ${name(c)}: needs approval`),
+    ...of("cancelled").map((c) => `⊘ ${name(c)}: cancelled`),
+    ...pending.map((c) => `◌ ${name(c)}`),
+  ]
+    .slice(0, 12)
+    .join("\n");
+  return (
+    <button
+      onClick={onOpen}
+      title={(title ? `${title}\n\n` : "") + (optional && title ? "None of these hold up merging (they're optional).\n" : "") + "Show the checks"}
+      className="-my-1 flex items-center gap-2 rounded-md px-1.5 py-1 text-xs whitespace-nowrap transition-colors hover:bg-muted"
+    >
+      {parts.map((x) => (
+        <span key={x.text} className={cn("flex items-center gap-1", x.className)}>
+          <x.icon className="size-3" /> {x.text}
+        </span>
+      ))}
+    </button>
   );
 }
 

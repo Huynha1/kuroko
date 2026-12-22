@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, Minus, TrendingDown, TrendingUp } from "lucide-react";
-import { paceOf, paceText, portkeyWindowMs, resetText } from "@/lib/pace";
+import { daysText, paceOf, paceText, portkeyWindowMs, resetText } from "@/lib/pace";
+import { setPortkeyPaceDays, usePortkeyPaceDays } from "@/lib/paceDays";
 import { daemon, errorText } from "@/lib/daemon";
 import { budgetColor, periodWord, usePlanLimits, usePortkeyBudget } from "@/lib/statusLine";
 import { smoothArea, smoothPath } from "@/lib/smoothPath";
@@ -471,6 +472,7 @@ function Limits({ stats }: { stats: UsageStats }) {
 
 /** Portkey's budget (Claude Code through Portkey; weekly or monthly): spent of the cap, when it resets, and each day's spend. */
 function PortkeyCard({ b }: { b: PortkeyBudget }) {
+  const paceDays = usePortkeyPaceDays();
   if (b.status === "expired") {
     return (
       <div className="rounded-lg border border-red-500/40 bg-red-500/5 px-3 py-2.5 text-xs">
@@ -486,7 +488,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
   const reset = b.resetsAt
     ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : null;
-  const pace = paceOf(shown, b.resetsAt, portkeyWindowMs(b));
+  const pace = paceOf(shown, b.resetsAt, portkeyWindowMs(b), Date.now(), paceDays);
   const days = b.periodStart ? spendByDay(b.points, b.periodStart, b.resetsAt) : [];
   const monthly = b.period === "monthly";
   const top = Math.max(...days.map((d) => d.cost), 0);
@@ -505,7 +507,7 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         {pace && (
           <span
             className={cn("flex items-center gap-1", pace.pace === "ahead" ? "text-amber-400" : "text-muted-foreground")}
-            title={paceText(pace, shown)}
+            title={paceText(pace, shown, paceDays)}
           >
             {pace.pace === "ahead" ? <TrendingUp className="size-3" /> : pace.pace === "under" ? <TrendingDown className="size-3" /> : <Minus className="size-3" />}
             {pace.pace === "ahead" ? "Ahead of pace" : pace.pace === "under" ? "Under pace" : "On pace"}
@@ -523,6 +525,53 @@ function PortkeyCard({ b }: { b: PortkeyBudget }) {
         {pace && <div className="absolute -top-0.5 h-2.5 w-px bg-foreground/60" style={{ left: `${pace.elapsed * 100}%` }} />}
       </div>
       {days.length > 0 && top > 0 && <DailySpend days={days} top={top} monthly={monthly} />}
+      <PaceDays days={paceDays} />
+    </div>
+  );
+}
+
+/**
+ * Which days the budget's pace counts: a work budget that isn't spent at weekends paces on
+ * Monday to Friday, so a quiet weekend doesn't read as "under pace" and Monday as "ahead".
+ */
+function PaceDays({ days }: { days: number[] }) {
+  const on = new Set(days);
+  // Monday first, as a work week reads.
+  const order = [1, 2, 3, 4, 5, 6, 0];
+  const name = ["S", "M", "T", "W", "T", "F", "S"];
+  const full = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+  const weekdays = days.length === 5 && [1, 2, 3, 4, 5].every((d) => on.has(d));
+  return (
+    <div className="mt-3 flex flex-wrap items-center gap-2 border-t pt-2.5">
+      <span className="text-muted-foreground" title="Only these days count as time going by: the pace mark, ahead or under pace, and when it would run out">
+        Pace counts
+      </span>
+      <div className="flex gap-0.5">
+        {order.map((d) => (
+          <button
+            key={d}
+            role="checkbox"
+            aria-checked={on.has(d)}
+            aria-label={full[d]}
+            title={on.has(d) ? `${full[d]} counts: click to skip it` : `${full[d]} is skipped: click to count it`}
+            disabled={on.has(d) && on.size === 1}
+            onClick={() => setPortkeyPaceDays(on.has(d) ? days.filter((x) => x !== d) : [...days, d])}
+            className={cn(
+              "size-6 rounded-md text-[11px] font-medium transition-colors disabled:cursor-not-allowed",
+              on.has(d) ? "bg-sky-500/20 text-sky-300 hover:bg-sky-500/30" : "bg-muted/50 text-muted-foreground/60 hover:bg-muted",
+            )}
+          >
+            {name[d]}
+          </button>
+        ))}
+      </div>
+      <button
+        onClick={() => setPortkeyPaceDays(weekdays ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5])}
+        className="rounded-md px-1.5 py-0.5 text-muted-foreground hover:bg-muted hover:text-foreground"
+      >
+        {weekdays ? "Every day" : "Weekdays only"}
+      </button>
+      <span className="ml-auto text-muted-foreground/80">{daysText(days) === "every day" ? "Every day counts" : `Counting ${daysText(days)}`}</span>
     </div>
   );
 }

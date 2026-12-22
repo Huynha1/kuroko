@@ -7,6 +7,38 @@ Every release of Kuroko, newest first. Versions follow [semantic versioning](htt
 
 ## Unreleased
 
+## v0.1.61 (2026-12-22)
+
+- A pull request now says whether it can be merged, from GitHub's own verdict: ready to merge (even when only optional checks haven't passed), can't merge yet and why (a required check failed or isn't through, or it needs an approving review), or still a draft. Checks the repo requires are tagged "required", and the Checks summary goes by those ("12/12 required passing · 3 optional not passing"), so optional checks no longer turn it amber or red. A repo that requires none shows it in grey. The Merge button's "not ready" warning and the git bar's badge use the same verdict.
+
+- In a task's Pull request tab, Open on GitHub, a check's log and a line comment's link open in the side panel's browser, as Open in Jira does. On the Pull requests page they still open in your web browser.
+
+- A pull request's Checks line is coloured by where things stand: red with a failure, amber while any check isn't through yet (running, needing approval, cancelled), green once all passed. It also counts skipped checks. Folded, it now shows the first few checks (failures and approvals first) with a "Show all N checks" line. Opened, a fade and "Scroll for more" show there are more below.
+
+- Settings → Usage: choose which days the Portkey budget's pace counts, say weekdays only for a work budget. Skipped days don't count as time going by, so a quiet weekend no longer reads as "under pace" and Monday as "ahead", and "runs out around…" is projected over the days that count. Applies to the status line too. Remembered on this Mac.
+
+- Hovering a task in the sidebar shows its full name (long names are cut short in the row), above its status, repos and branch.
+
+- Settings → MCP servers: choose whether turning a server off (or on) applies to the task it's done in, all its chats (as before), or to every task, new ones too. In "All tasks" mode, each server has a switch in Settings, a chat's /mcp switches it everywhere, and each chat applies the list to its task when it starts. The chat's MCP dialog now says which of the two applies.
+
+- Split the side panel to see two tabs at once, say the ticket above and Agents below. Use the new split button in the panel's toolbar, or right-click a tab → Open in split. The split pane has its own header: pick which tab it shows, put it beside instead of below (or back), or close the split. Drag the divider to resize; double-click it to share evenly. Clicking the split's tab in the tab bar swaps the panes. A new split sits beside when the panel is wider than tall, else below, and the split is remembered with the panel.
+
+- Dragging a terminal onto the side panel now offers two places to drop: most of the panel opens it as a tab, as before, and its lower part (or right part, when the panel is wide) opens it in a split.
+
+- Typing in a terminal after scrolling back, selecting text or searching no longer gets caught by tmux's copy mode (where letters are commands: "f" showed "(jump to forward)" and swallowed what was typed). The first key typed leaves copy mode, then goes to the shell.
+
+- Paste images into a side chat (⌘V a screenshot or a copied image). They show above the box until sent, and in your question afterwards. They go to Claude with the question and, like the rest of a side chat, aren't saved. Up to 6 at a time; PNG, JPEG, GIF or WebP up to 5 MB each.
+
+- A ticket's status menu is grouped the way boards usually are (To do, In progress, In review, Testing, Done) and is narrower, without the arrow on every move. A move to the status the ticket is already in shows ticked.
+
+- A ticket's page shows who reported it. Its epic now also comes from the ticket's own read, which asks Jira for every field, so it shows on sites where the ticket list leaves the epic out. A row in the list picks up its epic once that ticket has been opened. daemon.log names the fields Jira returns for a ticket (names only).
+
+- The git bar shows the pull request's checks beside its number: failing, needing approval, running, or passed. Hover to see which; click to open the Pull request tab with Checks open. While checks run, Kuroko re-checks every 30 seconds instead of every 2 minutes.
+
+- Fix failing checks: when a GitHub Actions job on the task's pull request fails, the git bar offers to have Claude read its log and fix it. Claude fixes only failures caused by the code; if the cause is outside it (an approval, permissions, a secret, a flaky runner), Claude says so and changes nothing.
+
+- Checks are sorted by what you can do about them. One waiting for someone's approval shows amber as "needs approval" (with an Approve link), not as a failure, and doesn't offer a fix. A cancelled or timed-out check is grey, and Re-run now re-runs it too. A failed check from outside GitHub Actions only offers to open it.
+
 ## v0.1.60 (2026-12-22)
 
 - Right-click a link in a browser tab for Open in default browser, Open in new tab, or Copy link. ⇧ right-click still gives WebKit's own menu, and right-clicking anything that isn't a link is unchanged.

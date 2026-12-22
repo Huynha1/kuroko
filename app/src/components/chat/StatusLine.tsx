@@ -22,6 +22,7 @@ import {
 } from "@/lib/statusLine";
 import { cn } from "@/lib/utils";
 import { HOUR_MS, WEEK_MS, paceOf, paceText, portkeyWindowMs, resetText, type Pace } from "@/lib/pace";
+import { usePortkeyPaceDays } from "@/lib/paceDays";
 import { keyBadge, openGateway } from "@/lib/keyBadge";
 import { daemon, errorText } from "@/lib/daemon";
 import { mcpProblems } from "@/lib/mcp";
@@ -666,6 +667,8 @@ export function formatDollars(n: number): string {
  */
 function Portkey({ sample, gauge }: { sample?: PortkeyBudget | null; gauge: GaugeStyle }) {
   const live = usePortkeyBudget();
+  // Settings → Usage: the days its pace counts (weekdays only for a work budget).
+  const days = usePortkeyPaceDays();
   const b = sample === undefined ? live : sample;
   if (!b) return null;
   if (b.status === "expired")
@@ -679,11 +682,11 @@ function Portkey({ sample, gauge }: { sample?: PortkeyBudget | null; gauge: Gaug
   const resets = b.resetsAt
     ? new Date(b.resetsAt).toLocaleString(undefined, { weekday: "short", day: "numeric", month: "short", hour: "numeric", minute: "2-digit" })
     : null;
-  const pace = paceOf(pct, b.resetsAt, portkeyWindowMs(b));
+  const pace = paceOf(pct, b.resetsAt, portkeyWindowMs(b), Date.now(), days);
   const tip = [
     `Portkey budget ${periodWord(b)}: $${b.used.toFixed(2)} of $${b.limit.toLocaleString()} (${Math.round(pct)}%)`,
     resets ? `${resetText(b.resetsAt)} (${resets})` : null,
-    pace ? paceText(pace, pct) : null,
+    pace ? paceText(pace, pct, days) : null,
     "This key's spend only.",
   ]
     .filter(Boolean)

@@ -33,7 +33,14 @@ export interface PanelState {
   active: string | null;
   /** Full screen: the panel covers the task's workspace (chat and terminals). Not remembered. */
   full?: boolean;
+  /**
+   * Split in two: the tab bar's tab in the main pane, and one more tab (`tab`) in the second,
+   * below it ("down") or beside it ("right"), the main pane taking `size`% of the room.
+   * `tab: null`: the second pane is picking what to show.
+   */
+  split?: { tab: string | null; dir: SplitDir; size: number };
 }
+export type SplitDir = "down" | "right";
 
 /** Kinds that can be open more than once (⌘T in one opens another); the rest are one each. */
 export const MULTI_KINDS: SideKind[] = ["chat", "terminal", "browser", "vault"];
@@ -53,7 +60,7 @@ function load(taskId: string): PanelState {
     if (s && Array.isArray(s.tabs)) {
       // Side chats don't outlive the app: only Changes, Files and Notes come back.
       const tabs = s.tabs.filter((t) => t.kind !== "chat");
-      return { open: !!s.open, full: false, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null) };
+      return normal({ open: !!s.open, full: false, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null), split: s.split });
     }
   } catch {
     // storage unavailable or damaged: start closed
@@ -70,7 +77,22 @@ export function panelOf(taskId: string): PanelState {
   return p;
 }
 
-function setPanel(taskId: string, next: PanelState) {
+/**
+ * A split that still makes sense: its tab is open and isn't the main pane's (else it closes),
+ * and its size is in range. A split that was picking with nothing left to pick from closes too.
+ */
+function normal(p: PanelState): PanelState {
+  const sp = p.split;
+  if (!sp) return p;
+  const ok = sp.tab === null ? p.tabs.length > 0 : sp.tab !== p.active && p.tabs.some((t) => t.id === sp.tab);
+  if (!ok) return { ...p, split: undefined };
+  const size = Math.min(80, Math.max(20, Number(sp.size) || 50));
+  const dir: SplitDir = sp.dir === "right" ? "right" : "down";
+  return size === sp.size && dir === sp.dir ? p : { ...p, split: { ...sp, size, dir } };
+}
+
+function setPanel(taskId: string, raw: PanelState) {
+  const next = normal(raw);
   panels.set(taskId, next);
   try {
     localStorage.setItem(KEY(taskId), JSON.stringify({ ...next, full: undefined, tabs: next.tabs.filter((t) => t.kind !== "chat") }));
@@ -103,8 +125,14 @@ const lastOpened = new Map<string, string>();
 export function openSideTab(
   taskId: string,
   kind: SideKind,
-  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; file?: string; background?: boolean; after?: string } = {},
+  opts: { fresh?: boolean; session?: string; url?: string; doc?: string; file?: string; background?: boolean; after?: string; intoSplit?: SplitDir } = {},
 ): string {
+  // Into the split pane (a terminal dropped on its part of the panel, the split's picker).
+  if (opts.intoSplit) {
+    const id = openSideTab(taskId, kind, { ...opts, intoSplit: undefined, background: true });
+    splitSideTab(taskId, id, opts.intoSplit);
+    return id;
+  }
   const p = panelOf(taskId);
   const existing =
     kind === "terminal" && opts.session
@@ -220,7 +248,43 @@ export function takePendingDiff(taskId: string): string | undefined {
 }
 
 export function selectSideTab(taskId: string, id: string) {
-  setPanel(taskId, { ...panelOf(taskId), active: id });
+  const p = panelOf(taskId);
+  // The split pane's tab picked in the bar: the two panes swap.
+  if (p.split && p.split.tab === id && p.active) return setPanel(taskId, { ...p, active: id, split: { ...p.split, tab: p.active } });
+  setPanel(taskId, { ...p, active: id });
+}
+
+// ── Split ────────────────────────────────────────────────────────────────────
+
+/**
+ * Shows a tab in the split pane (splitting the panel if it isn't). The main pane's own tab:
+ * the main pane takes another (the one shown before, else the next). `tab: null` splits with
+ * the second pane picking what to open. `dir`: where the second pane goes when newly split.
+ */
+export function splitSideTab(taskId: string, tab: string | null, dir: SplitDir = "down") {
+  const p = panelOf(taskId);
+  let active = p.active;
+  if (tab !== null && tab === active) {
+    const others = p.tabs.filter((t) => t.id !== tab);
+    if (!others.length) return; // one tab: nothing to show beside it
+    active = (p.split?.tab && p.split.tab !== tab ? p.split.tab : null) ?? others[0].id;
+  }
+  setPanel(taskId, { ...p, open: true, active, split: { tab, dir: p.split?.dir ?? dir, size: p.split?.size ?? 50 } });
+}
+
+export function unsplitSide(taskId: string) {
+  const p = panelOf(taskId);
+  if (p.split) setPanel(taskId, { ...p, split: undefined });
+}
+
+export function setSplitSize(taskId: string, size: number) {
+  const p = panelOf(taskId);
+  if (p.split && Math.round(size) !== Math.round(p.split.size)) setPanel(taskId, { ...p, split: { ...p.split, size } });
+}
+
+export function flipSplit(taskId: string) {
+  const p = panelOf(taskId);
+  if (p.split) setPanel(taskId, { ...p, split: { ...p.split, dir: p.split.dir === "down" ? "right" : "down" } });
 }
 
 /** Moves a tab to another place in the bar (dragged there): `to` is its index once moved. */
@@ -265,9 +329,10 @@ export function closeSideTab(taskId: string, id: string) {
   if (p.tabs[i].kind === "chat") endSideChat(id);
   if (p.tabs[i].kind === "browser") closeBrowserTab(`${taskId}:${id}`);
   const tabs = p.tabs.filter((t) => t.id !== id);
-  const active = p.active === id ? (tabs[Math.min(i, tabs.length - 1)]?.id ?? null) : p.active;
+  // The main pane's tab closed with a split open: the split's tab takes the main pane (the split closes).
+  const active = p.active === id ? (p.split?.tab ?? tabs[Math.min(i, tabs.length - 1)]?.id ?? null) : p.active;
   // The last one closed: the panel stays, showing what it can open.
-  setPanel(taskId, { open: p.open, tabs, active });
+  setPanel(taskId, { open: p.open, tabs, active, split: p.split });
 }
 
 /**
@@ -348,7 +413,7 @@ export function stepSideZoom(dir: 1 | -1 | 0): number {
 
 export type SideBlock = { type: "text"; text: string } | { type: "tool"; name: string; target: string };
 export type SideMessage =
-  | { role: "user"; text: string }
+  | { role: "user"; text: string; /** Pasted images (data: URLs), shown in the question. */ images?: string[] }
   | { role: "assistant"; blocks: SideBlock[] }
   | { role: "notice"; text: string; error?: boolean };
 
@@ -386,11 +451,16 @@ export function setSideModel(id: string, model: string | null) {
 }
 
 /** Sends a question; the answer streams in through the daemon's `side` events. */
-export async function askSide(id: string, taskId: string, text: string, chatIds: string[], model: string | null) {
+/** `images`: pasted images as data: URLs (sent with the question, never saved). */
+export async function askSide(id: string, taskId: string, text: string, chatIds: string[], model: string | null, images: string[] = []) {
   listenOnce();
-  setChat(id, (s) => ({ ...s, busy: true, stopping: false, live: [], messages: [...s.messages, { role: "user", text }] }));
+  setChat(id, (s) => ({ ...s, busy: true, stopping: false, live: [], messages: [...s.messages, { role: "user", text, ...(images.length ? { images } : {}) }] }));
   try {
-    await daemon.sideAsk(id, taskId, text, chatIds, model);
+    const sent = images.flatMap((url) => {
+      const m = /^data:([^;,]+);base64,(.*)$/.exec(url);
+      return m ? [{ mediaType: m[1], data: m[2] }] : [];
+    });
+    await daemon.sideAsk(id, taskId, text, chatIds, model, sent);
   } catch (err) {
     setChat(id, (s) => ({ ...s, busy: false, messages: [...s.messages, { role: "notice", text: errorText(err), error: true }] }));
   }

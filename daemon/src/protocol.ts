@@ -272,6 +272,13 @@ export interface AgentSettings {
   cloneDir: string | null;
   /** The Obsidian vault linked in Settings → Obsidian: its notes open in the side panel (read-only). null: none linked. */
   obsidianVault: string | null;
+  /**
+   * Turning an MCP server off or on applies to: "task", that task only (Claude Code keeps it per
+   * folder); "all", every task, new ones too (Kuroko keeps the list: `mcpOff`).
+   */
+  mcpScope: "task" | "all";
+  /** The servers off in every task, when `mcpScope` is "all". */
+  mcpOff: string[];
 }
 
 /** An MCP server as a chat's Claude Code sees it (/mcp). */
@@ -515,12 +522,20 @@ export interface RepoPullRequests {
 }
 
 /** The Pull request tab: a task's pull request in one repo, in full. */
+/** GitHub's own verdict on merging: clean (all through), unstable (mergeable; optional checks not passing), blocked (a required check or review missing), behind, dirty (conflicts), draft, hooks (mergeable, with hooks), unknown (still working it out). */
+export type MergeState = "clean" | "unstable" | "blocked" | "behind" | "dirty" | "draft" | "hooks" | "unknown";
+
 export interface TaskPrCheck {
   name: string;
   workflow: string | null;
-  state: "pass" | "fail" | "pending" | "skipped";
+  /** fail: a real failure; blocked: waits for a person's approval; cancelled: cancelled or timed out. */
+  state: "pass" | "fail" | "pending" | "skipped" | "blocked" | "cancelled";
   /** Its log or page (null: none). */
   url: string | null;
+  /** A GitHub Actions job: its log can be read (gh run view), and it can be re-run. */
+  actions: boolean;
+  /** One the repo's rules require before merging (known from `gh pr checks --required`; missing: not known). */
+  required?: boolean;
 }
 
 export interface TaskPrComment {
@@ -552,6 +567,10 @@ export interface TaskPr {
   mergeable: "yes" | "conflicts" | "unknown";
   /** Its base branch has moved on (and the repo wants it up to date). */
   behind: boolean;
+  /** GitHub's verdict on merging it. */
+  mergeState: MergeState;
+  /** Which checks are required is known (each has `required`); false: gh couldn't say. */
+  requiredKnown: boolean;
   autoMerge: boolean;
   checks: TaskPrCheck[];
   /** Asked for, no review yet. */
@@ -663,6 +682,10 @@ export interface PullRequest {
   title: string;
   /** The branch it is from. */
   branch: string;
+  /** Its checks, open or draft only (the git bar's CI status); missing from older daemons. */
+  checks?: TaskPrCheck[];
+  /** GitHub's verdict on merging it (the git bar's CI badge); missing from older daemons. */
+  mergeState?: MergeState;
 }
 
 /** A repo of a task, as Ship sees it. */
@@ -806,6 +829,8 @@ export interface JiraParent {
 
 /** One ticket's text, for "Start task": its description and acceptance criteria as plain text. */
 export interface JiraIssueDetail extends JiraIssue {
+  /** Who reported it (their name); null when Jira didn't send it. Missing from older daemons. */
+  reporter?: string | null;
   description: string;
   acceptanceCriteria: string | null;
   /** Oldest first (the latest 50). */

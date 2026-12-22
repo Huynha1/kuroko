@@ -49,10 +49,26 @@ export function setSideListener(fn: (e: Event) => void) {
 }
 
 /** A question for a side chat, started if it's new. Its answer streams back as `side` events. */
-export async function ask(sideId: string, taskId: string, text: string, chatIds: string[], model: string | null) {
+/** Images pasted into a side chat: sent with the question as they are, never saved. */
+export interface SideImage {
+  mediaType: string;
+  /** base64 */
+  data: string;
+}
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_IMAGES = 6;
+/** Claude takes images up to 5 MB each. */
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
+
+export async function ask(sideId: string, taskId: string, text: string, chatIds: string[], model: string | null, images: SideImage[] = []) {
   const task = db.getTask(taskId);
   if (!task) throw new Error("Task not found");
-  if (!text.trim()) throw new Error("Type a question first.");
+  if (!text.trim() && !images.length) throw new Error("Type a question first.");
+  if (images.length > MAX_IMAGES) throw new Error(`Up to ${MAX_IMAGES} images at a time.`);
+  for (const img of images) {
+    if (!IMAGE_TYPES.includes(img.mediaType)) throw new Error("Only PNG, JPEG, GIF and WebP images can be sent.");
+    if (Math.floor((img.data.length * 3) / 4) > MAX_IMAGE_BYTES) throw new Error("An image is over 5 MB, too big to send.");
+  }
   let side = sides.get(sideId);
   if (side && side.taskId !== taskId) throw new Error("That side chat belongs to another task.");
   if (!side) side = start(sideId, task, model);
@@ -63,7 +79,13 @@ export async function ask(sideId: string, taskId: string, text: string, chatIds:
   clearTimeout(side.timer);
   side.timer = setTimeout(() => close(sideId, true), IDLE_MS);
   const context = digest(side, taskId, chatIds);
-  side.inbox.push(context ? `${context}\n\n${text}` : text);
+  const question = text.trim() || "(See the image.)";
+  const words = context ? `${context}\n\n${question}` : question;
+  side.inbox.push(
+    images.length
+      ? [{ type: "text", text: words }, ...images.map((i) => ({ type: "image", source: { type: "base64", media_type: i.mediaType, data: i.data } }))]
+      : words,
+  );
 }
 
 export async function stop(sideId: string) {
@@ -241,7 +263,7 @@ class Inbox implements AsyncIterable<SDKUserMessage> {
   private waiting: ((r: IteratorResult<SDKUserMessage>) => void) | null = null;
   private done = false;
 
-  push(content: string) {
+  push(content: string | unknown[]) {
     const msg = { type: "user", message: { role: "user", content }, parent_tool_use_id: null } as SDKUserMessage;
     if (this.waiting) {
       this.waiting({ value: msg, done: false });

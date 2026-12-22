@@ -241,12 +241,7 @@ export function IssuesView({ tasks, onStartTask, onOpenTask }: { tasks: Task[]; 
                                   <span className="shrink-0">{i.status}</span>
                                   {i.priority && <span className={cn("shrink-0", PRIORITY_COLOR[i.priority.toLowerCase()] ?? "")}>{i.priority}</span>}
                                   {i.type && <span className="shrink-0">{i.type}</span>}
-                                  {i.parent && (
-                                    <span className={cn("flex min-w-0 items-center gap-0.5", i.parent.epic && "text-violet-400/90")} title={`${i.parent.epic ? "Epic" : "Parent"} ${i.parent.key}: ${i.parent.summary}`}>
-                                      {i.parent.epic && <Zap className="size-2.5 shrink-0" />}
-                                      <span className="truncate">{i.parent.summary}</span>
-                                    </span>
-                                  )}
+                                  <RowEpic parent={i.parent ?? details.get(i.key)?.parent ?? null} />
                                 </div>
                               </button>
                             </li>
@@ -392,9 +387,11 @@ function TicketPane({
           {issue.type && <span className="text-muted-foreground">{issue.type}</span>}
           {issue.project && <span className="text-muted-foreground">· {issue.project}</span>}
           {updated && <span className="text-muted-foreground">· updated {updated}</span>}
+          {detail?.reporter && <span className="text-muted-foreground">· reported by {detail.reporter}</span>}
         </div>
-        {issue.parent && <ParentLink parent={issue.parent} className="mt-2" />}
-        <h2 className={cn("text-lg leading-snug font-semibold", issue.parent ? "mt-1" : "mt-2")}>{issue.summary}</h2>
+        {/* Its epic: from the list, else the ticket's own read (which asks for every field). */}
+        {(issue.parent ?? detail?.parent) && <ParentLink parent={(issue.parent ?? detail?.parent)!} className="mt-2" />}
+        <h2 className={cn("text-lg leading-snug font-semibold", (issue.parent ?? detail?.parent) ? "mt-1" : "mt-2")}>{issue.summary}</h2>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           {task ? (
@@ -536,6 +533,7 @@ export function TicketTab({ ticketKey }: { ticketKey: string }) {
           )}
           {detail?.priority && <span className={PRIORITY_COLOR[detail.priority.toLowerCase()] ?? "text-muted-foreground"}>{detail.priority}</span>}
           {detail?.type && <span className="text-muted-foreground">{detail.type}</span>}
+          {detail?.reporter && <span className="truncate text-muted-foreground">· reported by {detail.reporter}</span>}
           <span className="flex-1" />
           <button onClick={() => void load()} disabled={loading} title="Read the ticket again" className="rounded p-1 text-muted-foreground hover:bg-muted hover:text-foreground disabled:opacity-50">
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
@@ -639,6 +637,17 @@ function Comments({ ticketKey, comments, onPosted }: { ticketKey: string; commen
         </div>
       </div>
     </section>
+  );
+}
+
+/** A ticket's epic (or parent ticket) in its list row: from the search, else from the ticket once read. */
+function RowEpic({ parent }: { parent: JiraParent | null }) {
+  if (!parent) return null;
+  return (
+    <span className={cn("flex min-w-0 items-center gap-0.5", parent.epic && "text-violet-400/90")} title={`${parent.epic ? "Epic" : "Parent"} ${parent.key}: ${parent.summary}`}>
+      {parent.epic && <Zap className="size-2.5 shrink-0" />}
+      <span className="truncate">{parent.summary}</span>
+    </span>
   );
 }
 

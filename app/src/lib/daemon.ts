@@ -9,8 +9,8 @@ function request<T>(method: string, params?: Record<string, unknown>): Promise<T
 
 export const daemon = {
   /** A question for a side chat (started if new); `chatIds`: the task's open chats, for context. Answers arrive as `side` events. */
-  sideAsk: (sideId: string, taskId: string, text: string, chatIds: string[], model: string | null) =>
-    request<null>("side.ask", { sideId, taskId, text, chatIds, model }),
+  sideAsk: (sideId: string, taskId: string, text: string, chatIds: string[], model: string | null, images: { mediaType: string; data: string }[] = []) =>
+    request<null>("side.ask", { sideId, taskId, text, chatIds, model, images }),
   sideStop: (sideId: string) => request<null>("side.stop", { sideId }),
   /** Ends a side chat for good (nothing is saved). */
   sideClose: (sideId: string) => request<null>("side.close", { sideId }),
@@ -152,6 +152,8 @@ export const daemon = {
   runInTerminal: (taskId: string, command: string) => request<string>("terminals.run", { taskId, command }),
   /** Settings → MCP servers: Claude Code's servers outside any chat. */
   mcpList: () => request<{ servers: McpServer[]; settling: boolean }>("mcp.list"),
+  /** "All tasks" (Settings → MCP): a server off or on in every task, new ones too. */
+  mcpSetEverywhere: (name: string, enabled: boolean) => request<void>("mcp.setEverywhere", { name, enabled }),
   mcpSettingsReconnect: (name: string) => request<void>("mcp.reconnect", { name }),
   /** Adds a server for every project (`claude mcp add --scope user`). */
   mcpAdd: (server: { name: string; transport: "http" | "sse" | "stdio"; target: string; headers: string[]; env: string[] }) =>

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   ArrowUpRight,
   Check,
@@ -6,7 +6,9 @@ import {
   ChevronRight,
   CircleDashed,
   CircleDot,
+  CircleSlash,
   GitMerge,
+  Hand,
   GitPullRequest,
   GitPullRequestClosed,
   GitPullRequestDraft,
@@ -24,10 +26,10 @@ import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover
 import { AlertDialog, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { Markdown } from "@/components/chat/Markdown";
 import { daemon, errorText } from "@/lib/daemon";
-import { openExternally } from "@/lib/links";
+import { useOpenLink } from "@/lib/links";
 import { formatWhen } from "@/lib/duration";
 import { cn } from "@/lib/utils";
-import type { TaskPr, TaskPrAction, TaskPrCheck, TaskPullRequests } from "@/types";
+import type { MergeState, TaskPr, TaskPrAction, TaskPrCheck, TaskPullRequests } from "@/types";
 
 // The task's pull request in the side panel: its description, checks, reviews and conversation,
 // and what you can do to it. Read through `gh` when the tab opens, after each action, and on refresh.
@@ -75,6 +77,8 @@ export function PullRequestDetail({
   empty: string;
 }) {
   const [data, setData] = useState<TaskPullRequests | null>(() => cache.get(cacheKey) ?? null);
+  // In the side panel: GitHub opens in its browser; on the Pull requests page, in your web browser.
+  const openLink = useOpenLink();
   const [repoId, setRepoId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [busy, setBusy] = useState<TaskPrAction["kind"] | null>(null);
@@ -149,7 +153,8 @@ export function PullRequestDetail({
 
   const Icon = STATE_ICON[pr.state];
   const live = pr.state === "open" || pr.state === "draft";
-  const failed = pr.checks.filter((c) => c.state === "fail").length;
+  // What "Re-run" can do: failed or cancelled GitHub Actions jobs (not ones waiting for approval).
+  const failed = pr.checks.filter((c) => (c.state === "fail" || c.state === "cancelled") && c.actions).length;
 
   return (
     <div className="h-full overflow-y-auto">
@@ -176,7 +181,7 @@ export function PullRequestDetail({
           <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => void load()} disabled={loading} title="Refresh" aria-label="Refresh">
             <RefreshCw className={cn("size-3.5", loading && "animate-spin")} />
           </Button>
-          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => openExternally(pr.url)} title="Open on GitHub" aria-label="Open on GitHub">
+          <Button size="sm" variant="ghost" className="h-7 shrink-0 px-2" onClick={() => openLink(pr.url)} title="Open on GitHub" aria-label="Open on GitHub">
             <ArrowUpRight className="size-3.5" />
           </Button>
         </div>
@@ -228,7 +233,7 @@ export function PullRequestDetail({
         {/* Where it stands: review, conflicts, auto-merge. */}
         {live && <Standing pr={pr} />}
 
-        <Checks checks={pr.checks} failed={failed} busy={busy === "rerun"} onRerun={() => void act({ kind: "rerun" })} live={live} />
+        <Checks checks={pr.checks} failed={failed} busy={busy === "rerun"} onRerun={() => void act({ kind: "rerun" })} live={live} requiredKnown={pr.requiredKnown} mergeState={pr.mergeState} />
         <Reviewers pr={pr} busy={busy === "reviewers"} live={live} onAdd={(who) => act({ kind: "reviewers", reviewers: who })} />
 
         <section className="mt-6">
@@ -246,8 +251,37 @@ export function PullRequestDetail({
   );
 }
 
+/** Merging is open (GitHub's verdict): every required check and review is through. */
+export const canMerge = (s: MergeState | undefined) => s === "clean" || s === "unstable" || s === "hooks";
+
+/** GitHub's verdict on merging, as the first line of where it stands. */
+function mergeLine(pr: TaskPr): { icon: typeof Check; text: string; className: string } | null {
+  switch (pr.mergeState) {
+    case "clean":
+    case "hooks":
+      return { icon: Check, text: "Ready to merge", className: "text-emerald-400" };
+    case "unstable":
+      return { icon: Check, text: "Ready to merge: some optional checks haven't passed", className: "text-emerald-400" };
+    case "blocked": {
+      const req = pr.checks.filter((c) => c.required);
+      const why =
+        req.some((c) => c.state === "fail") ? "a required check failed"
+        : req.some((c) => c.state === "pending" || c.state === "blocked") ? "required checks aren't through yet"
+        : pr.review !== "approved" ? "it needs an approving review"
+        : "the repo's rules aren't met yet";
+      return { icon: X, text: `Can't merge yet: ${why}`, className: req.some((c) => c.state === "fail") ? "text-red-400" : "text-amber-400" };
+    }
+    case "draft":
+      return { icon: GitPullRequestDraft, text: "Draft: mark it ready for review to merge", className: "text-muted-foreground" };
+    default:
+      return null; // behind and conflicts have their own lines below; unknown: GitHub is still working it out
+  }
+}
+
 function Standing({ pr }: { pr: TaskPr }) {
   const items: { icon: typeof Check; text: string; className: string }[] = [];
+  const merge = mergeLine(pr);
+  if (merge) items.push(merge);
   if (pr.mergeable === "conflicts") items.push({ icon: X, text: `Conflicts with ${pr.base}: resolve them in the task (ask the agent) and push`, className: "text-red-400" });
   if (pr.behind) items.push({ icon: CircleDot, text: `${pr.base} has moved on: update the branch before merging`, className: "text-amber-400" });
   if (pr.review === "approved") items.push({ icon: Check, text: "Approved", className: "text-emerald-400" });
@@ -289,7 +323,11 @@ function MergeButton({ pr, busy, onMerge, onCancelAuto }: { pr: TaskPr; busy: Ta
       </Button>
     );
   }
-  const ready = pr.mergeable !== "conflicts" && pr.checks.every((c) => c.state !== "fail" && c.state !== "pending") && pr.review !== "changes";
+  // GitHub's verdict when it has one (optional checks don't hold a merge up); else a guess from the checks.
+  const ready =
+    pr.mergeState && pr.mergeState !== "unknown"
+      ? canMerge(pr.mergeState)
+      : pr.mergeable !== "conflicts" && pr.checks.every((c) => c.state !== "fail" && c.state !== "pending" && c.state !== "blocked") && pr.review !== "changes";
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
@@ -382,28 +420,90 @@ const CHECK_ICON: Record<TaskPrCheck["state"], { icon: typeof Check; className: 
   fail: { icon: X, className: "text-red-400" },
   pending: { icon: CircleDot, className: "text-amber-400" },
   skipped: { icon: CircleDashed, className: "text-muted-foreground" },
+  blocked: { icon: Hand, className: "text-amber-400" },
+  cancelled: { icon: CircleSlash, className: "text-muted-foreground" },
 };
+
+/** Failures first, then ones waiting for a person, running, cancelled, passed, skipped. */
+const CHECK_ORDER: Record<TaskPrCheck["state"], number> = { fail: 0, blocked: 1, pending: 2, cancelled: 3, pass: 4, skipped: 5 };
 
 /** Whether the Checks list was left open (kept while the app runs). */
 let checksOpen = false;
+/** Opens the Checks list the next time a Pull request tab shows (the git bar's CI status asks). */
+export function openChecksList() {
+  checksOpen = true;
+}
 
 /**
  * Checks, folded to one line by default (counts, and any failing ones under it). Opened, the whole
  * list (failing first) sits in a box of its own height that scrolls, so a long list doesn't push the
  * rest of the pull request down.
  */
-function Checks({ checks, failed, busy, onRerun, live }: { checks: TaskPrCheck[]; failed: number; busy: boolean; onRerun: () => void; live: boolean }) {
+function Checks({
+  checks,
+  failed,
+  busy,
+  onRerun,
+  live,
+  requiredKnown = false,
+  mergeState,
+}: {
+  checks: TaskPrCheck[];
+  failed: number;
+  busy: boolean;
+  onRerun: () => void;
+  live: boolean;
+  /** Which checks the repo requires is known: the summary goes by those. */
+  requiredKnown?: boolean;
+  mergeState?: MergeState;
+}) {
   const [open, setOpenState] = useState(checksOpen);
+  const openLink = useOpenLink();
+  // The open list's scroll: faded edges (and a "more below" line) say there's more to scroll to.
+  const list = useRef<HTMLUListElement>(null);
+  const [edges, setEdges] = useState({ top: false, bottom: false });
+  const measure = useCallback(() => {
+    const el = list.current;
+    if (!el) return setEdges({ top: false, bottom: false });
+    const next = { top: el.scrollTop > 2, bottom: el.scrollTop + el.clientHeight < el.scrollHeight - 2 };
+    setEdges((was) => (was.top === next.top && was.bottom === next.bottom ? was : next));
+  }, []);
+  useLayoutEffect(measure, [measure, open, checks.length]);
   if (!checks.length) return null;
   const setOpen = (v: boolean) => {
     checksOpen = v;
     setOpenState(v);
   };
-  const order = { fail: 0, pending: 1, pass: 2, skipped: 3 };
-  const sorted = [...checks].sort((a, b) => order[a.state] - order[b.state]);
-  const passed = checks.filter((c) => c.state === "pass").length;
-  const pending = checks.filter((c) => c.state === "pending").length;
-  const shown = open ? sorted : sorted.filter((c) => c.state === "fail");
+  // By state (failures first), required ones first within each.
+  const sorted = [...checks].sort((a, b) => CHECK_ORDER[a.state] - CHECK_ORDER[b.state] || Number(!!b.required) - Number(!!a.required));
+  const count = (st: TaskPrCheck["state"]) => checks.filter((c) => c.state === st).length;
+  const passed = count("pass");
+  const skipped = count("skipped");
+  const pending = count("pending");
+  const failing = count("fail");
+  const blocked = count("blocked");
+  const cancelled = count("cancelled");
+  // The summary goes by what holds a merge up. Required checks known: by those (red: one failed;
+  // amber: some not through; green: all passed), optional ones counted apart, in grey. A repo that
+  // requires none: grey (no check holds it up). Not known: by GitHub's verdict, else every check.
+  const required = requiredKnown ? checks.filter((c) => c.required) : [];
+  const reqPassed = required.filter((c) => c.state === "pass" || c.state === "skipped").length;
+  const optionalNotPassing = requiredKnown ? checks.filter((c) => !c.required && c.state !== "pass" && c.state !== "skipped").length : 0;
+  const allThrough = passed + skipped === checks.length;
+  const tone = !live
+    ? "text-muted-foreground"
+    : requiredKnown
+      ? !required.length
+        ? "text-muted-foreground"
+        : required.some((c) => c.state === "fail") ? "text-red-400" : reqPassed === required.length ? "text-emerald-400" : "text-amber-400"
+      : canMerge(mergeState) ? (allThrough ? "text-emerald-400" : "text-muted-foreground")
+        : failing ? "text-red-400" : allThrough ? "text-emerald-400" : "text-amber-400";
+  // Folded: the first few (failures and ones waiting for approval first, all of those however many),
+  // then a line to show the rest. Opened: every check, in a box that scrolls.
+  const attention = sorted.filter((c) => c.state === "fail" || c.state === "blocked").length;
+  const PREVIEW = Math.min(Math.max(4, attention), 8);
+  const shown = open ? sorted : sorted.slice(0, PREVIEW);
+  const hidden = checks.length - shown.length;
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <section className="mt-6">
@@ -417,9 +517,27 @@ function Checks({ checks, failed, busy, onRerun, live }: { checks: TaskPrCheck[]
           <Chevron className="size-3.5 shrink-0 text-muted-foreground" />
           <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Checks</h3>
           <span className="truncate text-xs text-muted-foreground">
-            {passed}/{checks.length} passing
-            {failed ? <span className="text-red-400"> · {failed} failing</span> : null}
-            {pending ? <span className="text-amber-400"> · {pending} running</span> : null}
+            {requiredKnown && required.length ? (
+              <>
+                <span className={tone}>
+                  {reqPassed}/{required.length} required passing
+                </span>
+                {optionalNotPassing ? <span> · {optionalNotPassing} optional not passing</span> : null}
+                <span> · {checks.length} in all</span>
+              </>
+            ) : (
+              <>
+                <span className={tone}>
+                  {passed}/{checks.length} passing
+                </span>
+                {requiredKnown && <span> · none required</span>}
+                {failing ? <span className={requiredKnown ? "" : "text-red-400"}> · {failing} failing</span> : null}
+                {blocked ? <span className={requiredKnown ? "" : "text-amber-400"}> · {blocked} need{blocked === 1 ? "s" : ""} approval</span> : null}
+                {pending ? <span className={requiredKnown ? "" : "text-amber-400"}> · {pending} running</span> : null}
+                {cancelled ? <span> · {cancelled} cancelled</span> : null}
+                {skipped ? <span> · {skipped} skipped</span> : null}
+              </>
+            )}
           </span>
         </button>
         {live && failed > 0 && (
@@ -428,27 +546,46 @@ function Checks({ checks, failed, busy, onRerun, live }: { checks: TaskPrCheck[]
           </Button>
         )}
       </div>
-      {shown.length > 0 && (
-        <ul className={cn("rounded-md border", open && "max-h-72 overflow-y-auto overscroll-contain")}>
+      <div className="relative overflow-hidden rounded-md border">
+        <ul ref={list} onScroll={measure} className={cn(open && "max-h-72 overflow-y-auto overscroll-contain")}>
           {shown.map((c, i) => {
-            const s = CHECK_ICON[c.state];
+            const st = CHECK_ICON[c.state];
             return (
               <li key={`${c.name}:${i}`} className={cn("flex items-center gap-2 px-3 py-1.5 text-xs", i > 0 && "border-t")}>
-                <s.icon className={cn("size-3.5 shrink-0", s.className)} />
+                <st.icon className={cn("size-3.5 shrink-0", st.className)} />
                 <span className="min-w-0 flex-1 truncate" title={c.workflow ? `${c.workflow} / ${c.name}` : c.name}>
                   {c.workflow && <span className="text-muted-foreground">{c.workflow} / </span>}
                   {c.name}
                 </span>
+                {c.required && (
+                  <span className="shrink-0 rounded border px-1 text-[10px] text-muted-foreground" title="The repo requires this check before merging">
+                    required
+                  </span>
+                )}
                 {c.url && (
-                  <button onClick={() => openExternally(c.url!)} className="shrink-0 text-muted-foreground hover:text-foreground" title={c.state === "fail" ? "Open its log" : "Open"}>
-                    {c.state === "fail" ? "Log" : <ArrowUpRight className="size-3.5" />}
+                  <button onClick={() => openLink(c.url!)} className="shrink-0 text-muted-foreground hover:text-foreground" title={c.state === "fail" && c.actions ? "Open its log" : c.state === "blocked" ? "Waiting for someone's approval: open it on GitHub" : "Open"}>
+                    {c.state === "fail" && c.actions ? "Log" : c.state === "blocked" ? "Approve" : <ArrowUpRight className="size-3.5" />}
                   </button>
                 )}
               </li>
             );
           })}
         </ul>
-      )}
+        {/* Scrolled down: a fade at the top. More below: a fade and a line saying so. */}
+        {open && edges.top && <div className="pointer-events-none absolute inset-x-0 top-0 h-6 bg-gradient-to-b from-background to-transparent" />}
+        {open && edges.bottom && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-0 flex h-10 items-end justify-center bg-gradient-to-t from-background via-background/80 to-transparent pb-1">
+            <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
+              <ChevronDown className="size-3" /> Scroll for more
+            </span>
+          </div>
+        )}
+        {!open && hidden > 0 && (
+          <button onClick={() => setOpen(true)} className="flex w-full items-center justify-center gap-1 border-t py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground">
+            <ChevronDown className="size-3" /> Show all {checks.length} checks ({hidden} more)
+          </button>
+        )}
+      </div>
     </section>
   );
 }
@@ -533,6 +670,7 @@ function Reviewers({ pr, busy, live, onAdd }: { pr: TaskPr; busy: boolean; live:
 
 function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: string; busy: boolean; onComment: (body: string) => Promise<boolean> }) {
   const draftKey = `${taskId}:${pr.repoId}`;
+  const openLink = useOpenLink();
   const [text, setTextState] = useState(() => commentDrafts.get(draftKey) ?? "");
   const setText = (t: string) => {
     setTextState(t);
@@ -563,7 +701,7 @@ function Conversation({ pr, taskId, busy, onComment }: { pr: TaskPr; taskId: str
                   <span className="font-medium">{c.author}</span>
                   {c.verdict && REVIEW_STATE[c.verdict] && <span className={REVIEW_STATE[c.verdict].className}>{REVIEW_STATE[c.verdict].label}</span>}
                   {c.path && (
-                    <button onClick={() => c.url && openExternally(c.url)} className="truncate font-mono text-muted-foreground hover:text-foreground" title="Open on GitHub">
+                    <button onClick={() => c.url && openLink(c.url)} className="truncate font-mono text-muted-foreground hover:text-foreground" title="Open on GitHub">
                       {c.path}
                       {c.line ? `:${c.line}` : ""}
                     </button>

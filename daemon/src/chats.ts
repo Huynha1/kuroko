@@ -21,12 +21,12 @@ import { dirname, join, relative } from "node:path";
 import { homedir } from "node:os";
 import { TERMINAL_READ_TOOLS, TERMINAL_SERVER, terminalServer } from "./terminalTools.ts";
 import { REPO_SERVER, REPO_TOOLS, repoServer } from "./repoTools.ts";
-import { retryLogins } from "./mcp.ts";
+import { folderMcpOff, retryLogins } from "./mcp.ts";
 import { generateTitle } from "./titles.ts";
 import { writeHandoff } from "./handoff.ts";
 import { transcript } from "./side.ts";
 import { DRAFT_RULE, IMAGE_RULE } from "./prompts.ts";
-import { getSettings } from "./settings.ts";
+import { getSettings, updateSettings } from "./settings.ts";
 import { sessionMessages } from "./claudeSessions.ts";
 import { trackReply, usageFromResult, type LastReply } from "./usage.ts";
 import { refreshFrom as refreshLimits } from "./limits.ts";
@@ -651,6 +651,40 @@ export async function mcpReconnect(chatId: string, name: string) {
 
 export async function mcpToggle(chatId: string, name: string, enabled: boolean) {
   await ensureLive(chatId).query.toggleMcpServer(name, enabled);
+  // Settings → MCP: "All tasks": the same for every task, new ones too.
+  if (getSettings().mcpScope === "all") setMcpEverywhere(name, enabled, chatId);
+}
+
+/**
+ * Turns a server off or on in every task ("All tasks"): kept in Kuroko's settings (each chat
+ * that starts applies it to its folder), and applied now to the chats already running.
+ */
+export function setMcpEverywhere(name: string, enabled: boolean, except?: string) {
+  const off = getSettings().mcpOff;
+  updateSettings({ mcpOff: enabled ? off.filter((n) => n !== name) : [...off, name] });
+  for (const [id, session] of live) if (id !== except) void session.query.toggleMcpServer(name, enabled).catch(() => {});
+  console.log(`[mcp] a server turned ${enabled ? "on" : "off"} for every task (${live.size} chat(s) running)`);
+}
+
+/**
+ * "All tasks": a chat starting makes its folder match Kuroko's list, changing only what differs
+ * (each change writes Claude Code's config, which restarts idle chats: so none once it matches).
+ * Waits for Claude Code to have its servers first (no message is sent, so no tokens).
+ */
+async function applyMcpEverywhere(q: Query, folder: string) {
+  const s = getSettings();
+  if (s.mcpScope !== "all") return;
+  const want = new Set(s.mcpOff);
+  const have = new Set(folderMcpOff(folder));
+  const changes = [...[...want].filter((n) => !have.has(n)).map((n) => [n, false] as const), ...[...have].filter((n) => !want.has(n)).map((n) => [n, true] as const)];
+  if (!changes.length) return;
+  const known = new Set((await q.mcpServerStatus().catch(() => [])).map((x) => x.name));
+  let done = 0;
+  for (const [name, enabled] of changes) {
+    if (!known.has(name)) continue; // not set up in this folder
+    await q.toggleMcpServer(name, enabled).then(() => done++, () => {});
+  }
+  if (done) console.log(`[mcp] a chat's folder matched to the servers off in every task: ${done} change(s)`);
 }
 
 /**
@@ -874,6 +908,7 @@ function start(chat: Chat, task: Task): Live {
 
   const session: Live = { query: q, inbox, idleTimer: null, closing: false, interrupted: false, terminalCommands: new Set(), lastReply: { model: null, contextTokens: null }, background: new Map(), outputs: new Map(), started: new Map() };
   live.set(chatId, session);
+  void applyMcpEverywhere(q, task.folderPath).catch(() => {});
   void pump(chatId, session);
   return session;
 }

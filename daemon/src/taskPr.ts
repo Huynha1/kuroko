@@ -5,6 +5,7 @@
 
 import { homedir } from "node:os";
 import * as db from "./db.ts";
+import { checkOf, failedRunIds, markRequired, mergeStateOf } from "./checks.ts";
 import { failure, gh, ghState, git } from "./ship.ts";
 import type { GhState, Task, TaskPr, TaskPrAction, TaskPrCheck, TaskRepo } from "./protocol.ts";
 
@@ -27,22 +28,32 @@ const str = (v: unknown): string => (typeof v === "string" ? v : "");
 const loginOf = (v: unknown): string => str((v as { login?: unknown } | null)?.login);
 
 /** One check of the rollup: a check run (status, conclusion) or a commit status (state). */
-function checkOf(c: Record<string, unknown>): TaskPrCheck {
-  const raw = (str(c.state) || (str(c.status) === "COMPLETED" ? str(c.conclusion) : "PENDING") || "PENDING").toUpperCase();
-  const state: TaskPrCheck["state"] = ["SUCCESS", "NEUTRAL"].includes(raw)
-    ? "pass"
-    : raw === "SKIPPED"
-      ? "skipped"
-      : ["FAILURE", "ERROR", "TIMED_OUT", "CANCELLED", "ACTION_REQUIRED", "STARTUP_FAILURE", "STALE"].includes(raw)
-        ? "fail"
-        : "pending";
-  const url = str(c.detailsUrl) || str(c.targetUrl) || null;
-  return { name: str(c.name) || str(c.context) || "Check", workflow: str(c.workflowName) || null, state, url };
+export { failedRunIds } from "./checks.ts";
+
+/**
+ * The checks the repo requires before merging (one small request). gh exits non-zero while a
+ * check fails or runs, with the list still printed; "no required checks" means none. Null: gh
+ * couldn't say (an older gh without --json for this, offline…).
+ */
+async function requiredChecks(cwd: string, n: string, where: string[]): Promise<{ name: string; workflow: string }[] | null> {
+  let out: string;
+  try {
+    out = await gh(cwd, "pr", "checks", n, ...where, "--required", "--json", "name,workflow");
+  } catch (e) {
+    out = String((e as { stdout?: unknown }).stdout ?? "").trim();
+    if (!out) return /no required checks/i.test(failure(e)) ? [] : null;
+  }
+  try {
+    const list = JSON.parse(out) as unknown;
+    return Array.isArray(list) ? list.map((r) => ({ name: str((r as { name?: unknown }).name), workflow: str((r as { workflow?: unknown }).workflow) })).filter((r) => r.name) : null;
+  } catch {
+    return null;
+  }
 }
 
-/** GitHub Actions run ids of the failed checks (from their links), to re-run them. */
-export function failedRunIds(checks: TaskPrCheck[]): string[] {
-  return [...new Set(checks.flatMap((c) => (c.state === "fail" && c.url ? [c.url.match(/\/actions\/runs\/(\d+)/)?.[1] ?? ""] : [])).filter(Boolean))];
+function withRequired(pr: TaskPr, required: { name: string; workflow: string }[] | null): TaskPr {
+  const marked = markRequired(pr.checks, required);
+  return { ...pr, ...marked };
 }
 
 export function parsePr(repoId: string, repoName: string, raw: Record<string, unknown>, inline: unknown[]): TaskPr {
@@ -66,6 +77,8 @@ export function parsePr(repoId: string, repoName: string, raw: Record<string, un
     review: raw.reviewDecision === "APPROVED" ? "approved" : raw.reviewDecision === "CHANGES_REQUESTED" ? "changes" : raw.reviewDecision === "REVIEW_REQUIRED" ? "waiting" : null,
     mergeable: raw.mergeable === "MERGEABLE" ? "yes" : raw.mergeable === "CONFLICTING" ? "conflicts" : "unknown",
     behind: raw.mergeStateStatus === "BEHIND",
+    mergeState: mergeStateOf(raw.mergeStateStatus),
+    requiredKnown: false,
     autoMerge: !!raw.autoMergeRequest,
     checks,
     reviewRequests: (Array.isArray(raw.reviewRequests) ? raw.reviewRequests : []).map((r) => loginOf(r) || str((r as { name?: unknown }).name)).filter(Boolean),
@@ -111,12 +124,13 @@ export async function taskPullRequests(taskId: string): Promise<{ gh: GhState; p
       try {
         const n = await findPr(repo.repoPath, task, r);
         if (n === null) return null;
-        const [view, inline] = await Promise.all([
+        const [view, inline, required] = await Promise.all([
           gh(repo.repoPath, "pr", "view", String(n), "--json", FIELDS),
           gh(repo.repoPath, "api", `repos/{owner}/{repo}/pulls/${n}/comments?per_page=100`).catch(() => "[]"),
+          requiredChecks(repo.repoPath, String(n), []),
         ]);
         const comments = JSON.parse(inline) as unknown;
-        return parsePr(repo.id, repo.name, JSON.parse(view) as Record<string, unknown>, Array.isArray(comments) ? comments : []);
+        return withRequired(parsePr(repo.id, repo.name, JSON.parse(view) as Record<string, unknown>, Array.isArray(comments) ? comments : []), required);
       } catch (e) {
         console.log(`[prs] couldn't read the task's pull request in a repo (${/HTTP \d{3}/.exec(failure(e))?.[0] ?? "no answer"})`);
         return null;
@@ -149,12 +163,13 @@ export async function pullRequestByRepo(repo: string, number: number): Promise<{
   if (state !== "ready") return { gh: state, prs: [] };
   const n = String(number);
   try {
-    const [view, inline] = await Promise.all([
+    const [view, inline, required] = await Promise.all([
       gh(homedir(), "pr", "view", n, "-R", repo, "--json", FIELDS),
       gh(homedir(), "api", `repos/${repo}/pulls/${n}/comments?per_page=100`).catch(() => "[]"),
+      requiredChecks(homedir(), n, ["-R", repo]),
     ]);
     const comments = JSON.parse(inline) as unknown;
-    return { gh: state, prs: [parsePr(`gh:${repo}`, repo, JSON.parse(view) as Record<string, unknown>, Array.isArray(comments) ? comments : [])] };
+    return { gh: state, prs: [withRequired(parsePr(`gh:${repo}`, repo, JSON.parse(view) as Record<string, unknown>, Array.isArray(comments) ? comments : []), required)] };
   } catch (e) {
     throw new Error(failure(e));
   }
@@ -193,7 +208,7 @@ async function runPrAction(cwd: string, where: string[], number: number, action:
       case "rerun": {
         const view = JSON.parse(await gh(cwd, "pr", "view", n, "--json", "statusCheckRollup", ...where)) as { statusCheckRollup?: Record<string, unknown>[] };
         const ids = failedRunIds((view.statusCheckRollup ?? []).map(checkOf));
-        if (!ids.length) throw new Error("No failed GitHub Actions runs to re-run (other checks re-run from their own site).");
+        if (!ids.length) throw new Error("No failed or cancelled GitHub Actions runs to re-run (other checks re-run from their own site).");
         for (const id of ids) await gh(cwd, "run", "rerun", id, "--failed", ...where);
         break;
       }

@@ -247,7 +247,7 @@ const previewMcp: { name: string; status: "connected" | "failed" | "needs-auth" 
   { name: "claude.ai Google Drive", status: "needs-auth", error: null, scope: "claudeai", target: "https://drivemcp.googleapis.com/mcp/v1", tools: 0 },
 ];
 const inHours = (h: number) => new Date(Date.now() + h * 3_600_000).toISOString();
-const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null, obsidianVault: null };
+const previewSettings: AgentSettings = { compactAt: null, defaultModel: null, defaultEffort: null, defaultMode: "default", maxRunning: null, sideModel: "sonnet", cloneDir: null, obsidianVault: null, mcpScope: "task" as const, mcpOff: [] as string[] };
 // localhost:1420/?empty: a first launch, with no repos, projects or tasks yet.
 if (new URLSearchParams(location.search).has("empty")) {
   repos.length = 0;
@@ -467,6 +467,17 @@ const findTask = (taskId: unknown) => {
   return t;
 };
 
+// Sample checks: a real failure, one waiting for approval, one from outside Actions, one cancelled, one running.
+const PREVIEW_CHECKS = [
+  { name: "test", workflow: "CI", state: "fail", url: "https://github.com/example/web-app/actions/runs/1/job/2", actions: true, required: true },
+  { name: "deploy-staging", workflow: "Deploy", state: "blocked", url: "https://github.com/example/web-app/actions/runs/2/job/5", actions: true },
+  { name: "security-scan", workflow: null, state: "fail", url: "https://ci.example.com/scan/9", actions: false },
+  { name: "e2e", workflow: "CI", state: "cancelled", url: "https://github.com/example/web-app/actions/runs/1/job/6", actions: true },
+  { name: "lint", workflow: "CI", state: "pass", url: "https://github.com/example/web-app/actions/runs/1/job/3", actions: true, required: true },
+  { name: "build", workflow: "CI", state: "pass", url: "https://github.com/example/web-app/actions/runs/1/job/4", actions: true, required: true },
+  { name: "preview", workflow: "Deploy", state: "pending", url: null, actions: false },
+] as const;
+
 function handle(method: string, p: Record<string, unknown>): unknown {
   switch (method) {
     case "jira.signIn":
@@ -484,7 +495,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
     case "jira.issue": {
       const i = JIRA_ISSUES.find((x) => x.key === p.key);
       if (!i) throw new Error("Jira couldn't find that ticket.");
-      return { ...i, ...(JIRA_TEXT[i.key] ?? { description: "", acceptanceCriteria: null }), comments: [...(JIRA_COMMENTS[i.key] ?? [])] };
+      return { ...i, reporter: "Priya Shah", ...(JIRA_TEXT[i.key] ?? { description: "", acceptanceCriteria: null }), comments: [...(JIRA_COMMENTS[i.key] ?? [])] };
     }
     case "jira.comment": {
       const c = { id: crypto.randomUUID().slice(0, 8), author: "You", created: new Date().toISOString(), body: String(p.text ?? "").trim() };
@@ -622,6 +633,12 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       const g = previewGateways.find((x) => (method === "gateways.importActive" ? x.active : x.id === p.id))!;
       g.key = method === "gateways.removeKey" ? null : { last4: "Zz09", savedAt: new Date().toISOString() };
       g.canImport = g.keyChanged = false;
+      changed();
+      return null;
+    }
+    case "mcp.setEverywhere": {
+      const name = String(p.name);
+      previewSettings.mcpOff = p.enabled ? previewSettings.mcpOff.filter((n) => n !== name) : [...new Set([...previewSettings.mcpOff, name])];
       changed();
       return null;
     }
@@ -837,7 +854,7 @@ function handle(method: string, p: Record<string, unknown>): unknown {
           const name = repos.find((x) => x.id === r.repoId)?.name ?? r.repoId;
           // The first repo: a pull request open from the current branch, and an earlier one merged.
           const url = (n: number) => `https://github.com/you/${name}/pull/${n}`;
-          const current = i === 0 && t.branch && gitState !== "noPr" && gitState !== "onMain" ? { number: 131, url: url(131), state: "open" as const, title: "Round the checkout total once", branch: t.branch } : null;
+          const current = i === 0 && t.branch && gitState !== "noPr" && gitState !== "onMain" ? { number: 131, url: url(131), state: "open" as const, title: "Round the checkout total once", branch: t.branch, checks: PREVIEW_CHECKS, mergeState: "blocked" as const } : null;
           const earlier = i === 0 && t.branch && gitState !== "noPr" && gitState !== "onMain" ? { number: 128, url: url(128), state: "merged" as const, title: "Show cents in the cart", branch: "agent/show-cents" } : null;
           return {
             repoId: r.repoId, name, folder: name, branch: gitState === "onMain" ? r.baseBranch : t.branch || null, base: r.baseBranch,
@@ -1209,12 +1226,11 @@ function handle(method: string, p: Record<string, unknown>): unknown {
             review: "changes",
             mergeable: "yes",
             behind: true,
+            mergeState: "behind",
+            requiredKnown: true,
             autoMerge: false,
             checks: [
-              { name: "test", workflow: "CI", state: "fail", url: "https://github.com/example/web-app/actions/runs/1/job/2" },
-              { name: "lint", workflow: "CI", state: "pass", url: "https://github.com/example/web-app/actions/runs/1/job/3" },
-              { name: "build", workflow: "CI", state: "pass", url: "https://github.com/example/web-app/actions/runs/1/job/4" },
-              { name: "preview", workflow: "Deploy", state: "pending", url: null },
+              ...PREVIEW_CHECKS,
             ],
             reviewRequests: ["jo-r"],
             reviews: [{ author: "sam-k", state: "CHANGES_REQUESTED", body: "Nearly there: one case left (see the line comment).", at: at(5) }],

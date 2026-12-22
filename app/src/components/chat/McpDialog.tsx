@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { KeyRound, Loader2, RotateCcw } from "lucide-react";
 import { McpSignInDialog, type SignInRequest } from "@/components/McpSignIn";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { useAgentSettings } from "@/lib/agentSettings";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import { isConnector } from "@/lib/mcp";
@@ -30,6 +31,7 @@ export function McpDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
+  const scope = useAgentSettings()?.mcpScope ?? "task";
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -83,7 +85,8 @@ export function McpDialog({
           <DialogTitle>MCP servers</DialogTitle>
           <DialogDescription>
             From Claude Code's settings (<code>claude mcp add</code>, <code>~/.claude.json</code>, the project's{" "}
-            <code>.mcp.json</code>). Turning one off lasts for this chat's session.
+            <code>.mcp.json</code>).{" "}
+            {scope === "all" ? "Turning one off or on applies to every task (Settings → MCP servers)." : "Turning one off or on applies to this task, all its chats (Settings → MCP servers can make it every task)."}
           </DialogDescription>
         </DialogHeader>
         {!servers && !error && (

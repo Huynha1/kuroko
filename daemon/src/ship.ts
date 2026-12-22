@@ -5,6 +5,7 @@
 import { execFile, spawn } from "node:child_process";
 import { relative } from "node:path";
 import { promisify } from "node:util";
+import { checkOf, mergeStateOf } from "./checks.ts";
 import * as db from "./db.ts";
 import { baseRef } from "./tasks.ts";
 import type { GhState, IncomingCommits, PullRequest, ShipRepo, ShipStatus, Task, TaskRepo } from "./protocol.ts";
@@ -92,18 +93,22 @@ const notGitHub = (e: unknown) => /not a git(hub)? repo|none of the git remotes|
  */
 async function pullRequestWithHead(cwd: string, branch: string): Promise<{ pr: PullRequest; head: string } | null> {
   try {
-    const list = JSON.parse(await gh(cwd, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,isDraft,title,headRefOid")) as {
+    const list = JSON.parse(await gh(cwd, "pr", "list", "--head", branch, "--state", "all", "--limit", "1", "--json", "number,url,state,isDraft,title,headRefOid,statusCheckRollup,mergeStateStatus")) as {
       number: number;
       url: string;
       state: string;
       isDraft: boolean;
       title: string;
       headRefOid?: string;
+      statusCheckRollup?: Record<string, unknown>[];
+      mergeStateStatus?: string;
     }[];
     const pr = list[0];
     if (!pr) return null;
     const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.isDraft ? "draft" : "open";
-    return { pr: { number: pr.number, url: pr.url, state, title: pr.title, branch }, head: pr.headRefOid ?? "" };
+    // Checks matter while it's open: the git bar shows them, and offers to fix real failures.
+    const checks = state === "open" || state === "draft" ? (pr.statusCheckRollup ?? []).map(checkOf) : undefined;
+    return { pr: { number: pr.number, url: pr.url, state, title: pr.title, branch, ...(checks ? { checks, mergeState: mergeStateOf(pr.mergeStateStatus) } : {}) }, head: pr.headRefOid ?? "" };
   } catch (e) {
     if (notGitHub(e)) return null;
     throw e;

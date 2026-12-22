@@ -30,8 +30,15 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
   // ⌘F: tmux's own search through the whole scrollback (it highlights the matches and
   // scrolls there itself; it can't say how many there are).
   const [findOpen, closeFind, findNonce] = useFindRequest(`term:${taskId}:${session}`);
+  // tmux may be in copy mode (scrolled back, text selected, or a search): typing there runs
+  // tmux's copy-mode commands ("f" waits to "jump to forward"), not the shell. Set by anything
+  // that can start copy mode; the next key typed leaves copy mode first, then goes to the shell.
+  const mayBeInCopyMode = useRef(false);
   const findEngine: FindEngine = {
-    search: (q) => void daemon.terminalFind(taskId, session, "find", q).catch(() => {}),
+    search: (q) => {
+      mayBeInCopyMode.current = true;
+      void daemon.terminalFind(taskId, session, "find", q).catch(() => {});
+    },
     next: () => void daemon.terminalFind(taskId, session, "next").catch(() => {}),
     prev: () => void daemon.terminalFind(taskId, session, "prev").catch(() => {}),
     clear: () => void daemon.terminalFind(taskId, session, "end").catch(() => {}),
@@ -114,11 +121,25 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       }
     })();
 
+    // Writes go out in order: one may wait for copy mode to be left first.
+    let queue: Promise<unknown> = Promise.resolve();
     const write = (data: string) => {
       // Not xterm's answers to tmux's questions on attach: late, tmux types them into the pane.
       const keys = withoutTerminalReplies(data);
-      if (ptyId !== null && keys) void invoke("pty_write", { id: ptyId, data: keys });
+      if (ptyId === null || !keys) return;
+      // A key typed (not a mouse report: those are how tmux scrolls and selects) after
+      // something that can start copy mode: leave it (if in it), then type.
+      if (mayBeInCopyMode.current && !/^\x1b\[(<|M)/.test(keys)) {
+        mayBeInCopyMode.current = false;
+        queue = daemon.terminalFind(taskId, session, "end").catch(() => {});
+      }
+      const id = ptyId;
+      queue = queue.then(() => invoke("pty_write", { id, data: keys })).catch(() => {});
     };
+    // Scrolling back or pressing to select may start copy mode.
+    const mayStartCopyMode = () => (mayBeInCopyMode.current = true);
+    container.addEventListener("wheel", mayStartCopyMode, { capture: true, passive: true });
+    container.addEventListener("mousedown", mayStartCopyMode, { capture: true });
     const input = term.onData(write);
     // Mac text keys, as in Terminal and iTerm: xterm sends nothing for ⌘ keys, and ⌥ arrows
     // as codes shells don't read as word moves.
@@ -152,6 +173,8 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
       cancelAnimationFrame(frame);
       clearTimeout(settle);
       observer.disconnect();
+      container.removeEventListener("wheel", mayStartCopyMode, { capture: true });
+      container.removeEventListener("mousedown", mayStartCopyMode, { capture: true });
       input.dispose();
       links.dispose();
       if (ptyId !== null) void invoke("pty_close", { id: ptyId });

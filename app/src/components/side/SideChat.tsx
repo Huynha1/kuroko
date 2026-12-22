@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keepDraft, recallDraft } from "@/lib/composerDrafts";
 import { ImageTaskContext } from "@/components/chat/ReplyImage";
+import { filesFromClipboard, PendingFiles, type PendingFile } from "@/components/chat/Attachments";
 import { ArrowUp, Eye, FileText, Globe, MessagesSquare, Search, Square, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Markdown } from "@/components/chat/Markdown";
@@ -12,7 +13,10 @@ import { daemon } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import type { Chat, ChatModel, Task } from "@/types";
 
-const PLACEHOLDER = "Ask about this task… (⇧↩ for a new line)";
+const PLACEHOLDER = "Ask about this task… (⇧↩ for a new line, ⌘V to paste an image)";
+const IMAGE_TYPES = ["image/png", "image/jpeg", "image/gif", "image/webp"];
+const MAX_IMAGES = 6;
+const MAX_IMAGE_BYTES = 5 * 1024 * 1024;
 
 const TOOL_ICONS: Record<string, typeof Wrench> = { Read: FileText, Grep: Search, Glob: Search, WebFetch: Globe, WebSearch: Globe };
 
@@ -65,6 +69,21 @@ export function SideChat({
   // What was left in the box when you went to another task (until a restart).
   const [draft, setDraft] = useState(() => recallDraft(`side:${id}`).text);
   useEffect(() => keepDraft(`side:${id}`, draft), [id, draft]);
+  // Images pasted into the box: sent with the next question (kept only until then).
+  const [images, setImages] = useState<PendingFile[]>([]);
+  const [pasteNote, setPasteNote] = useState<string | null>(null);
+  const paste = async (list: FileList) => {
+    const { files, skipped } = await filesFromClipboard(list);
+    const ok = files.filter((f) => IMAGE_TYPES.includes(f.mediaType) && (f.size ?? 0) <= MAX_IMAGE_BYTES);
+    const notes: string[] = [];
+    if (files.length > ok.length || skipped.length) notes.push("Only PNG, JPEG, GIF or WebP images up to 5 MB can go to a side chat.");
+    setImages((had) => {
+      const room = Math.max(0, MAX_IMAGES - had.length);
+      if (ok.length > room) notes.push(`Up to ${MAX_IMAGES} images at a time.`);
+      return [...had, ...ok.slice(0, room)];
+    });
+    setPasteNote(notes.length ? notes.join(" ") : null);
+  };
   const input = useRef<HTMLTextAreaElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const atBottom = useRef(true);
@@ -91,10 +110,13 @@ export function SideChat({
 
   const send = () => {
     const text = draft.trim();
-    if (!text || state.busy) return;
+    if ((!text && !images.length) || state.busy) return;
     setDraft("");
+    const sent = images.flatMap((f) => (f.preview ? [f.preview] : []));
+    setImages([]);
+    setPasteNote(null);
     atBottom.current = true;
-    void askSide(id, task.id, text, chats.map((c) => c.id), model === "default" ? null : model);
+    void askSide(id, task.id, text, chats.map((c) => c.id), model === "default" ? null : model, sent);
   };
 
   const typing = { fontSize: 14 * zoom, lineHeight: `${20 * zoom}px`, padding: 6 * zoom, minHeight: 32 * zoom };
@@ -141,7 +163,14 @@ export function SideChat({
             {state.messages.map((m, i) =>
               m.role === "user" ? (
                 <div key={i} className="flex flex-col items-end gap-1.5 pt-2 duration-200 animate-in fade-in-0 slide-in-from-bottom-1">
-                  <UserBubble text={m.text}>{m.text}</UserBubble>
+                  {m.images?.length ? (
+                    <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
+                      {m.images.map((src, j) => (
+                        <img key={j} src={src} alt="Pasted image" className="max-h-40 max-w-56 rounded-lg border object-contain" />
+                      ))}
+                    </div>
+                  ) : null}
+                  {m.text && <UserBubble text={m.text}>{m.text}</UserBubble>}
                 </div>
               ) : m.role === "assistant" ? (
                 <Reply
@@ -175,6 +204,8 @@ export function SideChat({
       {/* The message box, like a chat's (zoomed with it; the textarea scales its text instead, see ChatView). */}
       <div className="shrink-0 border-t px-3 pt-3 pb-3" style={zoom !== 1 ? { zoom } : undefined}>
         <div className="relative mx-auto max-w-3xl rounded-xl border border-input bg-transparent transition-colors focus-within:border-sky-500/70 dark:bg-input/30">
+          <PendingFiles files={images} onRemove={(fid) => setImages((had) => had.filter((f) => f.id !== fid))} />
+          {pasteNote && <p className="px-3 pt-2 text-[11px] text-amber-400">{pasteNote}</p>}
           <div className="flex px-1.5 pt-1.5">
             <div
               ref={sizer}
@@ -192,6 +223,12 @@ export function SideChat({
                 value={draft}
                 rows={1}
                 onChange={(e) => setDraft(e.target.value)}
+                onPaste={(e) => {
+                  // A screenshot or copied image: added above the box (text still pastes as text).
+                  if (!e.clipboardData.files.length) return;
+                  e.preventDefault();
+                  void paste(e.clipboardData.files);
+                }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                     e.preventDefault();
@@ -237,7 +274,7 @@ export function SideChat({
                 size="icon"
                 className="size-7.5 shrink-0 rounded-full transition-[background-color,color,opacity,transform] duration-200 ease-out animate-in fade-in-0 zoom-in-75 active:scale-90 disabled:scale-95"
                 onClick={send}
-                disabled={!draft.trim()}
+                disabled={!draft.trim() && !images.length}
                 title="Send (↩)"
               >
                 <ArrowUp className="size-4" />

@@ -225,6 +225,17 @@ const WATCHED = [
   join(CONFIG_DIR, "plugins", "installed_plugins.json"),
 ];
 
+/** The servers Claude Code has turned off for a folder (its per-project setting in ~/.claude.json). */
+export function folderMcpOff(folder: string): string[] {
+  try {
+    const json = JSON.parse(readFileSync(WATCHED[0], "utf8")) as { projects?: Record<string, { disabledMcpServers?: unknown }> };
+    const list = json.projects?.[folder]?.disabledMcpServers;
+    return Array.isArray(list) ? list.filter((n): n is string => typeof n === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
 /** The MCP-related parts of a config file, as one string to compare. */
 function serversIn(file: string): string {
   let json: Record<string, unknown>;

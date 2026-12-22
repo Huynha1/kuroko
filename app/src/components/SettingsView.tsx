@@ -414,7 +414,7 @@ export function SettingsView({
                   <JiraSettings />
                 </>
               )}
-              {section === "mcp" && <McpSection />}
+              {section === "mcp" && <McpSection agentSettings={agentSettings} />}
               {section === "skills" && <SkillsSection />}
               {section === "prompts" && (
                 <>

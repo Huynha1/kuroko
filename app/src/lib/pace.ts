@@ -20,25 +20,82 @@ export interface Pace {
   leftAtReset: number;
 }
 
-/** 60% used halfway through is ahead of pace: at that rate it runs out before it resets. */
-export function paceOf(percent: number, resetsAt: string | null, windowMs: number, now = Date.now()): Pace | null {
+/** Every day of the week (0 Sunday … 6 Saturday, as Date.getDay()). */
+export const ALL_DAYS = [0, 1, 2, 3, 4, 5, 6];
+
+/** Time between two moments that falls on the days counted (local days, as the user lives them). */
+export function countedMs(from: number, to: number, days: number[]): number {
+  if (!(to > from)) return 0;
+  const on = new Set(days);
+  let total = 0;
+  let t = from;
+  while (t < to) {
+    const d = new Date(t);
+    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    const end = Math.min(next, to);
+    if (on.has(d.getDay())) total += end - t;
+    t = end;
+  }
+  return total;
+}
+
+/** The moment `ms` of counted time after `from` (Infinity when no day counts). */
+export function afterCounted(from: number, ms: number, days: number[]): number {
+  const on = new Set(days);
+  if (!on.size) return Infinity;
+  let t = from;
+  let need = ms;
+  for (let i = 0; i < 4000; i++) {
+    const d = new Date(t);
+    const next = new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1).getTime();
+    if (on.has(d.getDay())) {
+      if (t + need <= next) return t + need;
+      need -= next - t;
+    }
+    t = next;
+  }
+  return Infinity;
+}
+
+/**
+ * 60% used halfway through is ahead of pace: at that rate it runs out before it resets.
+ * `days`: only these days count as time going by (say Monday to Friday for a work budget):
+ * the window's share gone, the rate and the projection all count those days alone.
+ */
+export function paceOf(percent: number, resetsAt: string | null, windowMs: number, now = Date.now(), days: number[] = ALL_DAYS): Pace | null {
   if (!resetsAt || !(windowMs > 0)) return null;
   const reset = Date.parse(resetsAt);
   const left = reset - now;
   if (!Number.isFinite(left)) return null;
-  const elapsed = Math.max(0, Math.min(1, 1 - left / windowMs));
+  const someDays = days.length > 0 && days.length < 7;
+  const start = reset - windowMs;
+  const total = someDays ? countedMs(start, reset, days) : windowMs;
+  if (!(total > 0)) return null;
+  const gone = someDays ? countedMs(start, Math.min(now, reset), days) : windowMs - left;
+  const elapsed = Math.max(0, Math.min(1, gone / total));
   const used = Math.max(0, Math.min(100, percent));
   const gap = used - elapsed * 100;
   const pace = gap > 5 ? "ahead" : gap < -5 ? "under" : "on";
   let runsOutAt: number | null = null;
   let leftAtReset = 100 - used;
   if (elapsed > 0 && used > 0) {
-    const perMs = used / (elapsed * windowMs);
-    const at = now + (100 - used) / perMs;
+    const perMs = used / (elapsed * total);
+    const need = (100 - used) / perMs;
+    const at = someDays ? afterCounted(now, need, days) : now + need;
     if (at < reset) runsOutAt = at;
     leftAtReset = Math.max(0, 100 - used / elapsed);
   }
   return { elapsed, pace, early: elapsed < 0.1, runsOutAt, leftAtReset };
+}
+
+/** "Mon–Fri", "Mon, Wed, Fri", "every day": the days a pace counts, for its hover text. */
+export function daysText(days: number[]): string {
+  const set = new Set(days);
+  if (set.size === 7 || set.size === 0) return "every day";
+  const order = [1, 2, 3, 4, 5, 6, 0].filter((d) => set.has(d));
+  const name = (d: number) => ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d];
+  const run = order.every((d, i) => i === 0 || [1, 2, 3, 4, 5, 6, 0].indexOf(d) === [1, 2, 3, 4, 5, 6, 0].indexOf(order[i - 1]) + 1);
+  return run && order.length > 2 ? `${name(order[0])}–${name(order[order.length - 1])}` : order.map(name).join(", ");
 }
 
 /** Portkey's budget window: from its start to its reset, else a week or a month by its period. */
@@ -49,8 +106,9 @@ export function portkeyWindowMs(b: PortkeyBudget): number {
 }
 
 /** The hover text's pace line: "Ahead of pace: … At this rate it runs out around Thu 3:10 pm." */
-export function paceText(p: Pace, percent: number): string {
-  const gone = `${Math.round(p.elapsed * 100)}% of the window gone`;
+export function paceText(p: Pace, percent: number, days: number[] = ALL_DAYS): string {
+  const some = days.length > 0 && days.length < 7;
+  const gone = `${Math.round(p.elapsed * 100)}% of the ${some ? `${daysText(days)} time` : "window"} gone`;
   const used = `${Math.round(percent)}% used`;
   if (p.early) return `Too early to judge pace: ${used}, ${gone}.`;
   if (p.pace === "ahead") {

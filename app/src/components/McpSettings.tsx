@@ -5,7 +5,7 @@ import { McpSignInDialog, type SignInRequest } from "@/components/McpSignIn";
 import { daemon, errorText } from "@/lib/daemon";
 import { cn } from "@/lib/utils";
 import { isConnector } from "@/lib/mcp";
-import type { McpServer } from "@/types";
+import type { AgentSettings, McpServer } from "@/types";
 
 type Transport = "http" | "sse" | "stdio";
 
@@ -14,7 +14,9 @@ type Transport = "http" | "sse" | "stdio";
  * state. Adding and removing run `claude mcp add` / `remove`, so they're shared
  * with the CLI and other apps. Logging in (OAuth) opens the sign-in page in the browser.
  */
-export function McpSection() {
+export function McpSection({ agentSettings }: { agentSettings: AgentSettings }) {
+  const everywhere = agentSettings.mcpScope === "all";
+  const setScope = (mcpScope: AgentSettings["mcpScope"]) => void daemon.setAgentSettings({ mcpScope }).catch((err) => setError(errorText(err)));
   const [servers, setServers] = useState<McpServer[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,6 +70,38 @@ export function McpSection() {
         same as <code>claude mcp add</code> / <code>remove</code>, so the CLI sees them too. Chats pick them up when they
         next start; a chat's <code>/mcp</code> shows its own servers (including the project's <code>.mcp.json</code>).
       </p>
+
+      {/* Where turning a server off (or on) applies: the task it's done in, or every task. */}
+      <div className="mb-5 rounded-lg border p-3">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="min-w-0">
+            <p className="text-sm font-medium">Turning a server off applies to</p>
+            <p className="mt-0.5 text-xs leading-relaxed text-muted-foreground">
+              {everywhere
+                ? "Every task, new ones too: switch servers off below or in any chat's /mcp. A chat applies the list to its task when it starts."
+                : "The task it's done in (all its chats): each task keeps its own, and new tasks start with every server on."}
+            </p>
+          </div>
+          <div role="radiogroup" className="flex shrink-0 rounded-md bg-muted/60 p-0.5 text-xs">
+            {(
+              [
+                ["task", "This task"],
+                ["all", "All tasks"],
+              ] as const
+            ).map(([v, label]) => (
+              <button
+                key={v}
+                role="radio"
+                aria-checked={agentSettings.mcpScope === v}
+                onClick={() => setScope(v)}
+                className={cn("rounded px-2.5 py-1 transition-colors", agentSettings.mcpScope === v ? "bg-background font-medium text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
 
       <div className="mb-2 flex items-center justify-between">
         <h3 className="text-xs font-medium tracking-wide text-muted-foreground uppercase">Servers</h3>
@@ -161,6 +195,17 @@ export function McpSection() {
                           >
                             <KeyRound className="size-3.5" />
                           </IconBtn>
+                        )}
+                        {everywhere && (
+                          <button
+                            role="switch"
+                            aria-checked={!agentSettings.mcpOff.includes(s.name)}
+                            onClick={() => act(s.name, () => daemon.mcpSetEverywhere(s.name, agentSettings.mcpOff.includes(s.name)))}
+                            title={agentSettings.mcpOff.includes(s.name) ? "Off in every task: turn on" : "On in every task: turn off"}
+                            className={cn("relative mx-1 h-5 w-9 rounded-full transition-colors", agentSettings.mcpOff.includes(s.name) ? "bg-muted" : "bg-sky-500")}
+                          >
+                            <span className={cn("absolute top-0.5 left-0.5 size-4 rounded-full bg-white transition-transform", !agentSettings.mcpOff.includes(s.name) && "translate-x-4")} />
+                          </button>
                         )}
                         <IconBtn title="Reconnect" onClick={() => act(s.name, () => daemon.mcpSettingsReconnect(s.name))}>
                           <RotateCcw className="size-3.5" />

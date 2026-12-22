@@ -211,7 +211,10 @@ function tokenOps(site: string, email: string, token: string): Ops {
   return {
     site,
     search: (jql, fields, max, next) => go("POST", "/rest/api/3/search/jql", { jql, fields, maxResults: max, ...(next ? { nextPageToken: next } : {}) }),
-    issue: (key, o) => go("GET", `/rest/api/3/issue/${k(key)}${o.fields ? `?fields=${o.fields.join(",")}` : o.names ? "?expand=names" : ""}`),
+    issue: (key, o) => {
+      const q = [o.fields ? `fields=${o.fields.join(",")}` : "", o.names ? "expand=names" : ""].filter(Boolean).join("&");
+      return go("GET", `/rest/api/3/issue/${k(key)}${q ? `?${q}` : ""}`);
+    },
     comment: (key, text) => go("POST", `/rest/api/3/issue/${k(key)}/comment`, { body: textToAdf(text) }),
     transitions: (key) => go("GET", `/rest/api/3/issue/${k(key)}/transitions`),
     transition: async (key, id) => void (await go("POST", `/rest/api/3/issue/${k(key)}/transitions`, { transition: { id } })),
@@ -501,6 +504,7 @@ export async function myIssues(): Promise<JiraIssue[]> {
     next = strOf(r.nextPageToken) ?? undefined;
     if (!next || r.isLast === true) break;
   }
+  console.log(`[jira] your tickets: ${out.length}, ${out.filter((i) => i.parent).length} with an epic or parent`);
   return out;
 }
 
@@ -508,7 +512,8 @@ export async function myIssues(): Promise<JiraIssue[]> {
 export async function issue(key: string): Promise<JiraIssueDetail> {
   if (!KEY_RE.test(key)) throw new Error("Not a ticket key.");
   const o = await ops();
-  const r = obj(await o.issue(key, { names: true }));
+  // Every field asked for (Atlassian's tool may send only a few unless asked); if it won't take that, the usual read.
+  const r = obj(await o.issue(key, { names: true, fields: ["*all"] }).catch(() => o.issue(key, { names: true })));
   const base = issueOf(r, o.site);
   if (!base) throw new Error("Jira couldn't find that ticket.");
   const f = obj(r.fields) as Fields;
@@ -520,8 +525,19 @@ export async function issue(key: string): Promise<JiraIssueDetail> {
     const one = commentOf(c);
     return one ? [one] : [];
   });
-  return { ...base, description: fieldText(f.description), acceptanceCriteria: ac || null, comments: comments.slice(-50) };
+  const reporter = strOf(obj(f.reporter).displayName) ?? null;
+  // Which fields came back (names only, never values): once per run, to see what a site sends.
+  if (!fieldsNoted) {
+    fieldsNoted = true;
+    const keys = Object.keys(f);
+    console.log(
+      `[jira] a ticket read: ${keys.length} field(s) (${keys.filter((k) => !k.startsWith("customfield_")).join(", ")}; ${keys.filter((k) => k.startsWith("customfield_")).length} custom); epic ${base.parent ? "yes" : "no"}, reporter ${reporter ? "yes" : "no"}`,
+    );
+  }
+  return { ...base, reporter, description: fieldText(f.description), acceptanceCriteria: ac || null, comments: comments.slice(-50) };
 }
+
+let fieldsNoted = false;
 
 function commentOf(raw: unknown): JiraComment | null {
   const c = obj(raw);

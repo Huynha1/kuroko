@@ -18,6 +18,8 @@ export const DEFAULT_SETTINGS: AgentSettings = {
   sideModel: "sonnet",
   cloneDir: null,
   obsidianVault: null,
+  mcpScope: "task",
+  mcpOff: [],
 };
 
 let current: AgentSettings = load();
@@ -45,6 +47,9 @@ export function updateSettings(change: Partial<AgentSettings>): AgentSettings {
   if (next.obsidianVault !== null && (typeof next.obsidianVault !== "string" || !next.obsidianVault.trim())) throw new Error("Pick your vault's folder.");
   if (next.defaultEffort !== null && !(EFFORTS as readonly string[]).includes(next.defaultEffort)) throw new Error("invalid effort");
   if (!(CHAT_MODES as readonly string[]).includes(next.defaultMode)) throw new Error("invalid mode");
+  if (next.mcpScope !== "task" && next.mcpScope !== "all") throw new Error("invalid MCP scope");
+  if (!Array.isArray(next.mcpOff) || !next.mcpOff.every((n) => typeof n === "string" && n.length > 0 && n.length < 200)) throw new Error("invalid MCP list");
+  next.mcpOff = [...new Set(next.mcpOff)];
   if (next.maxRunning !== null && !(Number.isInteger(next.maxRunning) && next.maxRunning >= 1 && next.maxRunning <= 50)) {
     throw new Error("The cap must be between 1 and 50 agents.");
   }

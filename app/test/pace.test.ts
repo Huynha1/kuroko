@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DAY_MS, HOUR_MS, WEEK_MS, paceOf, portkeyWindowMs, resetText } from "../src/lib/pace.ts";
+import { DAY_MS, HOUR_MS, WEEK_MS, daysText, paceOf, portkeyWindowMs, resetText } from "../src/lib/pace.ts";
 
 const now = Date.parse("2026-12-18T12:00:00Z");
 const resetIn = (ms: number) => new Date(now + ms).toISOString();
@@ -57,4 +57,43 @@ test("resetText: a monthly policy a while off counts the days; no reset time, no
   const now = new Date(2026, 11, 13, 10, 0).getTime();
   assert.equal(resetText(new Date(2027, 0, 1, 0, 0).toISOString(), now), "Resets in 19 days");
   assert.equal(resetText(null, now), null);
+});
+
+// Local dates (as the user lives them), so these hold in any time zone. 2026-12-14 is a Monday.
+const local = (d: number, h = 0) => new Date(2026, 11, d, h).getTime();
+const WEEKDAYS = [1, 2, 3, 4, 5];
+
+test("weekdays only: the weekend doesn't count as time going by", () => {
+  // A week from Monday 00:00 to the next Monday. Wednesday noon: 2.5 of 5 weekdays gone.
+  const reset = new Date(local(21)).toISOString();
+  const p = paceOf(50, reset, local(21) - local(14), local(16, 12), WEEKDAYS)!;
+  assert.equal(p.elapsed, 0.5);
+  assert.equal(p.pace, "on");
+  // Counting every day, the same moment is 2.5 of 7 days gone: 50% used is ahead.
+  assert.equal(paceOf(50, reset, local(21) - local(14), local(16, 12))!.pace, "ahead");
+});
+
+test("weekdays only: Saturday and Sunday leave the pace where Friday did", () => {
+  const reset = new Date(local(21)).toISOString();
+  const win = local(21) - local(14);
+  const sat = paceOf(90, reset, win, local(19, 15), WEEKDAYS)!;
+  const sun = paceOf(90, reset, win, local(20, 9), WEEKDAYS)!;
+  assert.equal(sat.elapsed, 1);
+  assert.equal(sun.elapsed, 1);
+});
+
+test("weekdays only: running out is projected over weekdays", () => {
+  // Monday 2026-12-14 to Monday 2026-12-28 (two weeks). Wednesday noon, 2.5 weekdays gone, 50%
+  // used: the other 50% takes 2.5 more weekdays (the rest of Wednesday, Thursday, Friday), so it
+  // runs out at the end of Friday, Saturday 00:00, well before the reset.
+  const reset = new Date(local(28)).toISOString();
+  const p = paceOf(50, reset, local(28) - local(14), local(16, 12), WEEKDAYS)!;
+  assert.equal(p.pace, "ahead");
+  assert.equal(p.runsOutAt, local(19));
+});
+
+test("daysText names the days counted", () => {
+  assert.equal(daysText([1, 2, 3, 4, 5]), "Mon–Fri");
+  assert.equal(daysText([1, 3, 5]), "Mon, Wed, Fri");
+  assert.equal(daysText([0, 1, 2, 3, 4, 5, 6]), "every day");
 });

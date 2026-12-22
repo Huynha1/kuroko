@@ -345,7 +345,11 @@ async function handle(req: Request): Promise<unknown> {
     case "side.ask": {
       const chatIds = Array.isArray(p.chatIds) ? p.chatIds.filter((x): x is string => typeof x === "string") : [];
       const model = typeof p.model === "string" && p.model ? p.model : null;
-      await side.ask(str(p, "sideId"), str(p, "taskId"), str(p, "text"), chatIds, model);
+      const images = (Array.isArray(p.images) ? p.images : []).flatMap((x) => {
+        const o = x as Record<string, unknown>;
+        return typeof o?.mediaType === "string" && typeof o?.data === "string" ? [{ mediaType: o.mediaType, data: o.data }] : [];
+      });
+      await side.ask(str(p, "sideId"), str(p, "taskId"), typeof p.text === "string" ? p.text : "", chatIds, model, images);
       return null;
     }
     case "side.stop":
@@ -570,6 +574,13 @@ async function handle(req: Request): Promise<unknown> {
 
     case "chats.mcpToggle":
       await chats.mcpToggle(str(p, "chatId"), str(p, "name"), p.enabled === true);
+      // "All tasks": the list in the settings changed too.
+      if (agentSettings.getSettings().mcpScope === "all") broadcast({ event: "state", snapshot: snapshot() });
+      return null;
+    case "mcp.setEverywhere":
+      chats.setMcpEverywhere(str(p, "name"), p.enabled === true);
+      // The list is part of the settings the app shows.
+      broadcast({ event: "state", snapshot: snapshot() });
       return null;
 
     case "chats.contextUsage":
@@ -620,7 +631,7 @@ async function handle(req: Request): Promise<unknown> {
     case "settings.set": {
       // Only the fields sent change; their values are checked in updateSettings.
       const change: Partial<AgentSettings> = {};
-      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning", "sideModel", "cloneDir"] as const) {
+      for (const key of ["compactAt", "defaultModel", "defaultEffort", "defaultMode", "maxRunning", "sideModel", "cloneDir", "mcpScope"] as const) {
         if (key in p) (change as Record<string, unknown>)[key] = p[key];
       }
       const before = agentSettings.getSettings().compactAt;
