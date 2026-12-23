@@ -71,15 +71,17 @@ export function useReorder({
     };
     const move = (ev: PointerEvent) => {
       const at = x ? ev.clientX : ev.clientY;
-      if (!moving && Math.abs(at - origin) < 5) return;
+      // Pulled straight off the row counts too (down into a split, say).
+      const r0 = box.getBoundingClientRect();
+      const cross = x ? ev.clientY : ev.clientX;
+      const off = leaveAfter != null && (cross < (x ? r0.top : r0.left) - leaveAfter || cross > (x ? r0.bottom : r0.right) + leaveAfter);
+      if (!moving && Math.abs(at - origin) < 5 && !off) return;
       if (!moving) {
         moving = true;
         document.documentElement.classList.add("no-select");
       }
       if (leaveAfter != null) {
-        const r = box.getBoundingClientRect();
-        const off = x ? ev.clientY : ev.clientX;
-        if (off < (x ? r.top : r.left) - leaveAfter || off > (x ? r.bottom : r.right) + leaveAfter) {
+        if (off) {
           current = null;
           setDrag(null);
           outside = true;

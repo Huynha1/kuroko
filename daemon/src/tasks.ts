@@ -13,13 +13,15 @@
 
 import { randomUUID } from "node:crypto";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import * as chats from "./chats.ts";
 import { applyRule, projectRule, ruleOnDisk, type BranchRule } from "./branchNames.ts";
 import { moveSessions } from "./claudeSessions.ts";
 import * as db from "./db.ts";
+import * as prLinks from "./prLinks.ts";
+import * as side from "./side.ts";
 import { cloneDir } from "./settings.ts";
 import { EXTRA_SEPARATOR, errorMessage, gh, git, openInTerminal, isTaskSession, taskSessions, tmux, tmuxAttachCommand, tmuxHasSession, tmuxIsIdle, tmuxSessionNames, tmuxFindShell, tmuxNewSession } from "./exec.ts";
 import { COMPLETED_TTL_MS, NEW_CHAT_TITLE, PROJECTS_DIR, TASKS_DIR, TASK_LABELS, type Project, type Repo, type RepoInfo, type Task, type TaskLabel, type TaskRepo } from "./protocol.ts";
@@ -472,18 +474,22 @@ export async function syncTaskBranches(taskId: string): Promise<boolean> {
   if (!task) return false;
   let branch = task.branch;
   let changed = false;
+  // Copies an agent already put on a branch first, so the others take its name rather than a made-up one.
+  const todo: { tr: TaskRepo; own: string }[] = [];
   for (const tr of task.repos) {
     if (tr.branched || !existsSync(tr.worktreePath)) continue;
+    todo.push({ tr, own: await git(tr.worktreePath, "branch", "--show-current").catch(() => "") });
+  }
+  for (const { tr, own } of todo.sort((a, b) => Number(!a.own) - Number(!b.own))) {
     const repo = db.getRepo(tr.repoId);
     if (!repo || !(await worktreeHasWork(tr))) continue;
     // The agent got there first (`git switch -c` with the repo's own naming): keep its branch
     // rather than making another and leaving that one behind (a later rename then fails on it).
-    const own = await git(tr.worktreePath, "branch", "--show-current").catch(() => "");
     if (own && own !== tr.baseBranch) {
       if (await madeSince(tr.worktreePath, own, task.createdAt)) {
         if (!db.getTask(task.id)!.branch) db.setTaskBranch(task.id, own);
         else if (!db.getTask(task.id)!.branches.includes(own)) db.addTaskBranch(task.id, own);
-        branch ??= own;
+        branch ||= own;
       }
       db.setTaskRepoBranched(task.id, tr.repoId);
       changed = true;
@@ -497,7 +503,7 @@ export async function syncTaskBranches(taskId: string): Promise<boolean> {
       console.error(`[branches] ${task.name}/${repo.name}: couldn't create ${branch}: ${errorMessage(err)}`);
       continue;
     }
-    if (!task.branch) db.setTaskBranch(task.id, branch);
+    if (!db.getTask(task.id)!.branch) db.setTaskBranch(task.id, branch);
     db.setTaskRepoBranched(task.id, tr.repoId);
     changed = true;
   }
@@ -510,8 +516,13 @@ export async function syncAllBranches(): Promise<boolean> {
   let changed = false;
   for (const t of db.listTasks()) {
     if (t.completedAt) continue;
-    if (t.repos.some((r) => !r.branched)) changed = (await syncTaskBranches(t.id)) || changed;
-    changed = (await followBranches(t.id)) || changed;
+    try {
+      if (t.repos.some((r) => !r.branched)) changed = (await syncTaskBranches(t.id)) || changed;
+      changed = (await followBranches(t.id)) || changed;
+    } catch (err) {
+      // One task's copy git can't read (its repo moved, say) doesn't stop the tasks after it.
+      console.error(`[branches] ${t.name}: ${errorMessage(err)}`);
+    }
   }
   return changed;
 }
@@ -619,6 +630,7 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
   }
 
   chats.closeTask(task.id);
+  side.closeTask(task.id);
   for (const session of await taskSessions(task)) {
     await tmux("kill-session", "-t", `=${session}`).catch(() => {});
   }
@@ -657,6 +669,7 @@ export async function removeTask(params: { taskId: string; force?: boolean; dele
   }
 
   db.deleteTask(task.id);
+  prLinks.unlinkTask(task.id);
 }
 
 /**
@@ -872,10 +885,11 @@ export async function setTaskProject(taskId: string, projectId: string | null): 
   renameSync(task.folderPath, target);
   const parts = task.repos.map((tr) => ({ tr, repo: db.getRepo(tr.repoId), to: join(target, basename(tr.worktreePath)) }));
   try {
-    for (const { repo, to } of parts) if (repo) await git(repo.repoPath, "worktree", "repair", to);
+    // A freed copy (a completed task's) has no files to repair: it's made in its new place on reopening.
+    for (const { repo, to } of parts) if (repo && existsSync(to)) await git(repo.repoPath, "worktree", "repair", to);
   } catch (err) {
     renameSync(target, task.folderPath);
-    for (const { repo, tr } of parts) if (repo) await git(repo.repoPath, "worktree", "repair", tr.worktreePath).catch(() => {});
+    for (const { repo, tr } of parts) if (repo && existsSync(tr.worktreePath)) await git(repo.repoPath, "worktree", "repair", tr.worktreePath).catch(() => {});
     throw new Error(`Couldn't move the task: ${errorMessage(err)}`);
   }
   const moved = parts.flatMap(({ repo, to }) => (repo ? [{ repo, to }] : []));
@@ -1320,7 +1334,8 @@ function nextFreePort(): number {
 /** .env, .env.local etc. are usually untracked, so a fresh worktree lacks them. */
 function copyEnvFiles(repo: string, worktree: string) {
   for (const file of readdirSync(repo)) {
-    if (/^\.env(\..+)?$/.test(file) && !existsSync(join(worktree, file))) {
+    // Files only: a folder called .env (a Python environment) can't be copied this way.
+    if (/^\.env(\..+)?$/.test(file) && !existsSync(join(worktree, file)) && statSync(join(repo, file), { throwIfNoEntry: false })?.isFile()) {
       copyFileSync(join(repo, file), join(worktree, file));
     }
   }

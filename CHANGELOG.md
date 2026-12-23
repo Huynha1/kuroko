@@ -9,6 +9,30 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.67 (2026-12-23)
+
+- **Settings opens in one go over a web page.** It showed for a moment, vanished, then faded in again. Dialogs and menus did the same.
+
+- **A new split only offers what isn't open yet.** Ticket, Pull request, Spotify, Agents and others that can only be open once are left out of New when they already have a tab.
+
+- **Changing a setting no longer stops background work.** Changing the compacting point, a gateway or an MCP server ended an idle chat's subagents and dev servers. Those chats now pick the change up afterwards.
+
+- **Messaging a completed task brings its files back first.** The task reopened but its working copies didn't, so Claude started in an empty folder.
+
+- **Every repo in a task gets the same branch name.** When Claude named the branch itself, a second repo got a different, made-up name.
+
+- **Tabs drag straight down into a split.** A drag only started after some sideways movement.
+
+- **The split survives opening what's already in it.** A shortcut or link to the tab in the second half closed the split; the halves now swap.
+
+- **Chats no longer miss a message that arrives while loading.** It stayed missing until the next one came.
+
+- **Fixes for tasks:** a completed task can move to another project, one unreadable repo no longer stops other tasks getting branches, a folder called .env no longer stops a task being made, and cancelling a delete keeps the task's linked pull requests.
+
+- **Fixes for the side panel:** ⌘⇧T no longer opens a second copy of a tab, closing a tab keeps full screen, and Changes shows file names with accents.
+
+- **Stopping Claude mid-check no longer leaves an approval waiting.** And looking through a repo from its top folder no longer asks first.
+
 ## v0.1.66 (2026-12-23)
 
 - **The sidebar's animation is back.** The last version's new slide didn't show when hiding or showing the sidebar, so it opens and closes as it did before.

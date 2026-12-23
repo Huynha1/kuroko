@@ -77,6 +77,12 @@ side.setSideListener((e) => broadcast(e));
   const useRepo = (taskId: string, spec: string) => mutate(() => tasks.useRepo(taskId, spec));
   setUseRepo(useRepo);
   chats.setUseRepoFor(useRepo);
+  // A message to a completed task reopens it: as the Reopen button, its copies come back.
+  chats.setReopenTask((taskId) => {
+    const job = tasks.setTaskCompleted(taskId, false);
+    scheduleState();
+    return tasks.serialized(job).finally(scheduleState);
+  });
 }
 
 // The plan's 5-hour and weekly limits, for the status line.
@@ -261,7 +267,6 @@ async function handle(req: Request): Promise<unknown> {
       return mutate(async () => {
         const projectId = str(p, "projectId");
         const how = p.tasks === "keep" || p.tasks === "delete" ? p.tasks : undefined;
-        if (how === "delete") for (const t of db.listTasks()) if (t.projectId === projectId) side.closeTask(t.id);
         return tasks.removeProject(projectId, { tasks: how, force: p.force === true });
       });
 
@@ -345,8 +350,6 @@ async function handle(req: Request): Promise<unknown> {
       return mutate(() => tasks.addRepoToTask({ taskId: str(p, "taskId"), repoId: str(p, "repoId") }));
 
     case "tasks.remove":
-      side.closeTask(str(p, "taskId"));
-      prLinks.unlinkTask(str(p, "taskId"));
       return mutate(() =>
         // Deleting a task deletes its branches (the dialog warns first about unpushed commits).
         tasks.removeTask({ taskId: str(p, "taskId"), force: p.force === true, deleteBranches: p.deleteBranches !== false }),

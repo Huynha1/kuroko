@@ -272,10 +272,20 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
   if (!text.trim() && !files.length) throw new Error("Message is empty");
   if (chat.terminal) throw new Error("This chat is open in a terminal. Return it to the chat first.");
 
-  // Working in a completed task again reopens it.
+  // Working in a completed task again reopens it,
+  // and brings its working copies back, which the message waits for (below).
   if (task.completedAt) {
-    db.setTaskCompleted(task.id, null);
+    const back = reopenTask(task.id);
     listener.changed();
+    if (task.repos.length) {
+      restoring.add(task.id);
+      void back
+        .catch((err) => console.error("[complete]", errorMessage(err))) // shown in the task's header
+        .finally(() => {
+          restoring.delete(task.id);
+          startQueued();
+        });
+    }
   }
   // "/model <name>" changes the model for this session in Claude Code; saved on the chat too, so
   // it's still the model when Kuroko restarts the chat (an update, a gateway switch).
@@ -297,6 +307,12 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
     held.push(content);
     return;
   }
+  if (restoring.has(task.id)) {
+    queued.set(chatId, [content]);
+    record(chatId, "notice", { message: "Bringing this task's working copies back first." });
+    setStatus(chatId, "queued");
+    return;
+  }
   if (!isActive(chat.status) && atCap()) {
     queued.set(chatId, [content]);
     const cap = getSettings().maxRunning!;
@@ -311,6 +327,9 @@ export function send(chatId: string, text: string, files: AttachmentInput[] = []
 
 /** Hands messages to the chat's Claude process, starting it if needed. */
 function deliver(chatId: string, chat: Chat, task: Task, contents: (string | unknown[])[]) {
+  // Settings changed while it had background work: that's done, so it starts again with them now.
+  const open = live.get(chatId);
+  if (open?.restartWhenIdle && !isActive(chat.status) && !open.background.size && !open.inbox.waitingItems()) close(chatId);
   const session = live.get(chatId) ?? start(chat, task);
   clearIdle(session);
   for (const c of contents) session.inbox.push(c);
@@ -321,6 +340,13 @@ function deliver(chatId: string, chat: Chat, task: Task, contents: (string | unk
 
 /** Chats waiting for a free slot, oldest first, with the messages they'll send. */
 const queued = new Map<string, (string | unknown[])[]>();
+/** Tasks just reopened by a message, whose working copies are on their way back: its chats wait. */
+const restoring = new Set<string>();
+/** Set by main.ts (the disk work runs in the task queue). */
+let reopenTask: (taskId: string) => Promise<void> = async (taskId) => db.setTaskCompleted(taskId, null);
+export function setReopenTask(fn: typeof reopenTask) {
+  reopenTask = fn;
+}
 
 const isActive = (status: ChatStatus) => status === "running" || status === "needs_approval";
 
@@ -333,8 +359,9 @@ function atCap(): boolean {
 export function startQueued() {
   for (const [chatId, contents] of [...queued]) {
     if (atCap()) return;
-    queued.delete(chatId);
     const chat = db.getChat(chatId);
+    if (chat && restoring.has(chat.taskId)) continue;
+    queued.delete(chatId);
     const task = chat && db.getTask(chat.taskId);
     if (!chat || !task || !existsSync(task.folderPath)) {
       if (chat) setStatus(chatId, "idle");
@@ -753,7 +780,8 @@ export async function setModel(chatId: string, model: string | null) {
  */
 export function applySettings() {
   for (const [chatId, session] of [...live]) {
-    if (db.getChat(chatId)?.status === "idle" && !session.inbox.waitingItems()) close(chatId);
+    // Not while its background work runs (a subagent, a dev server): closing would end that too.
+    if (db.getChat(chatId)?.status === "idle" && !session.inbox.waitingItems() && !session.background.size) close(chatId);
     else session.restartWhenIdle = true;
   }
 }
@@ -879,6 +907,8 @@ function start(chat: Chat, task: Task): Live {
         // Reading code in a repo outside the task (e.g. the user's checkout, to see how it's
         // done there): allowed without asking. Other files outside still ask (keys, dotfiles…).
         if (await readsRepoCode(toolName, input)) return { behavior: "allow", updatedInput: input };
+        // Stopped or closed during the checks above: nobody is waiting for an answer any more.
+        if (opts.signal.aborted || live.get(chatId) !== session) return { behavior: "deny", message: "Cancelled." };
         return new Promise<PermissionResult>((resolve) => {
           const request: ApprovalRequest = {
             requestId: randomUUID(),
@@ -1250,7 +1280,8 @@ async function readsRepoCode(toolName: string, input: Record<string, unknown>): 
   if (!READ_TOOLS.has(toolName)) return false;
   const path = (input.file_path ?? input.path) as string | undefined;
   if (typeof path !== "string" || !path.startsWith("/")) return false;
-  let dir = existsSync(path) && !path.endsWith("/") ? dirname(path) : path;
+  // A folder is looked at itself: the repo's own root is in the repo.
+  let dir = statSync(path, { throwIfNoEntry: false })?.isDirectory() ? path : dirname(path);
   while (dir !== "/" && !existsSync(dir)) dir = dirname(dir);
   const root = await git(dir, "rev-parse", "--show-toplevel").catch(() => "");
   // A repo at the home folder itself (dotfiles managed with git) doesn't count.

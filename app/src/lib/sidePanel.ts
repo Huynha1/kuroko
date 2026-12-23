@@ -8,7 +8,7 @@ import { useSyncExternalStore } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
 import { closeBrowserTab } from "@/lib/browserPark";
-import { SPOTIFY_PAGE, clearNowPlaying } from "@/lib/spotify";
+import { SPOTIFY_PAGE, clearNowPlaying, spotifyEnabled } from "@/lib/spotify";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
@@ -113,6 +113,11 @@ export function usePanel(taskId: string): PanelState {
   );
 }
 
+/** This tab in the main pane. The split pane's own: the two swap (the split stays). */
+function showing(p: PanelState, id: string): PanelState {
+  return p.split && p.split.tab === id && p.active ? { ...p, active: id, split: { ...p.split, tab: p.active } } : { ...p, active: id };
+}
+
 /** The last tab opened from each tab's links, so the next goes after it. */
 const lastOpened = new Map<string, string>();
 
@@ -148,7 +153,9 @@ export function openSideTab(
   if (existing) {
     // The same file at another line: that tab goes to the new line.
     const tabs = kind === "file" && opts.file && existing.file !== opts.file ? p.tabs.map((t) => (t.id === existing.id ? { ...t, file: opts.file } : t)) : p.tabs;
-    setPanel(taskId, { ...p, tabs, open: true, active: existing.id });
+    // In the background: left where it is (the split may be about to take it).
+    if (opts.background && p.active) setPanel(taskId, { ...p, tabs });
+    else setPanel(taskId, { ...showing(p, existing.id), tabs, open: true });
     return existing.id;
   }
   const tab: SideTab = { id: `${kind}-${crypto.randomUUID().slice(0, 8)}`, kind };
@@ -186,7 +193,7 @@ export function adoptSideBrowsers(taskId: string, urls: string[]) {
 export function openPastChat(taskId: string, chatId: string) {
   const p = panelOf(taskId);
   const existing = p.tabs.find((t) => t.kind === "past" && t.chatId === chatId);
-  if (existing) return setPanel(taskId, { ...p, open: true, active: existing.id });
+  if (existing) return setPanel(taskId, { ...showing(p, existing.id), open: true });
   const tab: SideTab = { id: `past-${crypto.randomUUID().slice(0, 8)}`, kind: "past", chatId };
   setPanel(taskId, { ...p, open: true, tabs: [...p.tabs, tab], active: tab.id });
 }
@@ -250,9 +257,7 @@ export function takePendingDiff(taskId: string): string | undefined {
 
 export function selectSideTab(taskId: string, id: string) {
   const p = panelOf(taskId);
-  // The split pane's tab picked in the bar: the two panes swap.
-  if (p.split && p.split.tab === id && p.active) return setPanel(taskId, { ...p, active: id, split: { ...p.split, tab: p.active } });
-  setPanel(taskId, { ...p, active: id });
+  setPanel(taskId, showing(p, id));
 }
 
 // ── Split ────────────────────────────────────────────────────────────────────
@@ -314,9 +319,12 @@ const closed = new Map<string, { tab: SideTab; index: number }[]>();
 
 /** Opens the side tab closed last again, where it was (a page at the address it had). */
 export function reopenSideTab(taskId: string): boolean {
-  const entry = closed.get(taskId)?.pop();
-  if (!entry) return false;
   const p = panelOf(taskId);
+  // Not one that's open again already (Changes, a note, Spotify…: one tab each), nor Spotify turned off.
+  const same = (a: SideTab, b: SideTab) => a.kind === b.kind && a.kind !== "browser" && a.kind !== "vault" && a.chatId === b.chatId && a.doc === b.doc && a.file?.split("#")[0] === b.file?.split("#")[0];
+  let entry = closed.get(taskId)?.pop();
+  while (entry && (p.tabs.some((t) => same(t, entry!.tab)) || (entry.tab.kind === "spotify" && !spotifyEnabled()))) entry = closed.get(taskId)?.pop();
+  if (!entry) return false;
   const tab: SideTab = { ...entry.tab, id: `${entry.tab.kind}-${crypto.randomUUID().slice(0, 8)}` };
   const tabs = [...p.tabs];
   tabs.splice(Math.min(entry.index, tabs.length), 0, tab);
@@ -341,7 +349,8 @@ export function closeSideTab(taskId: string, id: string) {
   // The main pane's tab closed with a split open: the split's tab takes the main pane (the split closes).
   const active = p.active === id ? (p.split?.tab ?? tabs[Math.min(i, tabs.length - 1)]?.id ?? null) : p.active;
   // The last one closed: the panel stays, showing what it can open.
-  setPanel(taskId, { open: p.open, tabs, active, split: p.split });
+  // Full screen stays while there's a tab to show in it.
+  setPanel(taskId, { ...p, full: p.full && tabs.length > 0, tabs, active });
 }
 
 /**

@@ -49,7 +49,8 @@ export async function repoChanges(repoId: string, name: string, worktree: string
   const out: RepoChanges = { repoId, name, base, folder, files: [], error: null };
   try {
     const from = (await git(worktree, "merge-base", "HEAD", await baseRef(worktree, base)).catch(() => "HEAD")).trim() || "HEAD";
-    out.files = parsePatch(await git(worktree, "diff", "--no-color", "--no-ext-diff", "-M", from));
+    // Whatever the user's git settings: plain a/ and b/ prefixes, and names with accents as they are.
+    out.files = parsePatch(await git(worktree, "-c", "core.quotePath=false", "diff", "--no-color", "--no-ext-diff", "--src-prefix=a/", "--dst-prefix=b/", "-M", from));
     const untracked = (await git(worktree, "ls-files", "--others", "--exclude-standard", "-z")).split("\0").filter(Boolean);
     for (const path of untracked.slice(0, MAX_UNTRACKED)) out.files.push(await newFile(worktree, path));
     // Which aren't committed yet, and which of those the user has left out.

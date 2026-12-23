@@ -112,13 +112,13 @@ function overlayOver(r: DOMRect): string | null {
     const o = el.getBoundingClientRect();
     if (!(o.width && o.height && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top)) continue;
     // Left behind fully faded or hidden (a menu that didn't finish closing): it covers nothing.
+    // One that's only just opening is see-through too, but its animation isn't over: it counts from
+    // its very first frame, or it would show, vanish while the page leaves, and show again.
     const cs = getComputedStyle(el);
     if (cs.visibility === "hidden" || cs.display === "none") continue;
-    // (One held at the very start of its opening isn't left behind.)
-    if (leaving) return "opening";
-    if (Number(cs.opacity) === 0) continue;
     const inner = el.firstElementChild;
-    if (inner && getComputedStyle(inner).opacity === "0") continue;
+    const faded = [el, inner].some((x) => x && Number(getComputedStyle(x).opacity) === 0 && !x.getAnimations().some((a) => a.playState === "running" || a.playState === "paused"));
+    if (faded) continue;
     const kind = el.getAttribute("role") ?? el.getAttribute("data-slot") ?? (el.hasAttribute("data-radix-popper-content-wrapper") ? "popper" : "covers-app");
     return `${kind} ${Math.round(o.width)}x${Math.round(o.height)}${inner?.getAttribute("data-state") ? ` (${inner.getAttribute("data-state")})` : ""}`;
   }

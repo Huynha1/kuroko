@@ -335,7 +335,14 @@ export function SidePanel({
   }, []);
   // Little room (a narrow panel, a split): the selected tab is scrolled into view.
   useEffect(() => {
-    strip.current?.querySelector(`[data-side-tab="${CSS.escape(activeId ?? "")}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // Only the strip itself: scrollIntoView also moved the clipped boxes around a closing panel.
+    const box = strip.current;
+    const tab = box?.querySelector(`[data-side-tab="${CSS.escape(activeId ?? "")}"]`);
+    if (!box?.clientWidth || !tab) return;
+    const b = box.getBoundingClientRect();
+    const t = tab.getBoundingClientRect();
+    if (t.left < b.left) box.scrollLeft -= b.left - t.left;
+    else if (t.right > b.right) box.scrollLeft += Math.min(t.right - b.right, t.left - b.left);
   }, [activeId, split?.dir, split?.size, room.bar]);
   const iconsOnly = room.bar > 0 && (room.bar - room.tools) / Math.max(panel.tabs.length, 1) < NAMED_MIN;
   useEffect(() => {
@@ -576,7 +583,7 @@ export function SidePanel({
             {/* Nothing picked yet: what to show here (a tab already open, or a new one). */}
             {split.tab === null && (
               <div className="absolute overflow-y-auto bg-background p-3" style={secondBox}>
-                <SplitChoices task={task} tabs={panel.tabs.filter((t) => t.id !== panel.active)} chats={allChats} onPickTab={(id) => splitSideTab(task.id, id)} onPickKind={(k) => add(k, split.dir)} />
+                <SplitChoices task={task} open={panel.tabs.map((t) => t.kind)} tabs={panel.tabs.filter((t) => t.id !== panel.active)} chats={allChats} onPickTab={(id) => splitSideTab(task.id, id)} onPickKind={(k) => add(k, split.dir)} />
               </div>
             )}
           </>
@@ -644,7 +651,7 @@ function SplitPicker({ task, tabs, current, chats, onPick }: { task: Task; tabs:
 }
 
 /** A new split's choices: one of the tabs already open, or something new. */
-function SplitChoices({ task, tabs, chats, onPickTab, onPickKind }: { task: Task; tabs: SideTab[]; chats: Chat[]; onPickTab: (id: string) => void; onPickKind: (k: SideKind) => void }) {
+function SplitChoices({ task, open, tabs, chats, onPickTab, onPickKind }: { task: Task; /** The kinds open in either pane: one that can only be open once isn't offered as new. */ open: SideKind[]; tabs: SideTab[]; chats: Chat[]; onPickTab: (id: string) => void; onPickKind: (k: SideKind) => void }) {
   const [index, setIndex] = useState(0);
   return (
     <div className="mx-auto w-64 space-y-3 duration-150 animate-in fade-in-0">
@@ -664,7 +671,7 @@ function SplitChoices({ task, tabs, chats, onPickTab, onPickKind }: { task: Task
       )}
       <div>
         {tabs.length > 0 && <p className="mb-1 px-2 text-[10px] font-medium tracking-wide text-muted-foreground uppercase">New</p>}
-        <ItemList index={index} onHover={setIndex} onPick={onPickKind} />
+        <ItemList index={index} onHover={setIndex} onPick={onPickKind} without={open.filter((k) => !MULTI_KINDS.includes(k))} />
       </div>
     </div>
   );
@@ -917,15 +924,18 @@ function ItemList({
   onHover,
   onPick,
   withHints,
+  without = [],
 }: {
   index: number;
   onHover: (i: number) => void;
   onPick: (kind: SideKind) => void;
   withHints?: boolean;
+  /** Kinds left out. */
+  without?: SideKind[];
 }) {
   return (
     <div role="listbox">
-      {visibleItems().map((item, i) => (
+      {visibleItems().filter((item) => !without.includes(item.kind)).map((item, i) => (
         <button
           key={item.kind}
           role="option"

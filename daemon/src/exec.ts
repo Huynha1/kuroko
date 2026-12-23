@@ -32,7 +32,7 @@ export async function gh(cwd: string, ...args: string[]): Promise<string> {
 }
 
 export async function git(cwd: string, ...args: string[]): Promise<string> {
-  const { stdout } = await run("git", ["-C", cwd, ...args]);
+  const { stdout } = await run("git", ["-C", cwd, ...args], { maxBuffer: 64 * 1024 * 1024 });
   return stdout.trim();
 }
 

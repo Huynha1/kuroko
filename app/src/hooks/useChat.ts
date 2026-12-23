@@ -83,6 +83,10 @@ export function useChat(taskId: string, tabKey: string) {
       const got = fetchedEntries;
       const t = performance.now();
       append(got);
+      // As when they arrive one by one: what's stored now replaces its live preview.
+      const last = got[got.length - 1];
+      if (last?.kind === "sdk" && isType(last.data, "result")) setLive([]);
+      else if (got.some((e) => e.kind === "sdk" && isType(e.data, "assistant"))) setLive((l) => (l.some((b) => b.done) ? l.filter((b) => !b.done) : l));
       setLoaded(true);
       if (o) {
         opening.current = null;
@@ -98,7 +102,24 @@ export function useChat(taskId: string, tabKey: string) {
 
   useEffect(() => {
     if (!chatId) return;
-    let fetching: Promise<void> | null = catchUp(chatId).finally(() => (fetching = null));
+    let gone = false;
+    let fetching = false;
+    /** The newest entry heard of: one that came just as a fetch ended is fetched too, not lost. */
+    let newest = 0;
+    const fetchMissing = async () => {
+      if (fetching) return;
+      fetching = true;
+      try {
+        for (;;) {
+          const before = lastSeq.current;
+          await catchUp(chatId);
+          if (gone || lastSeq.current >= newest || lastSeq.current === before) break;
+        }
+      } finally {
+        fetching = false;
+      }
+    };
+    void fetchMissing();
 
     const unlisten = listen<DaemonEvent>("daemon-event", ({ payload }) => {
       if (payload.event === "disconnected") {
@@ -106,7 +127,7 @@ export function useChat(taskId: string, tabKey: string) {
         return;
       }
       if (payload.event === "hello") {
-        void catchUp(chatId);
+        void fetchMissing();
         return;
       }
       if (payload.event === "chat" && payload.chatId === chatId) {
@@ -114,7 +135,8 @@ export function useChat(taskId: string, tabKey: string) {
         if (e.seq <= lastSeq.current) return;
         if (fetching || e.seq !== lastSeq.current + 1) {
           // Still loading, or we missed something: let the fetch bring it in order.
-          if (!fetching) fetching = catchUp(chatId).finally(() => (fetching = null));
+          newest = Math.max(newest, e.seq);
+          void fetchMissing();
           return;
         }
         append([e]);
@@ -129,6 +151,7 @@ export function useChat(taskId: string, tabKey: string) {
     });
 
     return () => {
+      gone = true;
       unlisten.then((fn) => fn());
     };
   }, [chatId, append, catchUp]);
