@@ -25,12 +25,24 @@ export function splitZone(x: number, y: number, box: DOMRect | undefined, split:
 }
 
 /** The places, drawn over the content while dragging: the one it would go to lights up. */
-export function SplitZones({ zone, split, mainLabel }: { zone: SplitZone | null; split: PanelState["split"]; mainLabel: string | null }) {
-  const lit = zone === "main" && !mainLabel ? null : zone;
+export function SplitZones({
+  zone,
+  split,
+  mainLabel,
+  fills = false,
+}: {
+  zone: SplitZone | null;
+  split: PanelState["split"];
+  mainLabel: string | null;
+  /** The split pane's own tab: the main pane's place closes the split and gives it the panel. */
+  fills?: boolean;
+}) {
+  // Where it already is: nothing to light up.
+  const lit = (zone === "main" && !mainLabel) || (fills && zone === split?.dir) ? null : zone;
   const dir = zone && zone !== "main" ? zone : split?.dir;
   const at = split && split.dir === dir ? split.size : 50;
   const box: React.CSSProperties =
-    lit === "down" ? { inset: 0, top: `${at}%` } : lit === "right" ? { inset: 0, left: `${at}%` } : split ? { inset: 0, ...(split.dir === "down" ? { bottom: `${100 - at}%` } : { right: `${100 - at}%` }) } : { inset: 0 };
+    lit === "down" ? { inset: 0, top: `${at}%` } : lit === "right" ? { inset: 0, left: `${at}%` } : split && !fills ? { inset: 0, ...(split.dir === "down" ? { bottom: `${100 - at}%` } : { right: `${100 - at}%` }) } : { inset: 0 };
   const label = lit === "main" ? mainLabel : lit === "down" ? (split?.dir === "down" ? "Show below" : "Split below") : split?.dir === "right" ? "Show beside" : "Split beside";
   return (
     <div data-covers-app className="pointer-events-none absolute inset-0 z-40 bg-background/40 duration-150 animate-in fade-in-0">
@@ -43,7 +55,7 @@ export function SplitZones({ zone, split, mainLabel }: { zone: SplitZone | null;
       )}
       {(!lit || (lit === "main" && !split)) && (
         <div className="absolute inset-x-0 bottom-4 flex justify-center px-2">
-          <span className="rounded-md border bg-popover px-2.5 py-1 text-center text-xs text-muted-foreground shadow-md">Drag down to split below, or right to split beside</span>
+          <span className="rounded-md border bg-popover px-2.5 py-1 text-center text-xs text-muted-foreground shadow-md">{fills ? "Drag to the other half to fill the panel" : "Drag down to split below, or right to split beside"}</span>
         </div>
       )}
     </div>

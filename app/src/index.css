@@ -153,6 +153,21 @@
   }
 }
 
+/* Sidebar hide/show: animate the panel widths (only while toggling; see App.tsx). */
+.sidebar-animating [data-slot="resizable-panel"] {
+  transition: flex-grow 200ms ease-out;
+}
+
+/* A web page under what's opening is on its way out (BrowserView.tsx; the same list as OVERLAYS
+   there): not drawn until it has gone. Clipped rather than hidden, so it keeps its place and focus. */
+.pages-leaving :is([data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]) {
+  clip-path: inset(50%) !important;
+}
+.pages-leaving :is([data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]),
+.pages-leaving :is([data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]) * {
+  animation-play-state: paused !important;
+}
+
 /* While dragging a tab: no text selection anywhere (WebKit needs the prefix). */
 .no-select iframe {
   pointer-events: none;

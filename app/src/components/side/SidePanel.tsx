@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ArrowDownToLine, ArrowLeftRight, Bot, Check, ChevronDown, Columns2, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, GitPullRequest, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, Rows2, SquareTerminal, X } from "lucide-react";
+import { ArrowDownToLine, Bot, ChevronDown, Columns2, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, GitPullRequest, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { withoutSiteName } from "@/lib/pageTitle";
@@ -13,7 +13,7 @@ import { NotesView } from "@/components/side/NotesView";
 import { AgentsView } from "@/components/side/AgentsView";
 import { TerminalView } from "@/components/TerminalView";
 import { BrowserView, browserTitle } from "@/components/BrowserView";
-import { MULTI_KINDS, closeSideTab, flipSplit, moveSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, setSplitSize, splitSideTab, unsplitSide, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab, type SplitDir } from "@/lib/sidePanel";
+import { MULTI_KINDS, closeSideTab, fillSide, flipSplit, moveSideTab, openSideTab, selectSideTab, setPanelFull, setPanelOpen, setSplitSize, splitSideTab, unsplitSide, updateSideTab, usePanel, useSideChat, useSideZoom, type SideKind, type SideTab, type SplitDir } from "@/lib/sidePanel";
 import { errorText } from "@/lib/daemon";
 import { FindBar, useDomFind, useFindRequest } from "@/components/FindBar";
 import { TOOLBAR_BUTTON, tabClass } from "@/lib/tabStyle";
@@ -215,6 +215,10 @@ export function SidePanel({
   };
   // Where each pane sits in the content area (the split pane under its 28 px header).
   const HEADER = 28;
+  /** Side by side, each pane has its own top row: the tab bar stops at the divider, and the second
+      pane's header sits level with it (up out of the content area, by the bar's height). */
+  const beside = split?.dir === "right";
+  const BAR = 32;
   /** Room either side of the divider, so a page (drawn above the app) doesn't cover it. */
   const GAP = 3;
   const size = split?.size ?? 50;
@@ -224,9 +228,9 @@ export function SidePanel({
       ? { top: 0, left: 0, right: 0, height: `calc(${size}% - ${GAP}px)` }
       : { top: 0, bottom: 0, left: 0, width: `calc(${size}% - ${GAP}px)` };
   const secondBox: React.CSSProperties =
-    split?.dir === "right" ? { top: HEADER, bottom: 0, right: 0, left: `calc(${size}% + ${GAP}px)` } : { left: 0, right: 0, bottom: 0, top: `calc(${size}% + ${GAP + HEADER}px)` };
+    beside ? { top: 0, bottom: 0, right: 0, left: `calc(${size}% + ${GAP}px)` } : { left: 0, right: 0, bottom: 0, top: `calc(${size}% + ${GAP + HEADER}px)` };
   const headerBox: React.CSSProperties =
-    split?.dir === "right" ? { top: 0, right: 0, height: HEADER, left: `calc(${size}% + ${GAP}px)` } : { left: 0, right: 0, height: HEADER, top: `calc(${size}% + ${GAP}px)` };
+    beside ? { top: -BAR, right: 0, height: BAR, left: `calc(${size}% + ${GAP}px)` } : { left: 0, right: 0, height: HEADER, top: `calc(${size}% + ${GAP}px)` };
   const boxOf = (id: string): React.CSSProperties | undefined => (id === panel.active ? mainBox : split && split.tab === id ? secondBox : undefined);
   const splitTab = split?.tab ? panel.tabs.find((t) => t.id === split.tab) : undefined;
   const zoom = useSideZoom();
@@ -249,20 +253,64 @@ export function SidePanel({
   const placeChip = useRef({ x: 0, y: 0 });
   // A tab dragged along the bar to a new place: the others slide aside, a placeholder shows where it lands.
   const reorder = useReorder({ axis: "x", container: strip, attr: "data-side-tab", onMove: (id, to) => moveSideTab(task.id, id, to), leaveAfter: 16,
-    onOutside: (id, at) => {
-      if (!at) return setDropping(null);
-      placeChip.current = at;
-      if (chip.current) chip.current.style.transform = `translate(${at.x + 12}px, ${at.y + 10}px)`;
-      const zone = zoneAt(at);
-      setDropping((was) => (was?.id === id && was.zone === zone ? was : { id, zone }));
-    },
-    onDropOutside: (id, at) => {
-      const zone = zoneAt(at);
-      if (zone === "down" || zone === "right") splitSideTab(task.id, id, zone);
-      // The main pane of a split (its own tab: nothing to do).
-      else if (zone === "main" && split && id !== panel.active) selectSideTab(task.id, id);
-    },
+    onOutside: (id, at) => hoverAt(id, at),
+    onDropOutside: (id, at) => dropAt(id, at),
   });
+  const hoverAt = (id: string, at: { x: number; y: number } | null) => {
+    if (!at) return setDropping(null);
+    placeChip.current = at;
+    if (chip.current) chip.current.style.transform = `translate(${at.x + 12}px, ${at.y + 10}px)`;
+    const zone = zoneAt(at);
+    setDropping((was) => (was?.id === id && was.zone === zone ? was : { id, zone }));
+  };
+  const dropAt = (id: string, at: { x: number; y: number }) => {
+    const zone = zoneAt(at);
+    if (zone === "main") {
+      // The split pane's tab, back over the main pane: it has the panel to itself.
+      if (split?.tab === id) fillSide(task.id, id);
+      else if (split && id !== panel.active) selectSideTab(task.id, id);
+    } else if (zone && !(split?.tab === id && split.dir === zone)) splitSideTab(task.id, id, zone);
+  };
+  // The split pane's header drags its tab, like the tab itself.
+  const dragHeader = (e: React.PointerEvent) => {
+    const id = split?.tab;
+    if (e.button !== 0 || !id || (e.target as Element).closest("[data-panel-buttons]")) return;
+    const from = { x: e.clientX, y: e.clientY };
+    let moving = false;
+    const over = (ev: PointerEvent) => {
+      // Back on the tab bar counts as the main pane.
+      const b = bar.current?.getBoundingClientRect();
+      const c = content.current?.getBoundingClientRect();
+      const onBar = b && c && ev.clientX >= b.left && ev.clientX <= b.right && ev.clientY >= b.top && ev.clientY <= b.bottom;
+      return onBar ? { x: c.left + 1, y: c.top + 1 } : { x: ev.clientX, y: ev.clientY };
+    };
+    const move = (ev: PointerEvent) => {
+      if (!moving && Math.hypot(ev.clientX - from.x, ev.clientY - from.y) < 5) return;
+      if (!moving) {
+        moving = true;
+        document.documentElement.classList.add("no-select");
+      }
+      dragRef.current.hoverAt(id, over(ev));
+    };
+    const end = (ev: PointerEvent) => {
+      window.removeEventListener("pointermove", move);
+      window.removeEventListener("pointerup", end);
+      window.removeEventListener("pointercancel", end);
+      if (!moving) return;
+      document.documentElement.classList.remove("no-select");
+      // The click that ends a drag doesn't also open the header's menu.
+      const swallow = (c: MouseEvent) => c.stopPropagation();
+      window.addEventListener("click", swallow, { capture: true, once: true });
+      setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      dragRef.current.hoverAt(id, null);
+      if (ev.type === "pointerup") dragRef.current.dropAt(id, over(ev));
+    };
+    window.addEventListener("pointermove", move);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  };
+  const dragRef = useRef({ hoverAt, dropAt });
+  dragRef.current = { hoverAt, dropAt };
   const droppingTab = dropping && panel.tabs.find((t) => t.id === dropping.id);
   // Names show while every tab gets at least NAMED_MIN px of the room the toolbar leaves (names cut
   // short as they shrink); past that, just icons. The toolbar is measured (its "Full screen ·
@@ -285,6 +333,10 @@ export function SidePanel({
     ro.observe(tb);
     return () => ro.disconnect();
   }, []);
+  // Little room (a narrow panel, a split): the selected tab is scrolled into view.
+  useEffect(() => {
+    strip.current?.querySelector(`[data-side-tab="${CSS.escape(activeId ?? "")}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeId, split?.dir, split?.size, room.bar]);
   const iconsOnly = room.bar > 0 && (room.bar - room.tools) / Math.max(panel.tabs.length, 1) < NAMED_MIN;
   useEffect(() => {
     // Only while it's open (it stays mounted, collapsed, when closed).
@@ -303,6 +355,34 @@ export function SidePanel({
     return () => clearTimeout(t);
   }, [zoom]);
 
+  // The whole panel's buttons, at its top right corner: over the second pane when that's beside.
+  const panelButtons = (
+    <>
+          {panel.tabs.length > 0 && (
+            <SplitButtons dir={split?.dir} onPick={(dir) => (split ? flipSplit(task.id) : splitSideTab(task.id, null, dir))} onClose={() => unsplitSide(task.id)} />
+          )}
+          {panel.full ? (
+            <button
+              onClick={() => setPanelFull(task.id, false)}
+              title="Show the chat and terminals again (double-click a tab, or ⌘⇧↩)"
+              className="flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] whitespace-nowrap text-sky-300 transition-colors duration-200 animate-in fade-in-0 hover:bg-sky-500/25"
+            >
+              <Minimize2 className="size-3" />
+              Full screen
+              {chatNeedsYou && <span className="size-1.5 rounded-full bg-sky-400" title="The chat finished or needs you" />}
+              <span className="text-sky-300/60">· Restore</span>
+            </button>
+          ) : (
+            <button className={TOOLBAR_BUTTON} title="Full screen (double-click a tab, ⌘⇧↩)" onClick={() => setPanelFull(task.id, true)}>
+              <Maximize2 className="size-3.5" />
+            </button>
+          )}
+          <button className={TOOLBAR_BUTTON} title="Close the side panel (⌘;, or double-click the tab bar's empty part)" onClick={() => setPanelOpen(task.id, false)}>
+            <PanelRightClose className="size-3.5" />
+          </button>
+    </>
+  );
+
   return (
     <div ref={root} tabIndex={-1} data-side-panel className={cn(
         "group/tabset relative flex h-full min-w-0 flex-col bg-background outline-none",
@@ -317,7 +397,8 @@ export function SidePanel({
       {/* With no tabs (the list showing), the bar carries the selected line itself (index.css). */}
       <div
         ref={bar}
-        className={cn("relative flex h-8 shrink-0 items-stretch border-b bg-sidebar", panel.tabs.length === 0 && "side-bar-empty")}
+        className={cn("relative flex h-8 shrink-0 items-stretch border-b bg-sidebar", panel.tabs.length === 0 && "side-bar-empty", beside && "overflow-hidden")}
+        style={beside ? { width: `calc(${size}% - ${GAP}px)` } : undefined}
         // Double-click the bar's empty part (not a tab or a button): closes the panel.
         onDoubleClick={(e) => {
           if ((e.target as Element).closest("[data-side-tab], button, a, input")) return;
@@ -352,33 +433,12 @@ export function SidePanel({
           <div data-spacer className="flex-1" />
           {/* Squeezed to icons: every tab by name, from a list (as in the workspace's panes). */}
           {iconsOnly && panel.tabs.length > 1 && <AllTabs task={task} tabs={panel.tabs} active={panel.active} chats={allChats} />}
-          {panel.tabs.length > 0 && (
-            <SplitMenu dir={split?.dir} onPick={(dir) => (split ? split.dir !== dir && flipSplit(task.id) : splitSideTab(task.id, null, dir))} onClose={() => unsplitSide(task.id)} />
-          )}
-          {panel.full ? (
-            <button
-              onClick={() => setPanelFull(task.id, false)}
-              title="Show the chat and terminals again (double-click a tab, or ⌘⇧↩)"
-              className="flex shrink-0 items-center gap-1.5 rounded-full bg-sky-500/15 px-2.5 py-0.5 text-[11px] whitespace-nowrap text-sky-300 transition-colors duration-200 animate-in fade-in-0 hover:bg-sky-500/25"
-            >
-              <Minimize2 className="size-3" />
-              Full screen
-              {chatNeedsYou && <span className="size-1.5 rounded-full bg-sky-400" title="The chat finished or needs you" />}
-              <span className="text-sky-300/60">· Restore</span>
-            </button>
-          ) : (
-            <button className={TOOLBAR_BUTTON} title="Full screen (double-click a tab, ⌘⇧↩)" onClick={() => setPanelFull(task.id, true)}>
-              <Maximize2 className="size-3.5" />
-            </button>
-          )}
-          <button className={TOOLBAR_BUTTON} title="Close the side panel (⌘;, or double-click the tab bar's empty part)" onClick={() => setPanelOpen(task.id, false)}>
-            <PanelRightClose className="size-3.5" />
-          </button>
+          {!beside && panelButtons}
         </div>
       </div>
 
       <div ref={content} data-side-content className="relative min-h-0 flex-1">
-        {dropping && <SplitZones zone={dropping.zone} split={split} mainLabel={split && dropping.id !== panel.active ? "Show here" : null} />}
+        {dropping && <SplitZones zone={dropping.zone} split={split} mainLabel={!split || dropping.id === panel.active ? null : dropping.id === split.tab ? "Fill the panel" : "Show here"} fills={!!split && dropping.id === split.tab} />}
         {!dropping && incoming && panel.tabs.length > 0 && <SplitZones zone={incoming === "away" ? null : incoming} split={split} mainLabel="Open as a tab" />}
         {/* The dragged tab's name, by the pointer (a terminal's drag draws its own). */}
         {droppingTab && droppingTab.kind !== "terminal" && (
@@ -488,9 +548,9 @@ export function SidePanel({
               onDoubleClick={() => setSplitSize(task.id, 50)}
               className={cn(
                 "group/split absolute z-20 flex items-center justify-center",
-                split.dir === "down" ? "right-0 left-0 h-3 -translate-y-1/2 cursor-row-resize" : "top-0 bottom-0 w-3 -translate-x-1/2 cursor-col-resize",
+                split.dir === "down" ? "right-0 left-0 h-3 -translate-y-1/2 cursor-row-resize" : "bottom-0 w-3 -translate-x-1/2 cursor-col-resize",
               )}
-              style={split.dir === "down" ? { top: `${size}%` } : { left: `${size}%` }}
+              style={split.dir === "down" ? { top: `${size}%` } : { left: `${size}%`, top: -BAR }}
             >
               <div className={cn(
                   "transition-colors duration-700 group-hover/split:bg-sky-500/60 group-hover/split:duration-150",
@@ -500,15 +560,18 @@ export function SidePanel({
                 )} />
             </div>
             {/* The split pane's header: what it shows (pick another), flip, close. */}
-            <div className="absolute flex items-center gap-1 border-b bg-sidebar px-1.5 text-xs" style={headerBox}>
+            <div className="absolute flex touch-none items-center gap-1 border-b bg-sidebar px-1.5 text-xs" style={headerBox} onPointerDown={dragHeader}>
               <SplitPicker task={task} tabs={panel.tabs.filter((t) => t.id !== panel.active)} current={splitTab ?? null} chats={allChats} onPick={(id) => splitSideTab(task.id, id)} />
               <span className="flex-1" />
-              <button className={TOOLBAR_BUTTON} title={split.dir === "down" ? "Put it beside" : "Put it below"} onClick={() => flipSplit(task.id)}>
-                <ArrowLeftRight className={cn("size-3.5", split.dir === "down" && "rotate-90")} />
-              </button>
-              <button className={TOOLBAR_BUTTON} title="Close the split (its tab stays open)" onClick={() => unsplitSide(task.id)}>
-                <X className="size-3.5" />
-              </button>
+              <div data-panel-buttons className="flex shrink-0 items-center gap-1">
+              {beside ? (
+                panelButtons
+              ) : (
+                <button className={TOOLBAR_BUTTON} title="Close the split (its tab stays open)" onClick={() => unsplitSide(task.id)}>
+                  <X className="size-3.5" />
+                </button>
+              )}
+              </div>
             </div>
             {/* Nothing picked yet: what to show here (a tab already open, or a new one). */}
             {split.tab === null && (
@@ -523,41 +586,24 @@ export function SidePanel({
   );
 }
 
-/** The toolbar's split button: below or beside (one or the other), or close it. */
-function SplitMenu({ dir, onPick, onClose }: { dir?: SplitDir; onPick: (dir: SplitDir) => void; onClose: () => void }) {
-  const [open, setOpen] = useState(false);
-  const row = "flex w-full items-center gap-2 rounded-sm px-2 py-1.5 text-left hover:bg-muted";
-  const pick = (go: () => void) => () => {
-    setOpen(false);
-    go();
-  };
-  return (
-    <Popover open={open} onOpenChange={setOpen}>
-      <PopoverTrigger asChild>
-        <button className={cn(TOOLBAR_BUTTON, dir && "bg-sky-500/15 text-sky-300 hover:bg-sky-500/25")} title="Split: show two tabs at once (or drag a tab down here)">
-          {dir === "right" ? <Columns2 className="size-3.5" /> : <Rows2 className="size-3.5" />}
-        </button>
-      </PopoverTrigger>
-      <PopoverContent align="end" className="w-44 gap-0 p-1 text-xs">
-        {(["down", "right"] as const).map((d) => {
-          const Icon = d === "down" ? Rows2 : Columns2;
-          return (
-            <button key={d} className={row} onClick={pick(() => onPick(d))}>
-              <Icon className="size-3.5 shrink-0 text-muted-foreground" />
-              <span className="flex-1">{d === "down" ? "Split below" : "Split beside"}</span>
-              {d === dir && <Check className="size-3.5 text-sky-400" />}
-            </button>
-          );
-        })}
-        {dir && (
-          <button className={cn(row, "mt-1 border-t")} onClick={pick(onClose)}>
-            <X className="size-3.5 shrink-0 text-muted-foreground" />
-            Close the split
-          </button>
-        )}
-      </PopoverContent>
-    </Popover>
-  );
+/** The toolbar's split buttons, below and beside: one or the other. The lit one closes the split. */
+function SplitButtons({ dir, onPick, onClose }: { dir?: SplitDir; onPick: (dir: SplitDir) => void; onClose: () => void }) {
+  return (["down", "right"] as const).map((d) => {
+    const on = d === dir;
+    const Icon = d === "down" ? Rows2 : Columns2;
+    const where = d === "down" ? "below" : "beside";
+    return (
+      <button
+        key={d}
+        aria-pressed={on}
+        className={cn(TOOLBAR_BUTTON, on && "bg-sky-500/15 text-sky-300 hover:bg-sky-500/25")}
+        title={on ? "Close the split (its tab stays open)" : dir ? `Move the split ${where}` : `Split ${where}: show two tabs at once (or drag a tab down here)`}
+        onClick={() => (on ? onClose() : onPick(d))}
+      >
+        <Icon className="size-3.5" />
+      </button>
+    );
+  });
 }
 
 /** The split pane's tab, as a menu of the tabs it could show instead. */
@@ -568,7 +614,7 @@ function SplitPicker({ task, tabs, current, chats, onPick }: { task: Task; tabs:
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>
-        <button className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-muted" title="Show another tab here">
+        <button className="flex min-w-0 items-center gap-1.5 rounded px-1.5 py-0.5 hover:bg-muted" title="Show another tab here (or drag it to the other half to fill the panel)">
           {current?.kind === "browser" ? <TabSiteIcon url={current.url ?? ""} /> : <Icon className="size-3.5 shrink-0 text-muted-foreground" />}
           <span className="truncate">{current ? label(current) : "Pick what to show"}</span>
           <ChevronDown className="size-3 shrink-0 opacity-60" />

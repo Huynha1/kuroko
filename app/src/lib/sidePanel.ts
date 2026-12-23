@@ -280,6 +280,11 @@ export function unsplitSide(taskId: string) {
   if (p.split) setPanel(taskId, { ...p, split: undefined });
 }
 
+/** Closes the split with this tab filling the panel (the split pane's, dragged back). */
+export function fillSide(taskId: string, tab: string) {
+  setPanel(taskId, { ...panelOf(taskId), active: tab, split: undefined });
+}
+
 export function setSplitSize(taskId: string, size: number) {
   const p = panelOf(taskId);
   if (p.split && Math.round(size) !== Math.round(p.split.size)) setPanel(taskId, { ...p, split: { ...p.split, size } });

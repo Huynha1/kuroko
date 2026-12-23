@@ -9,6 +9,20 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.66 (2026-12-23)
+
+- **The sidebar's animation is back.** The last version's new slide didn't show when hiding or showing the sidebar, so it opens and closes as it did before.
+
+- **Removed the Smoother animations setting.** Kuroko draws at the usual rate again, whatever it was set to.
+
+- **Web pages no longer flash over Settings.** Opening Settings, a dialog or a menu over a web page showed the page on top for a moment. It now waits until the page has stepped aside, at most a quarter of a second.
+
+- **Side by side tabs each have their own top row.** In a split beside, the tab bar ran across both halves, over the right one's header. It now stops at the divider, and the panel's buttons sit at the right half's corner.
+
+- **Drag a split tab back to fill the panel.** Drag the second half's header (or its tab) onto the main half: the split closes and that tab takes the whole panel.
+
+- **Split below and Split beside are their own buttons.** At the top of the side panel, in place of the menu. The lit one closes the split; the other moves it.
+
 ## v0.1.65 (2026-12-23)
 
 - **The Spotify queue opens inside the player.** In the small player it unfolds under the buttons; with the large cover it lies over the picture, which shows through. Either way it's as wide as your sidebar.

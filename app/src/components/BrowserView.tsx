@@ -87,6 +87,24 @@ type BrowserEvent =
 const OVERLAYS =
   '[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]';
 
+// A page takes a moment to step aside (a still of it is taken first), and it's drawn above the
+// app: a menu or dialog opening meanwhile showed underneath it. So it waits, undrawn, until the
+// page has gone (index.css, .pages-leaving), with its opening animation held at the start. Never
+// for long: a page slow to give its still is hidden without one.
+const LEAVE_MAX_MS = 250;
+let leaving = 0;
+/** Holds what's opening; the function returned lets it show (once, whoever calls it). */
+function holdOverlays(): () => void {
+  leaving++;
+  document.documentElement.classList.add("pages-leaving");
+  let held = true;
+  return () => {
+    if (!held) return;
+    held = false;
+    if (--leaving === 0) document.documentElement.classList.remove("pages-leaving");
+  };
+}
+
 /** What of the app's sits over the page area (for the log: its kind and size only), or null. */
 function overlayOver(r: DOMRect): string | null {
   for (const el of document.querySelectorAll(OVERLAYS)) {
@@ -95,7 +113,10 @@ function overlayOver(r: DOMRect): string | null {
     if (!(o.width && o.height && o.left < r.right && o.right > r.left && o.top < r.bottom && o.bottom > r.top)) continue;
     // Left behind fully faded or hidden (a menu that didn't finish closing): it covers nothing.
     const cs = getComputedStyle(el);
-    if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) continue;
+    if (cs.visibility === "hidden" || cs.display === "none") continue;
+    // (One held at the very start of its opening isn't left behind.)
+    if (leaving) return "opening";
+    if (Number(cs.opacity) === 0) continue;
     const inner = el.firstElementChild;
     if (inner && getComputedStyle(inner).opacity === "0") continue;
     const kind = el.getAttribute("role") ?? el.getAttribute("data-slot") ?? (el.hasAttribute("data-radix-popper-content-wrapper") ? "popper" : "covers-app");
@@ -574,6 +595,9 @@ export function BrowserView({
           // The still first, then hide: the page's area doesn't go black under a menu or dialog.
           // Hidden only once the still is decoded and drawn (two frames after it's set): hiding
           // as it was set left a frame or two of neither, a black flash.
+          const show = over ? holdOverlays() : null;
+          const hide = () => (token === visToken ? invoke("browser_set_visible", { id, visible: false }).catch(() => {}) : Promise.resolve());
+          const late = show && setTimeout(() => void hide().then(show), LEAVE_MAX_MS);
           void invoke<string>("browser_snapshot", { id })
             .then(async (url) => {
               if (token !== visToken) return;
@@ -585,7 +609,11 @@ export function BrowserView({
               await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
             })
             .catch(() => {})
-            .finally(() => token === visToken && void invoke("browser_set_visible", { id, visible: false }));
+            .then(hide)
+            .then(() => {
+              if (late) clearTimeout(late);
+              show?.();
+            });
         } else {
           void invoke("browser_set_visible", { id, visible });
           // Shown again: the still goes once the page is drawn over it.

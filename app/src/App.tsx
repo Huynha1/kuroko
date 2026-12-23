@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
 import { closeTaskBrowsers } from "@/lib/browserPark";
-import { slideSidebar } from "@/lib/sidebarSlide";
 import { SidebarOr, setSidebarCollapsed, sidebarCollapsed } from "@/lib/sidebarState";
 import { usePanelRef } from "react-resizable-panels";
 import { MessageSquarePlus, Plus, X } from "lucide-react";
@@ -41,6 +40,15 @@ function savedSidebarWidth(): number {
   } catch {
     return 260;
   }
+}
+
+let sidebarAnimationTimer: ReturnType<typeof setTimeout> | undefined;
+/** Turns on the panel width transition (index.css) for one hide/show. */
+function animateSidebar() {
+  const root = document.documentElement;
+  root.classList.add("sidebar-animating");
+  clearTimeout(sidebarAnimationTimer);
+  sidebarAnimationTimer = setTimeout(() => root.classList.remove("sidebar-animating"), 260);
 }
 
 const SELECTION_KEY = "kuroko.selection";
@@ -232,7 +240,6 @@ export default function App() {
 
   // ── Sidebar: hide to a slim rail (button or ⌘B), remembered across restarts ──
   const sidebarRef = usePanelRef();
-  const sidebarEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (sidebarCollapsed()) sidebarRef.current?.collapse();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
@@ -240,12 +247,9 @@ export default function App() {
   const toggleSidebar = () => {
     const p = sidebarRef.current;
     if (!p) return;
-    const open = p.isCollapsed();
-    slideSidebar(sidebarEl.current, () => {
-      if (open) p.resize(savedSidebarWidth());
-      else p.collapse();
-      setSidebarCollapsed(!open);
-    });
+    animateSidebar();
+    if (p.isCollapsed()) p.resize(savedSidebarWidth());
+    else p.collapse();
   };
   /** Opens the sidebar if needed, then focuses its search (⌘F with the sidebar hidden). */
   const openSearch = () => {
@@ -341,7 +345,6 @@ export default function App() {
         <ResizablePanelGroup orientation="horizontal">
           <ResizablePanel
             panelRef={sidebarRef}
-            elementRef={sidebarEl}
             defaultSize={savedSidebarWidth()}
             minSize={200}
             maxSize={420}
@@ -351,7 +354,8 @@ export default function App() {
             className="overflow-hidden"
             onResize={(size) => {
               setSidebarCollapsed(size.inPixels < 100);
-              if (size.inPixels >= 200) {
+              // Your width, not one it passes through hiding or showing.
+              if (size.inPixels >= 200 && !document.documentElement.classList.contains("sidebar-animating")) {
                 try {
                   localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(size.inPixels)));
                 } catch {

@@ -65,7 +65,7 @@ export function useReorder({
       const rects = els.map((el) => el.getBoundingClientRect());
       return {
         ids: els.map((el) => el.getAttribute(attr) ?? ""),
-        starts: rects.map((r) => (x ? r.left - base.left : r.top - base.top)),
+        starts: rects.map((r) => (x ? r.left - base.left + box.scrollLeft : r.top - base.top + box.scrollTop)),
         sizes: rects.map((r) => (x ? r.width : r.height)),
       };
     };
