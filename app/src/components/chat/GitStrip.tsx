@@ -192,7 +192,7 @@ export function GitStrip({
   const dot = uncommitted || unpushed || behind > 0 ? "bg-amber-400" : pushed ? "bg-emerald-400" : "bg-muted-foreground";
 
   const state = uncommitted ? (
-    <button onClick={showChanges} title="Show the changes in the side panel (⌘⇧G)" className="-my-1 flex items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-muted">
+    <button onClick={showChanges} title="Show the changes in the side panel (⌘⇧G)" className="flex items-center gap-2 rounded-md px-1.5 py-1 transition-colors hover:bg-muted">
       <span className="size-2 shrink-0 rounded-full bg-amber-400" />
       <span className="font-medium text-foreground">{plural(c!.uncommittedFiles, "file")}</span>
       <span className="font-mono text-xs">
@@ -200,14 +200,14 @@ export function GitStrip({
       </span>
     </button>
   ) : unpushed ? (
-    <button onClick={showChanges} title="Show the changes in the side panel (⌘⇧G)" className="-my-1 rounded-md px-1.5 py-1 font-medium text-amber-400 transition-colors hover:bg-muted">
+    <button onClick={showChanges} title="Show the changes in the side panel (⌘⇧G)" className="rounded-md px-1.5 py-1 font-medium text-amber-400 transition-colors hover:bg-muted">
       ↑ {plural(c!.unpushed, "commit")} to push
     </button>
   ) : pushed ? (
     <button
       onClick={showChanges}
       title={inBase ? `Nothing to commit or push: the work is in ${base} on GitHub` : "Nothing to commit or push: everything is on GitHub"}
-      className="-my-1 flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-emerald-400 transition-colors hover:bg-muted">
+      className="flex items-center gap-1 rounded-md px-1.5 py-1 font-medium text-emerald-400 transition-colors hover:bg-muted">
       <Check className="size-3.5" /> Up to date
     </button>
   ) : null;
@@ -360,7 +360,7 @@ function BranchLinks({ taskId, branches }: { taskId: string; branches: TaskGit["
             // Its pull request, in the side panel's Pull request tab; with none, the branch on GitHub.
             onClick={() => (opensPr ? openPullRequest(taskId, b.url!) : openLink(b.url!))}
             title={opensPr ? `Its pull request, in the side panel (${b.remote})` : `Open ${b.remote.replace(/^[^/]+\//, "")} on GitHub`}
-            className="-my-1 flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-xs transition-colors hover:bg-muted hover:text-foreground"
+            className="flex min-w-0 items-center gap-1.5 rounded-md px-1.5 py-1 font-mono text-xs transition-colors hover:bg-muted hover:text-foreground"
           >
             <GitBranch className="size-3.5 shrink-0" />
             <span className="truncate">{label}</span>
@@ -407,7 +407,7 @@ function ChecksBadge({ checks, mergeState, onOpen }: { checks: TaskPrCheck[]; me
     <button
       onClick={onOpen}
       title={(title ? `${title}\n\n` : "") + (optional && title ? "None of these hold up merging (they're optional).\n" : "") + "Show the checks"}
-      className="-my-1 flex items-center gap-2 rounded-md px-1.5 py-1 text-xs whitespace-nowrap transition-colors hover:bg-muted"
+      className="flex items-center gap-2 rounded-md px-1.5 py-1 text-xs whitespace-nowrap transition-colors hover:bg-muted"
     >
       {parts.map((x) => (
         <span key={x.text} className={cn("flex items-center gap-1", x.className)}>

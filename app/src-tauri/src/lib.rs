@@ -5,6 +5,7 @@
 
 mod browser;
 mod daemon;
+mod frame_rate;
 mod pty;
 
 use daemon::Daemon;
@@ -141,6 +142,9 @@ pub fn run() {
         .setup(|app| {
             app.manage(Arc::new(Daemon::new(app.handle().clone())));
             app.set_menu(app_menu(app.handle())?)?;
+            if let Some(main) = app.get_webview("main") {
+                frame_rate::apply(app.handle(), &main);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -162,6 +166,8 @@ pub fn run() {
             browser::browser_close_all,
             browser::browser_clear_cookies,
             browser::browser_keep_only,
+            frame_rate::frame_rate_get,
+            frame_rate::frame_rate_set,
             pty_open,
             pty_write,
             pty_resize,

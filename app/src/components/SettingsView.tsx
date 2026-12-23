@@ -1,3 +1,4 @@
+import { invoke } from "@tauri-apps/api/core";
 import { Fragment, useEffect, useRef, useState } from "react";
 import { JiraIcon } from "@/components/JiraIcon";
 import { GatewaySection } from "@/components/GatewaySettings";
@@ -176,6 +177,7 @@ const SHORTCUTS: { group: string; items: [keys: string, what: string][] }[] = [
 const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "appearance", label: "Theme", words: "dark light mode colour" },
   { section: "appearance", label: "Animations", words: "motion reduce" },
+  { section: "appearance", label: "Smoother animations (120 Hz screens)", words: "fps frame rate promotion refresh hz smooth" },
   { section: "appearance", label: "Sort projects A to Z", words: "sidebar alphabetical order drag projects" },
   { section: "notifications", label: "Play a sound", words: "chime notification unread replies alert" },
   { section: "notifications", label: "Sound", words: "chime bell drop sparkle rise tone" },
@@ -187,7 +189,7 @@ const SEARCH_INDEX: { section: Section; label: string; words?: string }[] = [
   { section: "browser", label: "Cookies", words: "cookies logins sign out log out clear site data" },
   { section: "browser", label: "Browsing history", words: "history visited autocomplete suggestions address bar clear google" },
   { section: "mcp", label: "Servers", words: "mcp add remove login connectors tools" },
-  { section: "spotify", label: "Spotify", words: "spotify music player song track play pause cover art album hide disable" },
+  { section: "spotify", label: "Spotify", words: "spotify music player song track play pause cover art album hide disable queue colour color theme green blue white bar" },
   { section: "jira", label: "Jira", words: "jira atlassian sign in login tickets issues assigned api token connect status move transition pull request link" },
   { section: "prompts", label: "Saved prompts", words: "quick prompt button lightning start dev app pr comments custom" },
   { section: "skills", label: "Skills", words: "slash commands plugins delete remove uninstall claude.ai" },
@@ -522,6 +524,7 @@ function AppearanceSection() {
           value="On"
           note="Short, and never in your way. They turn off when macOS Reduce Motion is on (System Settings → Accessibility → Display)."
         />
+        <FrameRateRow />
       </div>
 
       <h3 className="mt-6 mb-2 text-xs font-medium tracking-wide text-muted-foreground uppercase">Sidebar</h3>
@@ -538,6 +541,61 @@ function AppearanceSection() {
       </div>
 
     </>
+  );
+}
+
+/** Counts how many frames a second the app is drawing now. */
+function measureFrameRate(): Promise<number> {
+  return new Promise((done) => {
+    let frames = 0;
+    let from = 0;
+    const tick = (now: number) => {
+      from ||= now;
+      if (now - from >= 700) return done(Math.round((frames * 1000) / (now - from)));
+      frames++;
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  });
+}
+
+/** Up to 120 frames a second, on a screen that can (frame_rate.rs), with what it's really doing. */
+function FrameRateRow() {
+  const [on, setOn] = useState(false);
+  const [rate, setRate] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    void invoke<boolean>("frame_rate_get").then(setOn, () => {});
+  }, []);
+  useEffect(() => {
+    let cancelled = false;
+    // A moment for a change to take hold.
+    const t = setTimeout(() => void measureFrameRate().then((r) => !cancelled && setRate(r)), 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(t);
+    };
+  }, [on]);
+  const change = (next: boolean) => {
+    setError(null);
+    setRate(null);
+    void invoke("frame_rate_set", { on: next }).then(
+      () => setOn(next),
+      (err) => setError(errorText(err)),
+    );
+  };
+  return (
+    <div className="flex items-center gap-3 px-3 py-2.5">
+      <div className="min-w-0 flex-1">
+        <div>Smoother animations (120 Hz screens)</div>
+        <p className="text-xs text-muted-foreground">
+          Draws up to 120 frames a second instead of 60, on a MacBook Pro's screen or a fast monitor. May use more battery. If the number below
+          doesn't change, restart Kuroko.
+        </p>
+        <p className={cn("mt-1 text-xs tabular-nums", error ? "text-red-400" : "text-muted-foreground")}>{error ?? (rate === null ? "Measuring…" : `Now drawing ${rate} frames a second`)}</p>
+      </div>
+      <Toggle on={on} onChange={change} label="Smoother animations (120 Hz screens)" />
+    </div>
   );
 }
 

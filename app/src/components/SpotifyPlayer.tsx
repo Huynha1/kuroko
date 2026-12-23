@@ -1,9 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { ListMusic, Maximize2, Minimize2, Pause, Play, SkipBack, SkipForward, X } from "lucide-react";
-import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { SpotifyIcon } from "@/components/SpotifyIcon";
 import { stopSpotify } from "@/lib/sidePanel";
-import { UP_NEXT_SECONDS, clock, positionOf, setSpotifySettings, spotifyControl, spotifySeek, useNowPlaying, useSpotifyQueue, useSpotifySettings, type NowPlaying, type QueueSong } from "@/lib/spotify";
+import { SPOTIFY_COLOURS, UP_NEXT_SECONDS, clock, positionOf, setSpotifySettings, spotifyControl, spotifySeek, useNowPlaying, useSpotifyQueue, useSpotifySettings, type NowPlaying, type QueueSong, type SpotifyColour } from "@/lib/spotify";
 import { cn } from "@/lib/utils";
 
 const EXPANDED_KEY = "kuroko.spotify.expanded";
@@ -59,6 +58,13 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
   };
   // The time moves on every second while playing (the page reports every few).
   const [, tick] = useState(0);
+  // What's coming up: under the buttons when small (pushing the player up), over the cover when big.
+  const [queueOpen, setQueueOpen] = useState(false);
+  const queueShown = useLingering(queueOpen);
+  const playing = !!now;
+  useEffect(() => {
+    if (!playing) setQueueOpen(false);
+  }, [playing]);
   useEffect(() => {
     if (!now?.playing) return;
     const t = setInterval(() => tick((n) => n + 1), 1000);
@@ -71,25 +77,45 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
     e.stopPropagation();
     stopSpotify();
   };
+  const queueButton = <QueueButton open={queueOpen} onClick={() => setQueueOpen(!queueOpen)} />;
+  const bigButtons = (
+    <div className="flex justify-end gap-0.5">
+      {queueButton}
+      <Small title="Make it small" onClick={() => setExpanded(false)}>
+        <Minimize2 className="size-3.5" />
+      </Small>
+      <Small title="Stop and close Spotify" onClick={stop}>
+        <X className="size-3.5" />
+      </Small>
+    </div>
+  );
   return (
-    <div ref={root} className="shrink-0 border-t px-2 pt-2 pb-1.5 duration-200 animate-in fade-in-0">
+    <div ref={root} style={{ "--player": SPOTIFY_COLOURS[settings.colour].css } as React.CSSProperties} className="shrink-0 border-t px-2 pt-2 pb-1.5 duration-200 animate-in fade-in-0">
       {big ? (
-        <div className="group/art relative cursor-pointer overflow-hidden rounded-lg" onClick={onOpen} title="Open Spotify in this task's side panel">
+        <div className="group/art relative cursor-pointer overflow-hidden rounded-lg" onClick={onOpen} title={queueOpen ? undefined : "Open Spotify in this task's side panel"}>
           <img ref={cover} src={art} alt="" draggable={false} className="aspect-square w-full rounded-lg object-cover" />
           {/* On hover: the buttons over the cover. */}
-          <div className="absolute inset-0 flex flex-col justify-between bg-black/45 p-1.5 opacity-0 transition-opacity duration-150 group-hover/art:opacity-100 has-data-[state=open]:opacity-100">
-            <div className="flex justify-end gap-0.5">
-              <QueueButton />
-              <Small title="Make it small" onClick={() => setExpanded(false)}>
-                <Minimize2 className="size-3.5" />
-              </Small>
-              <Small title="Stop and close Spotify" onClick={stop}>
-                <X className="size-3.5" />
-              </Small>
-            </div>
+          <div className={cn("absolute inset-0 flex flex-col justify-between bg-black/45 p-1.5 opacity-0 transition-opacity duration-150", !queueOpen && "group-hover/art:opacity-100")}>
+            {bigButtons}
             <Controls now={now} large />
             <span />
           </div>
+          {/* The queue covers it all, the cover showing through; the buttons stay along its top. */}
+          {queueShown && (
+            <div
+              className={cn(
+                "dark absolute inset-0 flex cursor-default flex-col bg-black/70 text-white backdrop-blur-[3px] duration-200",
+                queueOpen ? "animate-in fade-in-0 slide-in-from-bottom-3" : "pointer-events-none fill-mode-forwards animate-out fade-out-0 slide-out-to-bottom-3",
+              )}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex shrink-0 items-center justify-between p-1.5">
+                <Controls now={now} />
+                {bigButtons}
+              </div>
+              <QueueList className="min-h-0 flex-1" />
+            </div>
+          )}
         </div>
       ) : (
         <div className="group/player flex cursor-pointer items-center gap-2" onClick={onOpen} title="Open Spotify in this task's side panel">
@@ -136,9 +162,12 @@ export function SpotifyPlayer({ onOpen }: { onOpen: () => void }) {
         <div className="relative">
           <Controls now={now} />
           <div data-words className="absolute inset-y-0 right-0 flex items-center">
-            <QueueButton />
+            {queueButton}
           </div>
         </div>
+      )}
+      {!big && (
+        <Unfold open={queueOpen}>{queueShown && <QueueList className="mt-1.5 max-h-[min(18rem,40vh)] border-t" />}</Unfold>
       )}
     </div>
   );
@@ -153,7 +182,7 @@ function Byline({ now, upNext }: { now: NowPlaying; upNext: boolean }) {
     <div key={ending ? "next" : "artist"} className="truncate text-xs text-muted-foreground duration-500 animate-in fade-in-0" title={ending ? `Up next: ${next}` : now.artist}>
       {ending ? (
         <>
-          <span className="font-medium text-[#1DB954]">Up next</span> {next}
+          <span className="font-medium text-(--player)">Up next</span> {next}
         </>
       ) : (
         now.artist
@@ -215,7 +244,7 @@ function Progress({ now }: { now: NowPlaying }) {
         className={cn("group/bar relative -my-1.5 flex h-4 min-w-0 flex-1 touch-none items-center rounded-full outline-none focus-visible:ring-1 focus-visible:ring-ring", can && "cursor-pointer")}
       >
         <div className={cn("h-1 w-full overflow-hidden rounded-full bg-muted transition-[height]", can && "group-hover/bar:h-1.5", drag != null && "h-1.5")}>
-          <div className={cn("h-full rounded-full bg-[#1DB954]", glides && "transition-[width] duration-1000 ease-linear")} style={{ width: `${pct}%` }} />
+          <div className={cn("h-full rounded-full bg-(--player)", glides && "transition-[width] duration-1000 ease-linear")} style={{ width: `${pct}%` }} />
         </div>
         {can && (
           <span
@@ -254,43 +283,75 @@ function Controls({ now, large = false }: { now: NowPlaying; large?: boolean }) 
   );
 }
 
-/** What's coming up, to look at only: changing it is done on Spotify's page. */
-function QueueButton() {
+const QUEUE_MS = 280;
+
+/** True while open, and for the closing animation after it. */
+function useLingering(open: boolean): boolean {
+  const [shown, setShown] = useState(open);
+  useEffect(() => {
+    if (open) return setShown(true);
+    const t = setTimeout(() => setShown(false), QUEUE_MS);
+    return () => clearTimeout(t);
+  }, [open]);
+  return open || shown;
+}
+
+/** Opens and closes by its height, and follows its contents' (the queue arriving, a song leaving it). */
+function Unfold({ open, children }: { open: boolean; children: React.ReactNode }) {
+  const inner = useRef<HTMLDivElement>(null);
+  // Already open when it appears (the player just made small): its full height at once.
+  const [height, setHeight] = useState<number | "auto">(open ? "auto" : 0);
+  useLayoutEffect(() => {
+    const el = inner.current;
+    if (!open || !el) return setHeight(0);
+    const fit = () => setHeight(el.offsetHeight);
+    const seen = new ResizeObserver(fit);
+    seen.observe(el);
+    return () => seen.disconnect();
+  }, [open]);
   return (
-    <Popover>
-      <PopoverTrigger asChild>
-        <button
-          title="Queue"
-          aria-label="Queue"
-          onClick={(e) => e.stopPropagation()}
-          className="flex size-6 items-center justify-center rounded text-muted-foreground transition-colors hover:bg-muted hover:text-foreground data-[state=open]:bg-muted data-[state=open]:text-foreground"
-        >
-          <ListMusic className="size-3.5" />
-        </button>
-      </PopoverTrigger>
-      {/* Clicks in it mustn't reach the cover it sits on (which opens Spotify). */}
-      <PopoverContent side="top" align="end" collisionPadding={8} className="w-72 gap-0 p-0" onClick={(e) => e.stopPropagation()}>
-        <QueueList />
-      </PopoverContent>
-    </Popover>
+    <div className="overflow-hidden transition-[height] ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:transition-none" style={{ height, transitionDuration: `${QUEUE_MS}ms` }}>
+      {/* flow-root: its contents' margin counts towards its height. */}
+      <div ref={inner} className="flow-root">
+        {children}
+      </div>
+    </div>
   );
 }
 
-function QueueList() {
+function QueueButton({ open, onClick }: { open: boolean; onClick: () => void }) {
+  return (
+    <button
+      title={open ? "Hide the queue" : "Queue"}
+      aria-label="Queue"
+      aria-expanded={open}
+      onClick={(e) => {
+        e.stopPropagation();
+        onClick();
+      }}
+      className={cn("flex size-6 items-center justify-center rounded transition-colors hover:bg-muted hover:text-foreground", open ? "text-(--player)" : "text-muted-foreground")}
+    >
+      <ListMusic className="size-3.5" />
+    </button>
+  );
+}
+
+/** What's coming up, to look at only (changing it is done on Spotify's page). As wide as the player. */
+function QueueList({ className }: { className?: string }) {
   const queue = useSpotifyQueue();
   const { hideArt } = useSpotifySettings();
   const empty = queue && !queue.queued.length && !queue.next.length;
   if (!queue || empty) {
-    return <p className="p-4 text-center text-xs text-muted-foreground">{queue === undefined ? "Reading the queue…" : empty ? "Nothing's coming up." : "Spotify's page isn't sharing its queue right now."}</p>;
+    return <p className={cn("p-4 text-center text-xs text-muted-foreground", className)}>{queue === undefined ? "Reading the queue…" : empty ? "Nothing's coming up." : "Spotify's page isn't sharing its queue right now."}</p>;
   }
   const section = (heading: string, songs: QueueSong[]) =>
     songs.length > 0 && (
       <div>
-        <div className="sticky top-0 z-10 truncate bg-popover px-3 pt-2.5 pb-1.5 text-xs font-medium text-muted-foreground" title={heading}>
+        <div className="truncate px-1.5 pt-2 pb-1 text-xs font-medium text-muted-foreground" title={heading}>
           {heading}
         </div>
         {songs.map((s, i) => (
-          <div key={i} className="flex items-center gap-2.5 px-3 py-1.5">
+          <div key={i} className="flex items-center gap-2 px-1.5 py-1">
             {!hideArt &&
               (s.art ? (
                 <img src={s.art} alt="" draggable={false} loading="lazy" className="size-8 shrink-0 rounded object-cover" />
@@ -312,7 +373,7 @@ function QueueList() {
       </div>
     );
   return (
-    <div className="max-h-80 overflow-y-auto overscroll-contain rounded-lg pb-1.5">
+    <div className={cn("overflow-y-auto overscroll-contain pb-1", className)}>
       {section("Your queue", queue.queued)}
       {section(queue.from ? `Next from ${queue.from}` : "Next up", queue.next)}
     </div>
@@ -355,6 +416,27 @@ export function SpotifySection() {
       />
       <Toggle label="Hide the cover art" hint="The player shows just the track, artist and buttons." on={s.hideArt} disabled={!s.enabled} onChange={(on) => setSpotifySettings({ hideArt: on })} />
       <Toggle label="Show what's up next" hint="For a song's last 15 seconds, the player shows the next one in place of the artist." on={s.upNext} disabled={!s.enabled} onChange={(on) => setSpotifySettings({ upNext: on })} />
+      <div className={cn("flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border px-3 py-2.5", !s.enabled && "opacity-50")}>
+        <div className="min-w-0">
+          <div className="text-sm">Player colour</div>
+          <div className="mt-0.5 text-xs text-muted-foreground">The song's bar, "Up next", and the queue button while it's open.</div>
+        </div>
+        <div role="radiogroup" aria-label="Player colour" className="flex flex-wrap gap-1">
+          {(Object.keys(SPOTIFY_COLOURS) as SpotifyColour[]).map((c) => (
+            <button
+              key={c}
+              role="radio"
+              aria-checked={s.colour === c}
+              disabled={!s.enabled}
+              onClick={() => setSpotifySettings({ colour: c })}
+              className={cn("flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs transition-colors", s.colour === c ? "border-foreground/40 bg-muted text-foreground" : "text-muted-foreground hover:bg-muted/50 hover:text-foreground")}
+            >
+              <span className="size-3 rounded-full" style={{ background: SPOTIFY_COLOURS[c].css }} />
+              {SPOTIFY_COLOURS[c].name}
+            </button>
+          ))}
+        </div>
+      </div>
     </div>
   );
 }

@@ -28,6 +28,7 @@ import { requestFind } from "@/components/FindBar";
 import { UnreadDot } from "@/components/UnreadDot";
 import { setTaskChanges } from "@/lib/taskChanges";
 import { isDocUrl, isFileLink } from "@/lib/docLinks";
+import { splitZone, type SplitZone } from "@/components/side/SplitDrop";
 import { MULTI_KINDS, adoptSideBrowsers, closeSideTab, openPastChat, openSideTab, panelOf, reopenSideTab, selectSideTab, savePanelWidth, savedPanelWidth, setPanelFull, setPanelOpen, sideSessions, stepSideZoom, toggleSideKind as toggleKind, usePanel, type SideKind, type SplitDir } from "@/lib/sidePanel";
 import { ChatView } from "@/components/chat/ChatView";
 import { WAIT, WaitIcon, waitKind, type WaitKind } from "@/lib/waiting";
@@ -296,8 +297,6 @@ interface Props {
   onError: (message: string) => void;
   /** Settings → Claude → Side chat model. */
   sideModel?: string | null;
-  /** The app's sidebar is showing (it has the task's label, so the header leaves it out). */
-  sidebarOpen?: boolean;
 }
 
 /**
@@ -308,7 +307,7 @@ interface Props {
  * task, the quick local read shows these until GitHub answers again. */
 const lastFullShip = new Map<string, ShipStatus>();
 
-export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onNewTask, onError, sideModel = null, sidebarOpen = false }: Props) {
+export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onNewTask, onError, sideModel = null }: Props) {
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
@@ -1064,9 +1063,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   // Dragging a terminal tab onto the side panel (or, with it closed, the workspace's
   // right edge) moves it there. The layout library doesn't know the panel, so this
   // watches the drag itself: the dragged tab has the library's data-tab-dragging.
-  // "split": over the panel's lower (or right) part, where it opens in a split instead of as a tab.
-  const [sideDrop, setSideDrop] = useState<"none" | "can" | "over" | "split">("none");
-  const [dropDir, setDropDir] = useState<SplitDir>("down");
+  // Over the panel: its zone (as a tab, or in a split below or beside). "away": not over it yet.
+  const [sideDrop, setSideDrop] = useState<"none" | "away" | SplitZone>("none");
   useEffect(() => {
     const draggedSession = () => {
       const el = containerRef.current?.querySelector("[data-tab-dragging]");
@@ -1079,19 +1077,15 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       const ws = containerRef.current?.getBoundingClientRect();
       return !!ws && e.clientX >= ws.right - 48 && e.clientX <= ws.right && e.clientY >= ws.top && e.clientY <= ws.bottom;
     };
-    // Over an open panel with tabs: its last 40% (below, or beside when the panel is wide) splits.
-    const zone = (e: PointerEvent): { split: boolean; dir: SplitDir } => {
-      const r = document.querySelector("[data-side-panel]")?.getBoundingClientRect();
-      if (!r || !r.width || !panelOf(task.id).tabs.length) return { split: false, dir: "down" };
-      const dir: SplitDir = r.width > r.height * 1.1 ? "right" : "down";
-      return { dir, split: dir === "down" ? e.clientY > r.top + r.height * 0.6 : e.clientX > r.left + r.width * 0.6 };
+    /** Over the panel: where in it (its tab bar, or an empty panel: a tab). */
+    const zone = (e: PointerEvent): SplitZone => {
+      const p = panelOf(task.id);
+      if (!p.open || !p.tabs.length) return "main";
+      return splitZone(e.clientX, e.clientY, document.querySelector("[data-side-content]")?.getBoundingClientRect(), p.split) ?? "main";
     };
     const move = (e: PointerEvent) => {
       if (!e.buttons) return;
-      const z = draggedSession() && overSide(e) ? zone(e) : null;
-      const next = draggedSession() ? (z ? (z.split ? "split" : "over") : "can") : "none";
-      if (z) setDropDir((was) => (was === z.dir ? was : z.dir));
-      setSideDrop((was) => (was === next ? was : next));
+      setSideDrop(!draggedSession() ? "none" : overSide(e) ? zone(e) : "away");
     };
     const up = (e: PointerEvent) => {
       const session = draggedSession();
@@ -1099,7 +1093,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       // After the library has finished with the drop (which it rejects out there).
       if (session && overSide(e)) {
         const z = zone(e);
-        setTimeout(() => moveTerminalToSide(session, z.split ? z.dir : undefined), 0);
+        setTimeout(() => moveTerminalToSide(session, z === "main" ? undefined : z), 0);
       }
     };
     window.addEventListener("pointermove", move, true);
@@ -1398,7 +1392,6 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       )}
       <TaskHeader
         task={task}
-        showLabel={!sidebarOpen}
         projects={projects}
         onOpenProject={onOpenProject}
         onEditAppearance={onEditAppearance}
@@ -1438,7 +1431,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             data-covers-app
             className={cn(
               "pointer-events-none absolute inset-y-0 right-0 z-50 flex w-12 items-center justify-center border-l-2 border-dashed duration-150 animate-in fade-in-0",
-              sideDrop === "over" ? "border-sky-500/80 bg-sky-500/15" : "border-sky-500/30 bg-sky-500/5",
+              sideDrop !== "away" ? "border-sky-500/80 bg-sky-500/15" : "border-sky-500/30 bg-sky-500/5",
             )}
           >
             <ArrowRightToLine className="size-4 text-sky-300" />
@@ -1785,39 +1778,17 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             <LinkOpenerContext.Provider value={(url, opts) => openLink(url, "", opts)}>
               <div ref={sideContent} className="relative h-full" onFocus={() => setSideFocused(true)} onPointerDown={() => setSideFocused(true)}>
                 {/* A terminal being dragged from under the chat: dropping it here moves it into the panel. */}
-                {sideDrop !== "none" &&
-                  (panel.tabs.length === 0 ? (
-                    <div
-                      data-covers-app
-                      className={cn(
-                        "pointer-events-none absolute inset-1 z-50 flex items-center justify-center rounded-xl border-2 border-dashed text-sm duration-150 animate-in fade-in-0",
-                        sideDrop === "over" || sideDrop === "split" ? "border-sky-500/80 bg-sky-500/15 text-sky-200" : "border-sky-500/30 bg-sky-500/5 text-sky-300/70",
-                      )}
-                    >
-                      Move to the side panel
-                    </div>
-                  ) : (
-                    // Two places to drop: as a tab (most of it), or in a split (its last 40%).
-                    <div data-covers-app className={cn("pointer-events-none absolute inset-1 z-50 flex gap-1 duration-150 animate-in fade-in-0", dropDir === "down" ? "flex-col" : "flex-row")}>
-                      {(
-                        [
-                          { id: "over", label: "Open as a tab", grow: "flex-[3]" },
-                          { id: "split", label: dropDir === "down" ? "Open in a split below" : "Open in a split beside", grow: "flex-[2]" },
-                        ] as const
-                      ).map((z) => (
-                        <div
-                          key={z.id}
-                          className={cn(
-                            "flex min-h-0 min-w-0 items-center justify-center rounded-xl border-2 border-dashed text-sm",
-                            z.grow,
-                            sideDrop === z.id ? "border-sky-500/80 bg-sky-500/15 text-sky-200" : "border-sky-500/30 bg-sky-500/5 text-sky-300/70",
-                          )}
-                        >
-                          {z.label}
-                        </div>
-                      ))}
-                    </div>
-                  ))}
+                {sideDrop !== "none" && panel.tabs.length === 0 && (
+                  <div
+                    data-covers-app
+                    className={cn(
+                      "pointer-events-none absolute inset-1 z-50 flex items-center justify-center rounded-xl border-2 border-dashed text-sm duration-150 animate-in fade-in-0",
+                      sideDrop !== "away" ? "border-sky-500/80 bg-sky-500/15 text-sky-200" : "border-sky-500/30 bg-sky-500/5 text-sky-300/70",
+                    )}
+                  >
+                    Move to the side panel
+                  </div>
+                )}
                 <SidePanel
                   task={task}
                   chats={openChats}
@@ -1827,6 +1798,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   newTerminal={freeSession}
                   onMoveToRow={moveTerminalToRow}
                   onDragTerminal={dragTerminalFromSide}
+                  incoming={sideDrop === "none" ? null : sideDrop}
                   allChats={taskChats}
                   previousCount={closedChats.length}
                   renderPrevious={() => (

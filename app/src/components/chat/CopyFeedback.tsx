@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
+import { Check, X } from "lucide-react";
 import { CopyButton } from "@/components/chat/CopyButton";
 import { cn } from "@/lib/utils";
 
@@ -47,6 +49,33 @@ export function useCopyFeedback(
       flashes > 0 ? (
         <div key={flashes} className={`copied-flash pointer-events-none absolute rounded-lg border border-sky-500/70 ${inset}`} />
       ) : null,
+  };
+}
+
+/**
+ * "Copied", for a moment by the pointer: for text that's clicked to copy it, with no button to
+ * turn into a tick. Drawn over the whole app, so nothing cuts it off or moves for it.
+ */
+export function useCopiedNote(): { show: (at: { clientX: number; clientY: number }, ok?: boolean) => void; note: ReactNode } {
+  const [note, setNote] = useState<{ n: number; x: number; y: number; ok: boolean } | null>(null);
+  return {
+    show: (at, ok = true) => setNote((was) => ({ n: (was?.n ?? 0) + 1, x: at.clientX, y: at.clientY, ok })),
+    note:
+      note &&
+      createPortal(
+        <div
+          key={note.n}
+          role="status"
+          // Above the pointer (below it at the window's very top), and never off its sides.
+          style={{ left: Math.max(56, Math.min(window.innerWidth - 56, note.x)), top: note.y < 48 ? note.y + 24 : note.y - 40 }}
+          className="copied-note pointer-events-none fixed z-[100] flex items-center gap-1.5 rounded-md border bg-popover px-2.5 py-1 text-xs font-medium whitespace-nowrap text-popover-foreground shadow-lg"
+          onAnimationEnd={() => setNote(null)}
+        >
+          {note.ok ? <Check className="size-3.5 text-emerald-400" /> : <X className="size-3.5 text-red-400" />}
+          {note.ok ? "Copied" : "Couldn't copy"}
+        </div>,
+        document.body,
+      ),
   };
 }
 

@@ -153,11 +153,6 @@
   }
 }
 
-/* Sidebar hide/show: animate the panel widths (only while toggling; see App.tsx). */
-.sidebar-animating [data-slot="resizable-panel"] {
-  transition: flex-grow 200ms ease-out;
-}
-
 /* While dragging a tab: no text selection anywhere (WebKit needs the prefix). */
 .no-select iframe {
   pointer-events: none;
@@ -261,6 +256,15 @@
 }
 .pane-focus-flash.is-focused.no-focus-flash::after {
   animation: none;
+}
+/* "Copied" by the pointer (CopyFeedback.tsx). */
+.copied-note {
+  animation: copied-note 1300ms ease-out forwards;
+}
+@keyframes copied-note {
+  0% { opacity: 0; transform: translate(-50%, 4px); }
+  10%, 75% { opacity: 1; transform: translate(-50%, 0); }
+  100% { opacity: 0; transform: translate(-50%, 0); }
 }
 @keyframes pane-focus-flash {
   0%, 35% { opacity: 1; }

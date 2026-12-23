@@ -12,7 +12,7 @@ import { learnPageIcon } from "@/lib/favicons";
 import { parkBrowser, unparkBrowser } from "@/lib/browserPark";
 import { SiteIcon } from "@/components/SiteIcon";
 import { hostOf, isFavorite, toggleFavorite, useFavorites, type Favorite } from "@/lib/favorites";
-import { draggingDivider } from "@/lib/dragGuard";
+import { draggedDivider, draggingDivider } from "@/lib/dragGuard";
 import { cn } from "@/lib/utils";
 
 /**
@@ -110,9 +110,41 @@ function overlayOver(r: DOMRect): string | null {
 // So a drag only counts while a button is really down, and a move with no button down ends a
 // stuck one (a pointerup is sent for the drag's own listeners to finish with).
 let buttonsDown = false;
+/** Counts presses: an answer about an earlier one doesn't end a later drag. */
+let presses = 0;
+let askingButton = false;
+
+/**
+ * Where the native page goes: its slot, but while a divider beside it is dragged, a little short
+ * of it. Moving the page takes a moment, and it's drawn above the app: it would cover the line.
+ */
+const DIVIDER_ROOM = 12;
+function pageBox(r: DOMRect): { x: number; y: number; width: number; height: number } {
+  const box = { x: r.left, y: r.top, width: r.width, height: r.height };
+  const divider = draggedDivider();
+  if (!divider || r.width < 60 || r.height < 60) return box;
+  const d = divider.getBoundingClientRect();
+  const near = (edge: number, line: number) => Math.abs(edge - line) < 24;
+  if (divider.getAttribute("aria-orientation") === "horizontal") {
+    if (d.right <= r.left || d.left >= r.right) return box;
+    const line = (d.top + d.bottom) / 2;
+    if (near(r.top, line)) return { ...box, y: r.top + DIVIDER_ROOM, height: r.height - DIVIDER_ROOM };
+    if (near(r.bottom, line)) return { ...box, height: r.height - DIVIDER_ROOM };
+  } else {
+    if (d.bottom <= r.top || d.top >= r.bottom) return box;
+    const line = (d.left + d.right) / 2;
+    if (near(r.left, line)) return { ...box, x: r.left + DIVIDER_ROOM, width: r.width - DIVIDER_ROOM };
+    if (near(r.right, line)) return { ...box, width: r.width - DIVIDER_ROOM };
+  }
+  return box;
+}
+
 if (typeof window !== "undefined") {
   const up = () => (buttonsDown = false);
-  window.addEventListener("pointerdown", (e) => (buttonsDown = e.buttons !== 0), true);
+  window.addEventListener("pointerdown", (e) => {
+    presses++;
+    buttonsDown = e.buttons !== 0;
+  }, true);
   window.addEventListener("pointerup", up, true);
   window.addEventListener("pointercancel", up, true);
   window.addEventListener("blur", up);
@@ -121,12 +153,24 @@ if (typeof window !== "undefined") {
     (e) => {
       // A divider's drag: WebKit can say no button is held in the middle of one (dragGuard.ts sorts it out).
       if (draggingDivider()) return;
-      buttonsDown = e.buttons !== 0;
-      if (!buttonsDown && document.documentElement.classList.contains("no-select")) {
-        perfLog("[browser] a drag's release was missed: ended it, so browser pages show again");
-        window.dispatchEvent(new PointerEvent("pointerup", { clientX: e.clientX, clientY: e.clientY, bubbles: true }));
-        document.documentElement.classList.remove("no-select", "resizing-panes");
+      if (e.buttons !== 0 || !document.documentElement.classList.contains("no-select")) {
+        buttonsDown = e.buttons !== 0;
+        return;
       }
+      // Said of a tab's drag too: macOS is asked before it's ended.
+      if (askingButton) return;
+      askingButton = true;
+      const press = presses;
+      void invoke<boolean>("mouse_button_down")
+        .catch(() => false)
+        .then((down) => {
+          if (down || press !== presses || !document.documentElement.classList.contains("no-select")) return;
+          buttonsDown = false;
+          perfLog("[browser] a drag's release was missed: ended it, so browser pages show again");
+          window.dispatchEvent(new PointerEvent("pointerup", { clientX: e.clientX, clientY: e.clientY, bubbles: true }));
+          document.documentElement.classList.remove("no-select", "resizing-panes");
+        })
+        .finally(() => (askingButton = false));
     },
     true,
   );
@@ -488,10 +532,11 @@ export function BrowserView({
         coverLogged = false;
       }
       if (visible) {
-        const bounds = `${Math.round(r.left)},${Math.round(r.top)},${Math.round(r.width)},${Math.round(r.height)}`;
+        const box = pageBox(r);
+        const bounds = `${Math.round(box.x)},${Math.round(box.y)},${Math.round(box.width)},${Math.round(box.height)}`;
         const place = (check = false) => {
           placing = true;
-          void invoke<boolean>("browser_set_bounds", { id: instance.current, x: r.left, y: r.top, width: r.width, height: r.height, viewportHeight: window.innerHeight }).then((moved) => {
+          void invoke<boolean>("browser_set_bounds", { id: instance.current, ...box, viewportHeight: window.innerHeight }).then((moved) => {
             // Its bounds hadn't changed here, yet the page wasn't over its slot: something on
             // the native side moved it (it's put back now). Logged, to find out what.
             if (check && moved) console.warn("[browser] the page had moved off its slot; put back", bounds);
@@ -861,10 +906,11 @@ export function BrowserView({
 
       {/* The page area. In the app the native page sits exactly over the slot: all of
           it, or, in phone view, the phone-sized frame centred in it. */}
+      {/* The slot starts 4 px in: the panel's divider lights up there, and a page would cover it. */}
       <div ref={areaRef} data-browser-page="" className={cn("relative min-h-0 flex-1 bg-background", device && hasPage && "overflow-hidden bg-muted/25", resizing && "select-none")}>
       <div
         ref={slotRef}
-        className={device && hasPage ? "absolute overflow-hidden bg-background shadow-2xl ring-1 ring-border" : "absolute inset-0"}
+        className={device && hasPage ? "absolute overflow-hidden bg-background shadow-2xl ring-1 ring-border" : "absolute inset-0 left-1"}
         style={
           device && hasPage
             ? {

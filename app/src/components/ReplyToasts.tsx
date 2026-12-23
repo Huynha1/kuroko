@@ -1,3 +1,4 @@
+import { useSidebarCollapsed } from "@/lib/sidebarState";
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CircleHelp, MessageSquareReply, X } from "lucide-react";
 import { onNewUnread, useUnread } from "@/lib/unread";
@@ -29,8 +30,9 @@ const KIND = {
  * Clicking it opens the sidebar and goes to that chat's task. Cards leave on their own, when
  * the chat is read, or when the sidebar comes back.
  */
-export function ReplyToasts({ active, tasks, chats, onOpen }: { active: boolean; tasks: Task[]; chats: Chat[]; onOpen: (taskId: string) => void }) {
+export function ReplyToasts({ tasks, chats, onOpen }: { tasks: Task[]; chats: Chat[]; onOpen: (taskId: string) => void }) {
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const active = useSidebarCollapsed();
   const activeRef = useRef(active);
   activeRef.current = active;
   const unread = useUnread();

@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { CopyButton } from "@/components/chat/CopyButton";
-import { useCopyFeedback } from "@/components/chat/CopyFeedback";
+import { useCopiedNote, useCopyFeedback } from "@/components/chat/CopyFeedback";
 import { Code2 } from "lucide-react";
 import { Callout } from "@/components/chat/Callout";
 import { remarkGithub, remarkObsidian } from "@/lib/remarkObsidian";
@@ -100,13 +100,15 @@ function DocPath({ path }: { path: string }) {
 
 /**
  * Anything else written as code (a name, a command, a password, an address): a click copies it,
- * edged in blue for a moment. An address opens with ⌘-click. Inside a link, the link has the click.
+ * edged in blue, with "Copied" by the pointer, for a moment. An address opens with ⌘-click. Inside a link, the link has the click.
  */
 function CopyCode({ children }: { children?: ReactNode }) {
   const openLink = useOpenLink();
   const copy = useCopyFeedback();
+  const copied = useCopiedNote();
   const url = typeof children === "string" && /^https?:\/\/\S+$/i.test(children.trim()) ? children.trim() : null;
   return (
+    <>
     <code
       title={url ? "Click to copy · ⌘-click to open" : "Click to copy"}
       onClick={(e) => {
@@ -118,12 +120,21 @@ function CopyCode({ children }: { children?: ReactNode }) {
         e.preventDefault();
         e.stopPropagation();
         if (url && e.metaKey) return openLink(url);
-        void navigator.clipboard.writeText(e.currentTarget.textContent ?? "").then(copy.onCopied, () => {});
+        const at = { clientX: e.clientX, clientY: e.clientY };
+        void navigator.clipboard.writeText(e.currentTarget.textContent ?? "").then(
+          () => {
+            copy.onCopied();
+            copied.show(at);
+          },
+          () => copied.show(at, false),
+        );
       }}
       className={cn("cursor-pointer rounded bg-muted px-1 py-0.5 font-mono text-[0.85em] [a_&]:cursor-[inherit] hover:bg-muted-foreground/25", copy.edge)}
     >
       {children}
     </code>
+    {copied.note}
+    </>
   );
 }
 

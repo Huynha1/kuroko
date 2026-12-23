@@ -23,6 +23,7 @@ import { ItemIcon } from "@/lib/appearance";
 import { LABELS, LABEL_ORDER, LabelPill } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import { useJiraStatus } from "@/lib/jira";
+import { useSidebarCollapsed } from "@/lib/sidebarState";
 import { JiraStatusMenu } from "@/components/JiraStatusMenu";
 import { openExternally } from "@/lib/links";
 import { openSideTab } from "@/lib/sidePanel";
@@ -43,10 +44,7 @@ export function TaskHeader({
   sidePanelOpen,
   onToggleSidePanel,
   repos,
-  showLabel = true,
 }: {
-  /** Show the label picker (left out while the sidebar, which shows the label, is open). */
-  showLabel?: boolean;
   /** Every repo the app knows (to name the task's repos). */
   repos?: Repo[];
   /** What the task's agents are waiting on you for, if anything. */
@@ -60,6 +58,8 @@ export function TaskHeader({
   onRemove: () => void;
   onError: (message: string) => void;
 }) {
+  // The label picker: left out while the sidebar, which shows the label, is open.
+  const showLabel = useSidebarCollapsed();
   const [title, setTitle] = useState(task.title);
   useEffect(() => setTitle(task.title), [task.id, task.title]);
 

@@ -29,6 +29,8 @@ export function useReorder({
   attr,
   onMove,
   leaveAfter,
+  onOutside,
+  onDropOutside,
 }: {
   axis: "x" | "y";
   container: RefObject<HTMLElement | null>;
@@ -37,10 +39,16 @@ export function useReorder({
   onMove: (id: string, to: number) => void;
   /** Dragged this far off the row's other axis: no new place (the drag may be going elsewhere). */
   leaveAfter?: number;
+  /** Dragged off the row (leaveAfter): each move there, and null once it's back or let go. */
+  onOutside?: (id: string, at: { x: number; y: number } | null) => void;
+  /** Let go off the row. */
+  onDropOutside?: (id: string, at: { x: number; y: number }) => void;
 }) {
   const [drag, setDrag] = useState<Drag | null>(null);
   const onMoveRef = useRef(onMove);
   onMoveRef.current = onMove;
+  const outsideRef = useRef({ onOutside, onDropOutside });
+  outsideRef.current = { onOutside, onDropOutside };
 
   const start = (e: React.PointerEvent, id: string) => {
     if (e.button !== 0 || (e.target as Element).closest("button") || drag?.settling) return;
@@ -50,6 +58,7 @@ export function useReorder({
     const origin = x ? e.clientX : e.clientY;
     let moving = false;
     let current: Drag | null = null;
+    let outside = false;
     const measure = () => {
       const base = box.getBoundingClientRect();
       const els = [...box.querySelectorAll<HTMLElement>(`[${attr}]`)];
@@ -73,7 +82,13 @@ export function useReorder({
         if (off < (x ? r.top : r.left) - leaveAfter || off > (x ? r.bottom : r.right) + leaveAfter) {
           current = null;
           setDrag(null);
+          outside = true;
+          outsideRef.current.onOutside?.(id, { x: ev.clientX, y: ev.clientY });
           return;
+        }
+        if (outside) {
+          outside = false;
+          outsideRef.current.onOutside?.(id, null);
         }
       }
       const m = current ?? measure();
@@ -98,6 +113,10 @@ export function useReorder({
       const swallow = (c: MouseEvent) => c.stopPropagation();
       window.addEventListener("click", swallow, { capture: true, once: true });
       setTimeout(() => window.removeEventListener("click", swallow, true), 0);
+      if (outside) {
+        outsideRef.current.onOutside?.(id, null);
+        if (ev.type === "pointerup") outsideRef.current.onDropOutside?.(id, { x: (ev as PointerEvent).clientX, y: (ev as PointerEvent).clientY });
+      }
       const done = current;
       if (!done) return;
       const keep = ev.type === "pointerup";

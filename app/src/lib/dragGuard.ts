@@ -17,10 +17,16 @@ const DIVIDER = '[data-slot="resizable-handle"], [role="separator"]';
 const RESIZING = ["no-select", "resizing-panes"];
 
 let layer: HTMLDivElement | null = null;
+let dragged: Element | null = null;
 
 /** A divider is being dragged: this file decides when that's over. */
 export function draggingDivider(): boolean {
   return layer !== null;
+}
+
+/** Which one, and where it is now. */
+export function draggedDivider(): Element | null {
+  return layer ? dragged : null;
 }
 
 /** The divider a press at this point takes: under the pointer, or (the library goes by distance) lit up beside it. */
@@ -70,6 +76,7 @@ export function installDragGuard() {
       // A scrollbar beside a divider scrolls: not both at once.
       if (!divider.contains(e.target as Node) && onScrollbar(e)) return e.stopImmediatePropagation();
       const vertical = divider.getAttribute("aria-orientation") === "horizontal";
+      dragged = divider;
       layer = document.createElement("div");
       layer.style.cssText = `position:fixed;inset:0;z-index:2147483647;cursor:${vertical ? "row-resize" : "col-resize"};`;
       document.body.appendChild(layer);

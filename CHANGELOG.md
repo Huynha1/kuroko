@@ -9,6 +9,26 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.65 (2026-12-23)
+
+- **The Spotify queue opens inside the player.** In the small player it unfolds under the buttons; with the large cover it lies over the picture, which shows through. Either way it's as wide as your sidebar.
+
+- **Drag a side panel tab to split it.** Drag any tab down over the panel: drop it low to split below, or on the right to split beside. The split button and a tab's right-click menu offer both too. A panel has one split at a time, so choosing the other way moves it.
+
+- **Dividers stay visible beside web pages.** The blue line could disappear under the page, above all while dragging.
+
+- **The git bar has room when it wraps.** With a narrow chat, its second line (the checks, say) sat too close to the first.
+
+- **No half-hidden blue outline around Spotify.** Clicking its tab flashed one that the page mostly covered. Other web pages already went without.
+
+- **"Copied" shows when you click code to copy it.** It appears by the pointer for a moment, along with the blue edge, and says so if copying failed.
+
+- **The sidebar slides smoothly.** Hiding or showing it laid out the whole window again on every frame, and drew the open task again too. Now it does that once and slides. It also comes back at the width you left it; it could shrink a little each time.
+
+- **Up to 120 frames a second.** A setting for MacBook Pro screens and fast monitors: Settings → Appearance → Smoother animations. It shows the rate it's really drawing at.
+
+- **Pick the Spotify player's colour.** Spotify green, Kuroko blue or white, in Settings → Spotify.
+
 ## v0.1.64 (2026-12-22)
 
 - **See what's coming up on Spotify.** A queue button on the player lists the songs you queued, then what plays after them. It's for looking only; change the queue on Spotify's page.

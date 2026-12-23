@@ -14,6 +14,14 @@ export const SPOTIFY_HOME = "https://open.spotify.com/";
 
 // ── Settings (this Mac) ─────────────────────────────────────────────────────
 
+/** The player's colour: its bar, "Up next", and the queue button while open. */
+export const SPOTIFY_COLOURS = {
+  green: { name: "Spotify green", css: "#1DB954" },
+  blue: { name: "Kuroko blue", css: "var(--color-sky-500)" },
+  white: { name: "White", css: "#ffffff" },
+} as const;
+export type SpotifyColour = keyof typeof SPOTIFY_COLOURS;
+
 export interface SpotifySettings {
   /** The Spotify button, tab and player are offered. */
   enabled: boolean;
@@ -21,14 +29,15 @@ export interface SpotifySettings {
   hideArt: boolean;
   /** The next song shows as this one ends. */
   upNext: boolean;
+  colour: SpotifyColour;
 }
 const SETTINGS_KEY = "kuroko.spotify";
 let settings: SpotifySettings = (() => {
   try {
     const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<SpotifySettings>;
-    return { enabled: v.enabled !== false, hideArt: v.hideArt === true, upNext: v.upNext !== false };
+    return { enabled: v.enabled !== false, hideArt: v.hideArt === true, upNext: v.upNext !== false, colour: v.colour === "blue" || v.colour === "white" ? v.colour : "green" };
   } catch {
-    return { enabled: true, hideArt: false, upNext: true };
+    return { enabled: true, hideArt: false, upNext: true, colour: "green" };
   }
 })();
 const settingsListeners = new Set<() => void>();

@@ -1,6 +1,6 @@
 {
   "name": "agent-orchestrator-daemon",
-  "version": "0.1.64",
+  "version": "0.1.65",
   "scripts": {
     "start": "node --disable-warning=ExperimentalWarning src/main.ts",
     "ping": "node src/client.ts ping",
@@ -13,7 +13,7 @@
     "node": ">=22.18"
   },
   "dependencies": {
-    "@anthropic-ai/claude-agent-sdk": "^0.3.354",
+    "@anthropic-ai/claude-agent-sdk": "^0.3.356",
     "zod": "^4.6.7"
   },
   "devDependencies": {

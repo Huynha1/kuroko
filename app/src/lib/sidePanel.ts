@@ -260,17 +260,19 @@ export function selectSideTab(taskId: string, id: string) {
 /**
  * Shows a tab in the split pane (splitting the panel if it isn't). The main pane's own tab:
  * the main pane takes another (the one shown before, else the next). `tab: null` splits with
- * the second pane picking what to open. `dir`: where the second pane goes when newly split.
+ * the second pane picking what to open (so does splitting with only one tab open). `dir`: where
+ * the second pane goes (a split already there moves); left out, it stays where it is.
  */
-export function splitSideTab(taskId: string, tab: string | null, dir: SplitDir = "down") {
+export function splitSideTab(taskId: string, tab: string | null, dir?: SplitDir) {
   const p = panelOf(taskId);
   let active = p.active;
   if (tab !== null && tab === active) {
     const others = p.tabs.filter((t) => t.id !== tab);
-    if (!others.length) return; // one tab: nothing to show beside it
-    active = (p.split?.tab && p.split.tab !== tab ? p.split.tab : null) ?? others[0].id;
+    // One tab: it stays, and the second pane picks.
+    if (!others.length) tab = null;
+    else active = (p.split?.tab && p.split.tab !== tab ? p.split.tab : null) ?? others[0].id;
   }
-  setPanel(taskId, { ...p, open: true, active, split: { tab, dir: p.split?.dir ?? dir, size: p.split?.size ?? 50 } });
+  setPanel(taskId, { ...p, open: true, active, split: { tab, dir: dir ?? p.split?.dir ?? "down", size: p.split?.size ?? 50 } });
 }
 
 export function unsplitSide(taskId: string) {

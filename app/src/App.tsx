@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { closeTaskBrowsers } from "@/lib/browserPark";
+import { slideSidebar } from "@/lib/sidebarSlide";
+import { SidebarOr, setSidebarCollapsed, sidebarCollapsed } from "@/lib/sidebarState";
 import { usePanelRef } from "react-resizable-panels";
 import { MessageSquarePlus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -29,7 +31,6 @@ import type { JiraIssueDetail, ProjectFilter, Selection } from "@/types";
 import { daemon, errorText } from "@/lib/daemon";
 import { NO_PROJECT, isShown, loadFilter, saveFilter } from "@/lib/projectFilter";
 
-const SIDEBAR_KEY = "sidebar:collapsed";
 const SIDEBAR_WIDTH_KEY = "sidebar:width";
 
 /** The sidebar's last open width (pixels), so showing it again restores it. */
@@ -40,15 +41,6 @@ function savedSidebarWidth(): number {
   } catch {
     return 260;
   }
-}
-
-let sidebarAnimationTimer: ReturnType<typeof setTimeout> | undefined;
-/** Turns on the panel width transition (index.css) for one hide/show. */
-function animateSidebar() {
-  const root = document.documentElement;
-  root.classList.add("sidebar-animating");
-  clearTimeout(sidebarAnimationTimer);
-  sidebarAnimationTimer = setTimeout(() => root.classList.remove("sidebar-animating"), 260);
 }
 
 const SELECTION_KEY = "kuroko.selection";
@@ -240,37 +232,24 @@ export default function App() {
 
   // ── Sidebar: hide to a slim rail (button or ⌘B), remembered across restarts ──
   const sidebarRef = usePanelRef();
-  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
-    try {
-      return localStorage.getItem(SIDEBAR_KEY) === "1";
-    } catch {
-      return false;
-    }
-  });
+  const sidebarEl = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    if (sidebarCollapsed) sidebarRef.current?.collapse();
+    if (sidebarCollapsed()) sidebarRef.current?.collapse();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => {
-    try {
-      localStorage.setItem(SIDEBAR_KEY, sidebarCollapsed ? "1" : "0");
-    } catch {
-      // storage unavailable: just not remembered
-    }
-  }, [sidebarCollapsed]);
   /** Hide/show with a short slide (only on toggle, never while dragging the edge). */
   const toggleSidebar = () => {
     const p = sidebarRef.current;
     if (!p) return;
-    animateSidebar();
-    if (p.isCollapsed()) p.resize(savedSidebarWidth());
-    else p.collapse();
+    const open = p.isCollapsed();
+    slideSidebar(sidebarEl.current, () => {
+      if (open) p.resize(savedSidebarWidth());
+      else p.collapse();
+      setSidebarCollapsed(!open);
+    });
   };
   /** Opens the sidebar if needed, then focuses its search (⌘F with the sidebar hidden). */
   const openSearch = () => {
-    if (sidebarRef.current?.isCollapsed()) {
-      animateSidebar();
-      sidebarRef.current.resize(savedSidebarWidth());
-    }
+    if (sidebarRef.current?.isCollapsed()) toggleSidebar();
     requestAnimationFrame(() =>
       requestAnimationFrame(() =>
         window.dispatchEvent(new KeyboardEvent("keydown", { code: "KeyK", key: "k", metaKey: true, bubbles: true })),
@@ -333,7 +312,7 @@ export default function App() {
         // while typing (there ⌘⌫ deletes to the start of the line) or in a terminal.
         e.preventDefault();
         setRemovingTaskId(selection.id);
-      } else if ((e.code === "KeyK" || (e.code === "KeyF" && !task)) && !e.shiftKey && sidebarCollapsed && !document.activeElement?.closest(".xterm")) {
+      } else if ((e.code === "KeyK" || (e.code === "KeyF" && !task)) && !e.shiftKey && sidebarCollapsed() && !document.activeElement?.closest(".xterm")) {
         e.preventDefault();
         openSearch();
       }
@@ -362,6 +341,7 @@ export default function App() {
         <ResizablePanelGroup orientation="horizontal">
           <ResizablePanel
             panelRef={sidebarRef}
+            elementRef={sidebarEl}
             defaultSize={savedSidebarWidth()}
             minSize={200}
             maxSize={420}
@@ -380,7 +360,8 @@ export default function App() {
               }
             }}
           >
-            {sidebarCollapsed ? (
+            <SidebarOr
+              rail={
               <SidebarRail
                 connection={connection}
                 onExpand={toggleSidebar}
@@ -391,7 +372,8 @@ export default function App() {
                 onIssues={() => setIssuesOpen(true)}
                 onPullRequests={() => setPage("prs")}
               />
-            ) : (
+              }
+            >
             <Sidebar
               naming={naming}
               chats={chats}
@@ -423,7 +405,7 @@ export default function App() {
               }}
               onError={setError}
             />
-            )}
+            </SidebarOr>
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel minSize={400}>
@@ -438,7 +420,6 @@ export default function App() {
                 ) : task ? (
                   <TaskWorkspace
                     task={task}
-                    sidebarOpen={!sidebarCollapsed}
                     projects={projects}
                     repos={repos}
                     chats={chats}
@@ -545,7 +526,6 @@ export default function App() {
       <UpdateNotice chats={chats} />
       {/* The sidebar hidden: replies show as cards instead of its unread markers. */}
       <ReplyToasts
-        active={sidebarCollapsed}
         tasks={tasks}
         chats={chats}
         onOpen={(taskId) => {
