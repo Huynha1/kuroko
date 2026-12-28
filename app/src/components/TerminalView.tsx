@@ -160,11 +160,9 @@ export function TerminalView({ taskId, session, zoom = 1 }: { taskId: string; se
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       clearTimeout(settle);
-      // While the sidebar slides, wait for the end instead of resizing tmux every frame.
-      if (document.documentElement.classList.contains("sidebar-animating")) settle = setTimeout(sync, 280);
-      // Otherwise once the size has held for a moment: collapsing or expanding a pane
+      // Once the size has held for a moment: collapsing or expanding a pane
       // passes through tiny heights, and fitting tmux to one of those loses its screen.
-      else settle = setTimeout(() => (frame = requestAnimationFrame(sync)), 90);
+      settle = setTimeout(() => (frame = requestAnimationFrame(sync)), 90);
     });
     observer.observe(container);
 

@@ -36,3 +36,20 @@ test("other entries pass through untouched", () => {
   const e = entry({ type: "assistant", message: { content: [{ type: "text", text: "hi" }] } });
   assert.equal(chats.slimEntry(e), e);
 });
+
+test("a step's image is found whole again, also in an older chat", async () => {
+  const db = await import("../src/db.ts");
+  const tasks = await import("../src/tasks.ts");
+  const task = await tasks.createTask({ title: "Images", repoIds: [] });
+  const chat = chats.openChat(task.id, "main");
+  const image = (data: string, media_type = "image/png") => ({ type: "image", source: { type: "base64", media_type, data } });
+  const stored = db.appendChatEntry(chat.id, "sdk", { type: "user", message: { content: [
+    { type: "tool_result", tool_use_id: "a", content: [image("AAAA")] },
+    { type: "tool_result", tool_use_id: "b", content: [{ type: "text", text: "two" }, image("BBBB"), image("CCCC", "image/jpeg"), image("DDDD", "text/html")] },
+  ] } });
+  assert.deepEqual(chats.resultImage(chat.id, stored.seq, "a", 0), { mediaType: "image/png", data: "AAAA" });
+  assert.deepEqual(chats.resultImage(chat.id, stored.seq, "b", 1), { mediaType: "image/jpeg", data: "CCCC" });
+  assert.throws(() => chats.resultImage(chat.id, stored.seq, "b", 2), /can show/);
+  assert.throws(() => chats.resultImage(chat.id, stored.seq, "b", 9), /wasn't kept/);
+  assert.throws(() => chats.resultImage(chat.id, 999, "a", 0), /wasn't kept/);
+});

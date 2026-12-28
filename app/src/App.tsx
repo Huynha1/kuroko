@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { closeTaskBrowsers } from "@/lib/browserPark";
 import { SidebarOr, setSidebarCollapsed, sidebarCollapsed } from "@/lib/sidebarState";
+import { flushSync } from "react-dom";
 import { usePanelRef } from "react-resizable-panels";
 import { MessageSquarePlus, Plus, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -40,15 +41,6 @@ function savedSidebarWidth(): number {
   } catch {
     return 260;
   }
-}
-
-let sidebarAnimationTimer: ReturnType<typeof setTimeout> | undefined;
-/** Turns on the panel width transition (index.css) for one hide/show. */
-function animateSidebar() {
-  const root = document.documentElement;
-  root.classList.add("sidebar-animating");
-  clearTimeout(sidebarAnimationTimer);
-  sidebarAnimationTimer = setTimeout(() => root.classList.remove("sidebar-animating"), 260);
 }
 
 const SELECTION_KEY = "kuroko.selection";
@@ -243,13 +235,27 @@ export default function App() {
   useEffect(() => {
     if (sidebarCollapsed()) sidebarRef.current?.collapse();
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
-  /** Hide/show with a short slide (only on toggle, never while dragging the edge). */
+  const sidebarContent = useRef<HTMLDivElement>(null);
+  const sidebarSlideTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  /** Shows with a short fade (index.css, .sidebar-enter), hides at once. The
+   *  width changes in one step: easing it laid the whole window out again on every frame. */
   const toggleSidebar = () => {
     const p = sidebarRef.current;
     if (!p) return;
-    animateSidebar();
-    if (p.isCollapsed()) p.resize(savedSidebarWidth());
-    else p.collapse();
+    const open = p.isCollapsed();
+    const el = sidebarContent.current;
+    clearTimeout(sidebarSlideTimer.current);
+    el?.classList.remove("sidebar-enter");
+    // The new width and contents together, so the fade starts with both in place.
+    flushSync(() => {
+      if (open) p.resize(savedSidebarWidth());
+      else p.collapse();
+      setSidebarCollapsed(!open);
+    });
+    if (!open || !el) return;
+    void el.offsetWidth; // restart the animation
+    el.classList.add("sidebar-enter");
+    sidebarSlideTimer.current = setTimeout(() => el.classList.remove("sidebar-enter"), 260);
   };
   /** Opens the sidebar if needed, then focuses its search (⌘F with the sidebar hidden). */
   const openSearch = () => {
@@ -354,8 +360,7 @@ export default function App() {
             className="overflow-hidden"
             onResize={(size) => {
               setSidebarCollapsed(size.inPixels < 100);
-              // Your width, not one it passes through hiding or showing.
-              if (size.inPixels >= 200 && !document.documentElement.classList.contains("sidebar-animating")) {
+              if (size.inPixels >= 200) {
                 try {
                   localStorage.setItem(SIDEBAR_WIDTH_KEY, String(Math.round(size.inPixels)));
                 } catch {
@@ -364,6 +369,7 @@ export default function App() {
               }
             }}
           >
+            <div ref={sidebarContent} className="h-full">
             <SidebarOr
               rail={
               <SidebarRail
@@ -410,6 +416,7 @@ export default function App() {
               onError={setError}
             />
             </SidebarOr>
+            </div>
           </ResizablePanel>
           <ResizableHandle />
           <ResizablePanel minSize={400}>

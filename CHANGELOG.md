@@ -9,6 +9,20 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.68 (2026-12-28)
+
+- **Agents no longer stop when Claude Code can't be started for a moment.** While Claude Code was being updated, a routine check of your plan limits could end Kuroko's background process and every running agent with it, again and again until the update was done.
+
+- **Less battery used while open.** Kuroko redrew its window non-stop just to time itself, and the moving "Working…" text took more work than everything else on screen.
+
+- **Zoom in on images.** Click a picture to open it, then pinch, ⌘-scroll, press + and −, or click it to zoom. Drag or scroll to move around. It's the same for every picture in a chat, and pictures you pasted into a side chat now open too.
+
+- **Shortcuts no longer reach behind an open picture.** ⌘W closed the tab behind it and ⌘⌫ asked to delete the task. ⌘W now closes the picture.
+
+- **See the images Claude looks at.** A step where Claude read a screenshot, or a tool sent one back, now shows it as a thumbnail when you open the step. Click it to see it full size. Steps with images have a small picture icon, and it works in older chats too.
+
+- **The left sidebar opens and closes more smoothly.** It takes its full width in one step and fades in, and it closes at once. It also stays loaded while hidden, so it keeps its place and its titles don't blink. Before, everything beside it was laid out again on every frame.
+
 ## v0.1.67 (2026-12-23)
 
 - **Settings opens in one go over a web page.** It showed for a moment, vanished, then faded in again. Dialogs and menus did the same.

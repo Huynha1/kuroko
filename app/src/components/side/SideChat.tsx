@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { keepDraft, recallDraft } from "@/lib/composerDrafts";
 import { ImageTaskContext } from "@/components/chat/ReplyImage";
+import { ImageViewer } from "@/components/chat/ImageViewer";
 import { filesFromClipboard, PendingFiles, type PendingFile } from "@/components/chat/Attachments";
 import { ArrowUp, Eye, FileText, Globe, MessagesSquare, Search, Square, Wrench } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -71,6 +72,8 @@ export function SideChat({
   useEffect(() => keepDraft(`side:${id}`, draft), [id, draft]);
   // Images pasted into the box: sent with the next question (kept only until then).
   const [images, setImages] = useState<PendingFile[]>([]);
+  /** A pasted picture opened full size. */
+  const [big, setBig] = useState<string | null>(null);
   const [pasteNote, setPasteNote] = useState<string | null>(null);
   const paste = async (list: FileList) => {
     const { files, skipped } = await filesFromClipboard(list);
@@ -166,7 +169,9 @@ export function SideChat({
                   {m.images?.length ? (
                     <div className="flex max-w-[85%] flex-wrap justify-end gap-1.5">
                       {m.images.map((src, j) => (
-                        <img key={j} src={src} alt="Pasted image" className="max-h-40 max-w-56 rounded-lg border object-contain" />
+                        <button key={j} type="button" onClick={() => setBig(src)} title="Click to see it full size" className="cursor-zoom-in">
+                          <img src={src} alt="Pasted image" className="max-h-40 max-w-56 rounded-lg border object-contain" />
+                        </button>
                       ))}
                     </div>
                   ) : null}
@@ -283,6 +288,7 @@ export function SideChat({
           </div>
         </div>
       </div>
+      {big && <ImageViewer url={big} label="Pasted image" onClose={() => setBig(null)} />}
     </div>
     </ImageTaskContext.Provider>
   );

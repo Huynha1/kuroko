@@ -7,6 +7,9 @@ import { patchOf, type Hunk } from "@/lib/diff";
 export interface ToolResult {
   text: string;
   isError: boolean;
+  /** How many images it held (a screenshot read). Fetched by the entry's `seq` once the step is open. */
+  images: number;
+  seq: number;
 }
 
 export type Item =
@@ -169,7 +172,7 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
             if (b.type !== "tool_result" || !("tool_use_id" in b)) continue;
             const tool = tools.get(b.tool_use_id);
             if (!tool) continue;
-            tool.result = { text: resultText(b.content), isError: !!b.is_error };
+            tool.result = { text: resultText(b.content), isError: !!b.is_error, images: imageCount(b.content), seq: e.seq };
             tool.patch = patchOf(m.tool_use_result);
           }
         }
@@ -224,7 +227,7 @@ export function buildTimeline(entries: ChatEntry[]): Item[] {
           if (b.type !== "tool_result" || !("tool_use_id" in b)) continue;
           const tool = tools.get(b.tool_use_id);
           if (!tool) continue;
-          tool.result = { text: resultText(b.content), isError: !!b.is_error };
+          tool.result = { text: resultText(b.content), isError: !!b.is_error, images: imageCount(b.content), seq: e.seq };
           tool.patch = patchOf(m.tool_use_result);
           // An Agent tool: started in the background it returns at once; otherwise its result is the report.
           if (tool.agent || AGENT_TOOLS.has(tool.name)) {
@@ -263,11 +266,14 @@ function resultText(content: unknown): string {
   if (typeof content === "string") return content;
   if (Array.isArray(content)) {
     return content
-      .map((c) => (c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : c?.type === "image" ? "[image]" : ""))
+      .map((c) => (c && typeof c === "object" && "text" in c ? String((c as { text: unknown }).text) : ""))
+      .filter(Boolean)
       .join("\n");
   }
   return "";
 }
+
+const imageCount = (content: unknown): number => (Array.isArray(content) ? content.filter((c) => c?.type === "image").length : 0);
 
 /** A tool's input in a few words: the command, file, pattern or URL. */
 export function toolSummary(name: string, input: Record<string, unknown>, root: string): string {

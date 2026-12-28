@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { createPortal } from "react-dom";
 import { File, FileText, ImageIcon, X } from "lucide-react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { daemon } from "@/lib/daemon";
 import { splitUrls } from "@/lib/urls";
 import { Link } from "@/components/chat/Markdown";
+import { ImageViewer } from "@/components/chat/ImageViewer";
 import { cn } from "@/lib/utils";
 import type { Attachment, AttachmentInput } from "@/types";
 
@@ -185,7 +185,7 @@ function ImageThumb({ chatId, file }: { chatId: string; file: Attachment }) {
       >
         {url ? <img src={url} alt={file.name} className="h-full w-auto object-cover" /> : <span className="block h-full w-28 animate-pulse" />}
       </button>
-      {open && url && <Lightbox url={url} name={file.name} path={file.path} onClose={() => setOpen(false)} />}
+      {open && url && <ImageViewer url={url} label={file.name} path={file.path} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -238,7 +238,7 @@ function InlineRef({ chatId, file }: { chatId: string; file: Attachment }) {
         )}
         {file.label}
       </button>
-      {open && url && <Lightbox url={url} name={file.name} path={file.path} onClose={() => setOpen(false)} />}
+      {open && url && <ImageViewer url={url} label={file.name} path={file.path} onClose={() => setOpen(false)} />}
     </>
   );
 }
@@ -256,37 +256,6 @@ function FileChip({ file }: { file: Attachment }) {
         <span className="block text-[10px] text-muted-foreground">{formatSize(file.size)}</span>
       </span>
     </button>
-  );
-}
-
-/** A pasted or attached image, full size over the app. Click or Esc closes it. */
-function Lightbox({ url, name, path, onClose }: { url: string; name: string; path: string; onClose: () => void }) {
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [onClose]);
-  return createPortal(
-    // data-covers-app: browser views (drawn above the page) hide while this is up.
-    <div
-      data-covers-app
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-black/80 p-8 duration-150 animate-in fade-in-0"
-    >
-      <img src={url} alt={name} className="max-h-[85vh] max-w-full rounded-lg object-contain shadow-2xl duration-200 animate-in zoom-in-95" />
-      <div className="flex items-center gap-3 text-xs text-white/70" onClick={(e) => e.stopPropagation()}>
-        <span>{name}</span>
-        <button onClick={() => void revealItemInDir(path).catch(() => {})} className="underline underline-offset-2 hover:text-white">
-          Show in Finder
-        </button>
-      </div>
-    </div>,
-    document.body,
   );
 }
 

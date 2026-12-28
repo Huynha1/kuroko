@@ -171,6 +171,9 @@ function sampleHistory(chat: Chat, folder: string): ChatEntry[] {
     results("tu-1", "web/src/checkout.ts:14:  const total = items.reduce((s, i) => s + i.price, 0);\nweb/src/cart.tsx:40:  <Total value={total} />"),
     assistant([{ type: "tool_use", id: "tu-2", name: "Read", input: { file_path: `${folder}/web/src/checkout.ts` } }]),
     results("tu-2", "export function checkout(items: Item[]) {\n  const total = items.reduce((s, i) => s + i.price, 0);\n  return { total };\n}"),
+    // Two screenshots Claude read.
+    assistant([{ type: "tool_use", id: "tu-7", name: "Read", input: { file_path: `${folder}/web/checkout-page.png` } }]),
+    sdk({ type: "user", parent_tool_use_id: null, message: { content: [{ type: "tool_result", tool_use_id: "tu-7", content: [{ type: "image" }, { type: "image" }] }] } }),
     assistant([{ type: "tool_use", id: "tu-3", name: "TodoWrite", input: { todos: [
       { content: "Find the total calculation", status: "completed" },
       { content: "Multiply by quantity", status: "in_progress", activeForm: "Multiplying by quantity" },
@@ -934,6 +937,17 @@ function handle(method: string, p: Record<string, unknown>): unknown {
       if (!/chart/.test(path)) throw new Error(`No file at ${path}.`);
       const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="480" height="240"><rect width="480" height="240" fill="#1e293b"/>${[60, 120, 90, 180, 150].map((h, i) => `<rect x="${40 + i * 85}" y="${220 - h}" width="60" height="${h}" fill="#38bdf8"/>`).join("")}</svg>`;
       return { mediaType: "image/svg+xml", data: btoa(svg) };
+    }
+    case "chats.resultImage": {
+      // What a step showed Claude: a drawn stand-in for a page.
+      const c = document.createElement("canvas");
+      [c.width, c.height] = Number(p.index) ? [300, 600] : [800, 500];
+      const g = c.getContext("2d")!;
+      g.fillStyle = "#f8fafc";
+      g.fillRect(0, 0, c.width, c.height);
+      g.fillStyle = "#0ea5e9";
+      g.fillRect(0, 0, c.width, 60);
+      return { mediaType: "image/png", data: c.toDataURL("image/png").split(",")[1] };
     }
     case "script.run":
       // A command naming a missing file fails, as a real one would.

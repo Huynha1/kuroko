@@ -3,11 +3,11 @@
 // shown says so, with its name and why, instead of the browser's broken-image icon.
 
 import { createContext, useContext, useEffect, useState } from "react";
-import { createPortal } from "react-dom";
-import { ExternalLink, ImageOff, Loader2, X } from "lucide-react";
+import { ExternalLink, ImageOff, Loader2 } from "lucide-react";
 import { daemon, errorText } from "@/lib/daemon";
 import { imageLabel, imageSource, type ImageSource } from "@/lib/imageSource";
 import { useOpenLink } from "@/lib/links";
+import { ImageViewer } from "@/components/chat/ImageViewer";
 import { cn } from "@/lib/utils";
 
 /** The task whose folder a reply's relative image paths are in (none: the home folder). */
@@ -69,7 +69,7 @@ export function ReplyImage({ src, alt }: { src?: string; alt?: string }) {
           className="max-h-96 max-w-full rounded-md border object-contain"
         />
       </button>
-      {big && <FullSize url={url} label={label} onClose={() => setBig(false)} />}
+      {big && <ImageViewer url={url} label={label} path={path?.startsWith("/") ? path : undefined} onClose={() => setBig(false)} />}
     </>
   );
 }
@@ -107,7 +107,7 @@ export function GithubImage({ src, alt, width, height }: { src?: string; alt?: s
         style={{ width: size(width), height: size(height) }}
         className={cn("inline-block max-w-full align-middle", large && "cursor-zoom-in rounded-md")}
       />
-      {big && <FullSize url={src} label={alt || "Image"} onClose={() => setBig(false)} />}
+      {big && <ImageViewer url={src} label={alt || "Image"} onClose={() => setBig(false)} />}
     </>
   );
 }
@@ -133,30 +133,65 @@ function Unavailable({ label, source, why }: { label: string; source: ImageSourc
   );
 }
 
-/** The image as big as the window allows, until a click, Escape or ✕. */
-function FullSize({ url, label, onClose }: { url: string; label: string; onClose: () => void }) {
+/** Images from tool results already fetched: the last few only, as screenshots can be several MB each. */
+const results = new Map<string, Promise<string>>();
+const RESULTS_KEPT = 24;
+function resultUrl(chatId: string, seq: number, toolUseId: string, index: number): Promise<string> {
+  const key = `${chatId}\n${seq}\n${toolUseId}\n${index}`;
+  const had = results.get(key);
+  if (had) return had;
+  const p = daemon.resultImage(chatId, seq, toolUseId, index).then((r) => `data:${r.mediaType};base64,${r.data}`);
+  p.catch(() => results.delete(key));
+  results.set(key, p);
+  if (results.size > RESULTS_KEPT) results.delete(results.keys().next().value!);
+  return p;
+}
+
+/** The images a step gave Claude (a screenshot it read), small. Only drawn in an open step. */
+export function ResultImages({ chatId, seq, toolUseId, count }: { chatId: string; seq: number; toolUseId: string; count: number }) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      {Array.from({ length: count }, (_, i) => (
+        <ResultImage key={i} chatId={chatId} seq={seq} toolUseId={toolUseId} index={i} label={count > 1 ? `Image ${i + 1} of ${count}` : "Image"} />
+      ))}
+    </div>
+  );
+}
+
+function ResultImage({ chatId, seq, toolUseId, index, label }: { chatId: string; seq: number; toolUseId: string; index: number; label: string }) {
+  const [url, setUrl] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [big, setBig] = useState(false);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== "Escape") return;
-      e.stopPropagation();
-      onClose();
+    let cancelled = false;
+    setUrl(null);
+    setError(null);
+    resultUrl(chatId, seq, toolUseId, index).then(
+      (u) => !cancelled && setUrl(u),
+      (err) => !cancelled && setError(errorText(err)),
+    );
+    return () => {
+      cancelled = true;
     };
-    window.addEventListener("keydown", key, true);
-    return () => window.removeEventListener("keydown", key, true);
-  }, [onClose]);
-  return createPortal(
-    <div
-      role="dialog"
-      aria-label={label}
-      onClick={onClose}
-      className="fixed inset-0 z-50 flex cursor-zoom-out flex-col items-center justify-center gap-2 bg-black/80 p-8 duration-150 animate-in fade-in-0"
-    >
-      <img src={url} alt={label} className="max-h-full max-w-full rounded-md object-contain shadow-2xl duration-200 animate-in zoom-in-95" />
-      <span className="text-xs text-white/70">{label}</span>
-      <button type="button" onClick={onClose} aria-label="Close" className="absolute top-4 right-4 rounded-full p-1.5 text-white/80 hover:bg-white/10 hover:text-white">
-        <X className="size-5" />
+  }, [chatId, seq, toolUseId, index]);
+  if (error)
+    return (
+      <span className="flex h-32 max-w-56 items-center gap-2 rounded-md border border-dashed px-3 text-muted-foreground">
+        <ImageOff className="size-4 shrink-0" /> {error}
+      </span>
+    );
+  if (!url)
+    return (
+      <span className="flex h-32 w-44 items-center justify-center rounded-md border bg-muted/40 text-muted-foreground">
+        <Loader2 className="size-4 animate-spin" />
+      </span>
+    );
+  return (
+    <>
+      <button type="button" onClick={() => setBig(true)} title={`${label}: what Claude saw\nClick to see it full size`} className="max-w-full cursor-zoom-in">
+        <img src={url} alt={label} onError={() => setError("It isn't an image the app can show.")} className="h-32 max-w-full rounded-md border object-contain" />
       </button>
-    </div>,
-    document.body,
+      {big && <ImageViewer url={url} label={label} onClose={() => setBig(false)} />}
+    </>
   );
 }

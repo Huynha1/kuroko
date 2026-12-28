@@ -591,6 +591,12 @@ export function appendChatEntry(chatId: string, kind: ChatEntryKind, data: unkno
   return entry;
 }
 
+/** One stored entry, whole. */
+export function chatEntry(chatId: string, seq: number): ChatEntry | null {
+  const r = db.prepare("SELECT seq, at, kind, data FROM chat_events WHERE chat_id = ? AND seq = ?").get(chatId, seq);
+  return r ? { seq: r.seq as number, at: r.at as string, kind: r.kind as ChatEntryKind, data: JSON.parse(r.data as string) } : null;
+}
+
 export function chatHistory(chatId: string, afterSeq = 0, limit = -1): ChatEntry[] {
   return db
     .prepare("SELECT seq, at, kind, data FROM chat_events WHERE chat_id = ? AND seq > ? ORDER BY seq LIMIT ?")

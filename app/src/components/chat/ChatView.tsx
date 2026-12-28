@@ -10,6 +10,7 @@ import {
   FilePen,
   FileText,
   Globe,
+  Image,
   ListChecks,
   Paperclip,
   Loader2,
@@ -49,7 +50,7 @@ import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ChatControls, MODES, modelName } from "@/components/chat/ChatControls";
 import { gatewayIdFor, guessGatewayId, notAllowedModel } from "@/lib/fallbackModel";
 import { StatusLine } from "@/components/chat/StatusLine";
-import { ImageTaskContext } from "@/components/chat/ReplyImage";
+import { ImageTaskContext, ResultImages } from "@/components/chat/ReplyImage";
 import { perfLog, since } from "@/lib/perfLog";
 import { allToolIds, buildTimeline, toolLabel, toolSummary, type Item } from "@/components/chat/timeline";
 import { useChat, type LiveBlock } from "@/hooks/useChat";
@@ -1043,7 +1044,7 @@ function ToolCard({
   onRespond: (r: ApprovalRequest, d: ApprovalDecision, message?: string, answers?: Record<string, string>) => void;
 }) {
   const [open, setOpen] = useState(false);
-  const { watch } = useContext(SubagentContext);
+  const { watch, chatId } = useContext(SubagentContext);
   const Icon = TOOL_ICONS[item.name] ?? (item.name.startsWith("mcp__terminals__") ? SquareTerminal : Wrench);
   const summary = toolSummary(item.name, item.input, root);
   // An edit's changes, worked out once (its count shows on the line; the rows once opened).
@@ -1101,13 +1102,19 @@ function ToolCard({
           </span>
         )}
         {item.steps > 0 && <span className="shrink-0 text-muted-foreground">{item.steps} steps</span>}
+        {!!item.result?.images && (
+          <span title={`${item.result.images === 1 ? "An image" : `${item.result.images} images`} Claude saw: open the step to see ${item.result.images === 1 ? "it" : "them"}`} className="shrink-0">
+            <Image className="size-3.5 text-muted-foreground" />
+          </span>
+        )}
         <ToolState state={state} />
         <ChevronRight className={cn("size-3.5 shrink-0 text-muted-foreground transition-transform duration-150", (open || pending) && "rotate-90")} />
       </button>
       {(open || pending) && (item.result || !inputIsEmpty(item.name, item.input)) && (
         <div className="space-y-2 border-t px-3 py-2.5 duration-150 animate-in fade-in-0">
           {diff ? <Diff rows={diff} /> : <ToolInput name={item.name} input={item.input} />}
-          {item.result && (
+          {!!item.result?.images && chatId && <ResultImages chatId={chatId} seq={item.result.seq} toolUseId={item.toolUseId} count={item.result.images} />}
+          {item.result && (item.result.text || !item.result.images) && (
             <ToolOutput text={item.result.text} isError={item.result.isError} />
           )}
           {denied && item.approval?.message && <p className="text-muted-foreground">Declined: {item.approval.message}</p>}

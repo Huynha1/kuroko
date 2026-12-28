@@ -153,11 +153,6 @@
   }
 }
 
-/* Sidebar hide/show: animate the panel widths (only while toggling; see App.tsx). */
-.sidebar-animating [data-slot="resizable-panel"] {
-  transition: flex-grow 200ms ease-out;
-}
-
 /* A web page under what's opening is on its way out (BrowserView.tsx; the same list as OVERLAYS
    there): not drawn until it has gone. Clipped rather than hidden, so it keeps its place and focus. */
 .pages-leaving :is([data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [data-slot$="-overlay"], [data-covers-app]) {
@@ -185,7 +180,9 @@
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: shimmer 1.8s linear infinite;
+  /* In steps, about 13 a second: text painted anew for every frame took 6 to 8% of a processor
+     core, and as much of the graphics chip, for one "Working…". */
+  animation: shimmer 1.8s steps(24) infinite;
 }
 @keyframes shimmer {
   from { background-position: 150% 0; }
@@ -449,6 +446,27 @@
 @keyframes side-enter {
   from {
     transform: translateX(32px);
+    opacity: 0;
+  }
+}
+
+/* The left sidebar opening (App.tsx): a plain cover over it fades away. The sidebar itself stays
+   still: moving or fading it had WebKit put single titles on layers of their own and back again,
+   and some went missing for a moment. */
+.sidebar-enter {
+  position: relative;
+}
+.sidebar-enter::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: var(--sidebar);
+  pointer-events: none;
+  animation: sidebar-uncover 220ms ease-out both;
+}
+@keyframes sidebar-uncover {
+  to {
     opacity: 0;
   }
 }

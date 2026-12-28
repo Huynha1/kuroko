@@ -62,7 +62,14 @@ export function startPolling(opts: { changed: () => void; hasClients: () => bool
   const tick = () => {
     if (!opts.hasClients() || reading || Date.now() - lastRead < POLL_MS - 10_000) return;
     const q = opts.openQuery();
-    reading = (q ? read(q) : withOwnProcess(read)).finally(() => (reading = null));
+    reading = (q ? read(q) : withOwnProcess(read))
+      .catch((err) => {
+        // Claude Code couldn't be started (half replaced by an update, say). Left unhandled, this
+        // ended the daemon, with every agent in it, and again seconds after each restart.
+        lastRead = Date.now();
+        console.error("[limits]", err instanceof Error ? err.message : err);
+      })
+      .finally(() => (reading = null));
   };
   setTimeout(tick, 3_000);
   setInterval(tick, 30_000);

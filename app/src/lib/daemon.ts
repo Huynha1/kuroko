@@ -24,6 +24,9 @@ export const daemon = {
   readLinkedFile: (taskId: string, path: string) => request<FileContent>("files.readLinked", { taskId, path }),
   /** An image a reply shows by its path (relative: in the task's folder), as base64. */
   readImage: (taskId: string | null, path: string) => request<{ mediaType: string; data: string }>("files.image", { taskId, path }),
+  /** An image a tool gave Claude (history comes without them): the `index`th in that result. */
+  resultImage: (chatId: string, seq: number, toolUseId: string, index: number) =>
+    request<{ mediaType: string; data: string }>("chats.resultImage", { chatId, seq, toolUseId, index }),
   /** Each repo's branch, what isn't pushed, and its pull request (for the header). */
   shipStatus: (taskId: string, prs = true) => request<ShipStatus>("ship.status", { taskId, prs }),
   /** The base branch's commits each repo hasn't got yet (what a rebase would bring in), newest first. */

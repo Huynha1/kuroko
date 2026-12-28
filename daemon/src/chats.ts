@@ -222,8 +222,8 @@ const RESULT_TEXT_MAX = 100_000;
  * of MB. Most of it the app never shows:
  * - Claude Code's start-up message ("init", one each time its process starts) lists every
  *   tool, command, skill and server, ~13 KB each; the app only reads its model.
- * - A tool's result: an image read (a screenshot, often MBs) shows as "[image]", so its data
- *   goes; text past RESULT_TEXT_MAX goes (the app shows 6,000 characters of it).
+ * - A tool's result: an image read (a screenshot, often MBs) goes without its data, which the
+ *   app asks for once the step is opened (resultImage); text past RESULT_TEXT_MAX goes (the app shows 6,000 characters of it).
  * - `tool_use_result`, the tool's own copy of what it did: a Read's whole file again, an Edit's
  *   whole file before it. The app only draws an edit's patch from it.
  */
@@ -257,6 +257,21 @@ function slimResult(content: unknown): unknown {
     if (part?.type === "text" && typeof part.text === "string") return { ...part, text: cut(part.text) };
     return c;
   });
+}
+
+/** Image types drawn from a tool's result (the ones Claude itself can see). */
+const RESULT_IMAGES = new Set(["image/png", "image/jpeg", "image/gif", "image/webp"]);
+
+/** An image a tool's result held: the `index`th in the result for `toolUseId`, in entry `seq`. */
+export function resultImage(chatId: string, seq: number, toolUseId: string, index: number): { mediaType: string; data: string } {
+  const e = db.chatEntry(chatId, seq);
+  const blocks = e?.kind === "sdk" ? (e.data as { message?: { content?: unknown } } | null)?.message?.content : null;
+  const block = (Array.isArray(blocks) ? blocks : []).find((b) => b?.type === "tool_result" && b.tool_use_id === toolUseId);
+  const image = (Array.isArray(block?.content) ? block.content : []).filter((c: { type?: string } | null) => c?.type === "image")[index];
+  const source = image?.source as { type?: string; media_type?: string; data?: unknown } | undefined;
+  if (source?.type !== "base64" || typeof source.data !== "string" || !source.data) throw new Error("This image wasn't kept with the chat.");
+  if (!RESULT_IMAGES.has(source.media_type ?? "")) throw new Error("Not an image the app can show.");
+  return { mediaType: source.media_type!, data: source.data };
 }
 
 /** Sends a message: starts (or resumes) the agent, or queues it as a follow-up if it's busy. */
@@ -367,7 +382,14 @@ export function startQueued() {
       if (chat) setStatus(chatId, "idle");
       continue;
     }
-    deliver(chatId, chat, task, contents);
+    try {
+      deliver(chatId, chat, task, contents);
+    } catch (err) {
+      // Claude Code couldn't be started. Shown in that chat; the ones waiting after it still go.
+      const message = errorMessage(err);
+      record(chatId, "error", { message });
+      setStatus(chatId, "error", message);
+    }
   }
 }
 

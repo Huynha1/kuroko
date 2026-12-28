@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { JiraIcon } from "@/components/JiraIcon";
 import { SpotifyIcon } from "@/components/SpotifyIcon";
 import { SpotifyPlayer } from "@/components/SpotifyPlayer";
+import { sidebarCollapsed } from "@/lib/sidebarState";
 import { openSideTab } from "@/lib/sidePanel";
 import { useNowPlaying, useSpotifySettings } from "@/lib/spotify";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
@@ -173,6 +175,7 @@ export function Sidebar({
     const onKey = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase();
       if (!e.metaKey || e.shiftKey || (k !== "f" && k !== "k") || e.defaultPrevented || document.activeElement?.closest(".xterm")) return;
+      if (sidebarCollapsed()) return; // App shows the sidebar first, then sends the key again.
       e.preventDefault();
       searchRef.current?.focus();
       searchRef.current?.select();
@@ -674,43 +677,49 @@ export function Sidebar({
               </p>
             )}
 
-            {/* The task being dragged, following the pointer. */}
+            {/* The task being dragged, following the pointer. On the page itself: over the chat too. */}
             {movingProject && dragAt && (
-              <div
-                className="pointer-events-none fixed z-50 flex max-w-56 items-center gap-1.5 truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
-                style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
-              >
-                <ItemIcon icon={movingProject.icon} color={movingProject.color} className="size-3" />
-                <span className="truncate">{movingProject.title}</span>
-              </div>
+              createPortal(
+                <div
+                  className="pointer-events-none fixed z-50 flex max-w-56 items-center gap-1.5 truncate rounded-md border bg-popover px-2 py-1 text-xs shadow-lg"
+                  style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
+                >
+                  <ItemIcon icon={movingProject.icon} color={movingProject.color} className="size-3" />
+                  <span className="truncate">{movingProject.title}</span>
+                </div>,
+                document.body,
+              )
             )}
             {dragged && dragAt && (
-              <div
-                className={cn(
-                  "pointer-events-none fixed z-50 flex max-w-60 flex-col gap-0.5 rounded-md border bg-popover px-2 py-1 text-xs shadow-lg transition-colors duration-150 animate-in fade-in-0 zoom-in-90",
-                  dropOn && "border-sky-500/70",
-                )}
-                style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
-              >
-                <span className="flex min-w-0 items-center gap-1.5">
-                  <span className="truncate">{dragged.title || "Untitled task"}</span>
-                </span>
-                {/* Where it goes if let go here. */}
-                {dropOn && (
-                  <span key={dropOn} className="flex min-w-0 items-center gap-1 text-[11px] text-sky-400 duration-150 animate-in fade-in-0 slide-in-from-top-1">
-                    <ArrowRight className="size-3 shrink-0" />
-                    {dropProject ? (
-                      <>
-                        <span className="shrink-0">Move to</span>
-                        <ItemIcon icon={dropProject.icon} color={dropProject.color} className="size-3" />
-                        <span className="truncate font-medium">{dropProject.title}</span>
-                      </>
-                    ) : (
-                      <span>Take out of its project</span>
-                    )}
+              createPortal(
+                <div
+                  className={cn(
+                    "pointer-events-none fixed z-50 flex max-w-60 flex-col gap-0.5 rounded-md border bg-popover px-2 py-1 text-xs shadow-lg transition-colors duration-150 animate-in fade-in-0 zoom-in-90",
+                    dropOn && "border-sky-500/70",
+                  )}
+                  style={{ left: dragAt.x + 12, top: dragAt.y + 8 }}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5">
+                    <span className="truncate">{dragged.title || "Untitled task"}</span>
                   </span>
-                )}
-              </div>
+                  {/* Where it goes if let go here. */}
+                  {dropOn && (
+                    <span key={dropOn} className="flex min-w-0 items-center gap-1 text-[11px] text-sky-400 duration-150 animate-in fade-in-0 slide-in-from-top-1">
+                      <ArrowRight className="size-3 shrink-0" />
+                      {dropProject ? (
+                        <>
+                          <span className="shrink-0">Move to</span>
+                          <ItemIcon icon={dropProject.icon} color={dropProject.color} className="size-3" />
+                          <span className="truncate font-medium">{dropProject.title}</span>
+                        </>
+                      ) : (
+                        <span>Take out of its project</span>
+                      )}
+                    </span>
+                  )}
+                </div>,
+                document.body,
+              )
             )}
 
             {/* All tasks: grouped by project */}

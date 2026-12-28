@@ -172,13 +172,22 @@ function slowRequest(method: string, started: number, handled: number) {
   log(`slow request ${method}: ${Math.round(handled - started)} ms to answer, ${Math.round(now - handled)} ms to send`);
 }
 
+// A background job failing without being caught would end the daemon, and every running agent with
+// it: logged instead.
+process.on("unhandledRejection", (err) => console.error("[unhandled]", err instanceof Error ? (err.stack ?? err.message) : err));
+
 // The daemon itself stuck (busy with one thing, so every task waits): how long, in daemon.log.
 {
+  let cpu = process.cpuUsage();
   let last = performance.now();
   setInterval(() => {
     const now = performance.now();
-    if (now - last > 2000) log(`busy for ${Math.round((now - last - 1000) / 1000)} s (nothing else could run)`);
+    const used = process.cpuUsage(cpu);
+    // A long gap with next to no work done is the Mac asleep, not the daemon stuck.
+    const asleep = now - last > 10_000 && (used.user + used.system) / 1000 < (now - last) * 0.2;
+    if (now - last > 2000 && !asleep) log(`busy for ${Math.round((now - last - 1000) / 1000)} s (nothing else could run)`);
     last = now;
+    cpu = process.cpuUsage();
   }, 1000).unref();
 }
 
@@ -603,6 +612,8 @@ async function handle(req: Request): Promise<unknown> {
       broadcast({ event: "state", snapshot: snapshot() });
       return null;
 
+    case "chats.resultImage":
+      return chats.resultImage(str(p, "chatId"), Number(p.seq), str(p, "toolUseId"), Number(p.index));
     case "chats.contextUsage":
       return chats.contextUsage(str(p, "chatId"));
 

@@ -24,7 +24,7 @@ export const TMUX_SOCKET = process.env.AGENT_ORCHESTRATOR_TMUX ?? "agent-orchest
  * restarts a running daemon whose version differs. Without a bump an older daemon
  * keeps running and answers "unknown method".
  */
-export const PROTOCOL_VERSION = 72;
+export const PROTOCOL_VERSION = 73;
 
 /**
  * One piece of background work a chat's agent started and Claude Code says is still running:

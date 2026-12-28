@@ -34,7 +34,16 @@ export function useSidebarCollapsed(): boolean {
   }, sidebarCollapsed);
 }
 
-/** The sidebar, or its rail while hidden. */
+/** The sidebar, with its rail over it while hidden. The sidebar stays loaded and drawn underneath
+ *  (`inert`: no clicks, keys or screen reader): made or hidden anew, its titles appeared one by one. */
 export function SidebarOr({ rail, children }: { rail: ReactNode; children: ReactNode }) {
-  return useSidebarCollapsed() ? rail : children;
+  const hidden = useSidebarCollapsed();
+  return (
+    <div className="relative isolate h-full">
+      <div className="h-full" inert={hidden} aria-hidden={hidden || undefined}>
+        {children}
+      </div>
+      {hidden && <div className="absolute inset-0 z-50 bg-sidebar">{rail}</div>}
+    </div>
+  );
 }
