@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ItemIcon } from "@/lib/appearance";
-import { AppWindow, CircleAlert, CircleDot, MailOpen, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2, X } from "lucide-react";
+import { AppWindow, CircleAlert, CircleDot, MailOpen, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, SquareTerminal, Tag, Trash2, Undo2, X } from "lucide-react";
 import { LABELS, LABEL_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -36,6 +36,9 @@ export function TaskMenu({
   onOpenBeside,
   onCloseSplit,
   splitPane,
+  ownWindow,
+  onOpenWindow,
+  onBringBack,
   onRename,
   onRemove,
   onError,
@@ -46,6 +49,10 @@ export function TaskMenu({
   onCloseSplit: () => void;
   /** Which half of the split view it's in. */
   splitPane: Pane | null;
+  /** It's in its own window. */
+  ownWindow: boolean;
+  onOpenWindow: () => void;
+  onBringBack: () => void;
   task: Task;
   projects: Project[];
   /** The task's chats: Mark as unread marks the latest. */
@@ -74,7 +81,7 @@ export function TaskMenu({
         }}
       >
         <ContextMenuItem onSelect={onOpen}>
-          <ExternalLink /> Open
+          <ExternalLink /> {ownWindow ? "Go to its window" : "Open"}
         </ContextMenuItem>
         {onOpenBeside && (
           <ContextMenuItem
@@ -86,6 +93,9 @@ export function TaskMenu({
             <SplitIcon pane="side" /> Open to the side
           </ContextMenuItem>
         )}
+        <ContextMenuItem onSelect={ownWindow ? onBringBack : onOpenWindow}>
+          {ownWindow ? <Undo2 /> : <AppWindow />} {ownWindow ? "Move back to this window" : "Open in new window"}
+        </ContextMenuItem>
         {splitPane && (
           <ContextMenuItem onSelect={onCloseSplit}>
             <X /> {splitPane === "side" ? "Close side chat" : "Close split view"}
@@ -171,7 +181,7 @@ export function TaskMenu({
           <Copy /> Copy folder path
         </ContextMenuItem>
         <ContextMenuItem onSelect={() => void daemon.openTerminalApp(task.id, task.tmuxSession).catch(fail)}>
-          <AppWindow /> Open terminal in Terminal app
+          <SquareTerminal /> Open terminal in Terminal app
         </ContextMenuItem>
         <ContextMenuSeparator />
         {/* Finishing with a task, together at the end: complete it (or reopen), or delete it. */}

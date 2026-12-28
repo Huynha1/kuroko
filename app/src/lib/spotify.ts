@@ -7,6 +7,8 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
+import { windowTask } from "@/lib/windowKind";
 
 /** The page's key: the same in every task, so each task's Spotify tab shows the one page. */
 export const SPOTIFY_PAGE = "spotify";
@@ -32,15 +34,20 @@ export interface SpotifySettings {
   colour: SpotifyColour;
 }
 const SETTINGS_KEY = "kuroko.spotify";
-let settings: SpotifySettings = (() => {
+const loadSettings = (): SpotifySettings => {
   try {
     const v = JSON.parse(localStorage.getItem(SETTINGS_KEY) ?? "{}") as Partial<SpotifySettings>;
     return { enabled: v.enabled !== false, hideArt: v.hideArt === true, upNext: v.upNext !== false, colour: v.colour === "blue" || v.colour === "white" ? v.colour : "green" };
   } catch {
     return { enabled: true, hideArt: false, upNext: true, colour: "green" };
   }
-})();
+};
+let settings = loadSettings();
 const settingsListeners = new Set<() => void>();
+onSavedElsewhere([SETTINGS_KEY], () => {
+  settings = loadSettings();
+  settingsListeners.forEach((l) => l());
+});
 
 export function useSpotifySettings(): SpotifySettings {
   return useSyncExternalStore(
@@ -52,8 +59,9 @@ export function useSpotifySettings(): SpotifySettings {
   );
 }
 
+/** Not in a task's own window: Spotify is one page, in the main one. */
 export function spotifyEnabled(): boolean {
-  return settings.enabled;
+  return settings.enabled && !windowTask;
 }
 
 export function setSpotifySettings(change: Partial<SpotifySettings>) {

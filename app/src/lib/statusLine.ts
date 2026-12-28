@@ -2,6 +2,7 @@
 // their formats and warning levels. Kept in this browser's storage, like the
 // app's other view preferences; every chat updates when it changes.
 
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 import { useSyncExternalStore } from "react";
 import type { PlanLimits, PortkeyBudget, PortkeyGateway } from "@/types";
 
@@ -145,6 +146,10 @@ function load(): StatusLineSettings {
     return DEFAULT_STATUS_LINE;
   }
 }
+onSavedElsewhere([KEY], () => {
+  current = load();
+  listeners.forEach((l) => l());
+});
 
 /**
  * Saved settings as stored (`saved`), brought up to date: an old single command becomes the

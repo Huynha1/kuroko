@@ -3,6 +3,8 @@
 // Code's key was changed outside Kuroko. A click opens Settings → Gateway at that gateway (and,
 // for a key that's expiring or refused, its Replace key dialog).
 
+import { tellWindows } from "@/lib/windowBus";
+import { windowTask } from "@/lib/windowKind";
 import type { PortkeyBudget, PortkeyGateway } from "@/types";
 
 const DAY = 86_400_000;
@@ -68,6 +70,8 @@ let pending: KeyBadge["target"] | null = null;
 
 /** Opens Settings → Claude & chats at the Gateway section, that gateway's row lit (and its key dialog, if asked). */
 export function openGateway(target: KeyBadge["target"]) {
+  // Settings are in the main window.
+  if (windowTask) return void tellWindows({ kind: "open", ask: { what: "gateway", target } });
   pending = target;
   window.dispatchEvent(new CustomEvent("ao:settings", { detail: "claude" }));
   // Settings may be open already: the section hears this too.

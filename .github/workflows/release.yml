@@ -22,7 +22,7 @@ jobs:
 
   macos:
     needs: checks
-    runs-on: macos-latest # Apple Silicon
+    runs-on: macos-15 # Apple Silicon. macos-latest left v0.1.69 waiting for hours without a machine
     timeout-minutes: 90 # a build with no Rust cache took over 45 (v0.1.48)
     steps:
       - uses: actions/checkout@v4

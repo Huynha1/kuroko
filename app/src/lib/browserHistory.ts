@@ -4,6 +4,7 @@
 // crowd the list. Favourites always come first.
 
 import { isFavorite, type Favorite } from "@/lib/favorites";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 interface Visit {
   url: string;
@@ -27,6 +28,7 @@ function load(): Visit[] {
   }
 }
 let visits: Visit[] = load();
+onSavedElsewhere([KEY], () => (visits = load()));
 function save() {
   try {
     localStorage.setItem(KEY, JSON.stringify(visits));

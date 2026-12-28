@@ -4,6 +4,7 @@
 // "@bedrock-…/…" IDs) can be added by hand. Kept in this app: it only changes
 // what the pickers show.
 
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 import { useSyncExternalStore } from "react";
 import type { ChatModel } from "@/types";
 
@@ -81,6 +82,10 @@ function newestPerFamily(models: ChatModel[]): Set<string> {
 
 const listeners = new Set<() => void>();
 let saved: Saved | null = load();
+onSavedElsewhere([KEY], () => {
+  saved = load();
+  listeners.forEach((l) => l());
+});
 
 function load(): Saved | null {
   try {

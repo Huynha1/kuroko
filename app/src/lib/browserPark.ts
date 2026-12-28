@@ -6,6 +6,7 @@
 
 import { useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 /** How long a page is kept after its tab goes off screen: minutes, or "never" (until Kuroko quits). */
 export type BrowserSleep = "5" | "15" | "60" | "240" | "never";
@@ -42,12 +43,17 @@ export function useBrowserSleep(): BrowserSleep {
 
 /** Changes the sleep time; pages already put away go by it too (counted from when they were). */
 export function setBrowserSleep(v: BrowserSleep) {
-  sleep = v;
   try {
     localStorage.setItem(SLEEP_KEY, v);
   } catch {
     // not remembered
   }
+  applySleep(v);
+}
+onSavedElsewhere([SLEEP_KEY], () => applySleep(loadSleep()));
+
+function applySleep(v: BrowserSleep) {
+  sleep = v;
   for (const [tab, p] of parked) {
     clearTimeout(p.timer);
     p.timer = schedule(tab, p.id, p.at);

@@ -3,6 +3,7 @@
 // suggested while typing an address; managed in Settings → Browser.
 
 import { useSyncExternalStore } from "react";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 export interface Favorite {
   url: string;
@@ -22,6 +23,10 @@ function load(): Favorite[] {
 
 let list: Favorite[] = load();
 const listeners = new Set<() => void>();
+onSavedElsewhere([KEY], () => {
+  list = load();
+  listeners.forEach((l) => l());
+});
 function save(next: Favorite[]) {
   list = next;
   try {

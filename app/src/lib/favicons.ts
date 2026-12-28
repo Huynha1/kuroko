@@ -6,21 +6,27 @@ import { useEffect, useSyncExternalStore } from "react";
 import { invoke } from "@tauri-apps/api/core";
 import { daemon } from "@/lib/daemon";
 import { hostOf } from "@/lib/favorites";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 const KEY = "kuroko.favicons";
 const RETRY_MISSING = 3 * 86_400_000;
 const REFRESH = 30 * 86_400_000;
 
 type Entry = { icon: string | null; at: number };
-let cache: Record<string, Entry> = (() => {
+const load = (): Record<string, Entry> => {
   try {
     return JSON.parse(localStorage.getItem(KEY) ?? "{}") as Record<string, Entry>;
   } catch {
     return {};
   }
-})();
+};
+let cache = load();
 const asking = new Set<string>();
 const listeners = new Set<() => void>();
+onSavedElsewhere([KEY], () => {
+  cache = load();
+  listeners.forEach((l) => l());
+});
 
 function store(host: string, icon: string | null) {
   cache = { ...cache, [host]: { icon, at: Date.now() } };

@@ -9,6 +9,7 @@ import { listen } from "@tauri-apps/api/event";
 import { daemon, errorText } from "@/lib/daemon";
 import { closeBrowserTab } from "@/lib/browserPark";
 import { SPOTIFY_PAGE, clearNowPlaying, spotifyEnabled } from "@/lib/spotify";
+import { windowTask } from "@/lib/windowKind";
 import { applyStream, type LiveBlock, type StreamEvent } from "@/hooks/useChat";
 import type { DaemonEvent } from "@/types";
 
@@ -60,7 +61,7 @@ function load(taskId: string): PanelState {
     const s = JSON.parse(localStorage.getItem(KEY(taskId)) ?? "null") as PanelState | null;
     if (s && Array.isArray(s.tabs)) {
       // Side chats don't outlive the app: only Changes, Files and Notes come back.
-      const tabs = s.tabs.filter((t) => t.kind !== "chat");
+      const tabs = s.tabs.filter((t) => t.kind !== "chat" && !(windowTask && t.kind === "spotify"));
       return normal({ open: !!s.open, full: false, tabs, active: tabs.some((t) => t.id === s.active) ? s.active : (tabs[0]?.id ?? null), split: s.split });
     }
   } catch {
@@ -582,6 +583,33 @@ function listenOnce() {
       }));
     }
   });
+}
+
+// ── Moving to another window ────────────────────────────────────────────────
+
+/** A task's panel as it is now, with its side chats' conversations (kept in memory only). */
+export interface PanelHandover {
+  panel: PanelState;
+  chats: [string, SideChatState][];
+}
+
+/** Takes the task's panel out of this window's memory. Null: it was never shown here (it's as saved). */
+export function takePanel(taskId: string): PanelHandover | null {
+  const panel = panels.get(taskId);
+  if (!panel) return null;
+  panels.delete(taskId);
+  const mine = panel.tabs.filter((t) => t.kind === "chat" && chats.has(t.id)).map((t): [string, SideChatState] => [t.id, chats.get(t.id)!]);
+  for (const [id] of mine) chats.delete(id);
+  notify();
+  return { panel, chats: mine };
+}
+
+export function putPanel(taskId: string, { panel, chats: mine }: PanelHandover) {
+  for (const [id, s] of mine) chats.set(id, s);
+  if (mine.length) listenOnce();
+  // Spotify is one page, in the main window (it plays on there).
+  const tabs = windowTask ? panel.tabs.filter((t) => t.kind !== "spotify") : panel.tabs;
+  setPanel(taskId, { ...panel, tabs, active: tabs.some((t) => t.id === panel.active) ? panel.active : (tabs[0]?.id ?? null) });
 }
 
 function toBlocks(content: unknown[]): SideBlock[] {

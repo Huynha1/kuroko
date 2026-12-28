@@ -4,6 +4,7 @@
 // (by the name picked: "opus", "sonnet[1m]", "default", a gateway's ID), and a switch uses it
 // straight away; a model not seen yet: 1M for a "[1m]" one, else just the tokens.
 
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 import type { Chat, ChatUsage } from "@/types";
 
 const WINDOWS_KEY = "kuroko.contextWindows";
@@ -24,9 +25,13 @@ function save(key: string, value: unknown) {
   }
 }
 
-const windows = load<number>(WINDOWS_KEY);
+let windows = load<number>(WINDOWS_KEY);
 /** Per chat: its last reply (its `at`) and the model picked when it came. */
-const picks = load<{ at: string; pick: string }>(PICKS_KEY);
+let picks = load<{ at: string; pick: string }>(PICKS_KEY);
+onSavedElsewhere([WINDOWS_KEY, PICKS_KEY], () => {
+  windows = load(WINDOWS_KEY);
+  picks = load(PICKS_KEY);
+});
 
 /** The chat's usage for the status line, with the window of the model picked now. */
 export function usageWithPickedWindow(chat: Chat): ChatUsage | null {

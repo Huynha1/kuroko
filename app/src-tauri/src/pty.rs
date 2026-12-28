@@ -13,6 +13,8 @@ use std::sync::Mutex;
 use tauri::ipc::Channel;
 
 struct Session {
+    /// The window its tab is in (its label).
+    window: String,
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     child: Box<dyn Child + Send + Sync>,
@@ -32,7 +34,7 @@ pub enum PtyEvent {
 }
 
 impl Ptys {
-    pub fn open(&self, argv: Vec<String>, cols: u16, rows: u16, on_event: Channel<PtyEvent>) -> Result<u32, String> {
+    pub fn open(&self, window: String, argv: Vec<String>, cols: u16, rows: u16, on_event: Channel<PtyEvent>) -> Result<u32, String> {
         let (program, args) = argv.split_first().ok_or("empty command")?;
         let pair = native_pty_system()
             .openpty(PtySize { rows, cols, pixel_width: 0, pixel_height: 0 })
@@ -56,7 +58,7 @@ impl Ptys {
         self.sessions
             .lock()
             .unwrap()
-            .insert(id, Session { master: pair.master, writer, child });
+            .insert(id, Session { window, master: pair.master, writer, child });
 
         // Blocking reads on their own thread; forward output as UTF-8 text,
         // carrying over any multi-byte character split across reads.
@@ -110,5 +112,19 @@ impl Ptys {
             let _ = s.child.kill();
             let _ = s.child.wait();
         }
+    }
+
+    /// A window closed: its tabs' clients end, or they'd hold their terminals at its size.
+    pub fn close_window(&self, window: &str) {
+        let mut sessions = self.sessions.lock().unwrap();
+        let ids: Vec<u32> = sessions.iter().filter(|(_, s)| s.window == window).map(|(id, _)| *id).collect();
+        let gone: Vec<Session> = ids.iter().filter_map(|id| sessions.remove(id)).collect();
+        drop(sessions);
+        std::thread::spawn(move || {
+            for mut s in gone {
+                let _ = s.child.kill();
+                let _ = s.child.wait();
+            }
+        });
     }
 }

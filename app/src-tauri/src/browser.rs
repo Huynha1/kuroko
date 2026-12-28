@@ -20,7 +20,12 @@ use tauri::webview::PageLoadEvent;
 use tauri::{AppHandle, Emitter, LogicalPosition, LogicalSize, Url, Webview, WebviewBuilder, WebviewUrl, Window};
 
 #[derive(Default)]
-pub struct Browsers(Mutex<HashMap<String, Webview>>);
+pub struct Browsers {
+    pages: Mutex<HashMap<String, Webview>>,
+    /// Each window's own page view (its WKWebView), found once: what its tabs are placed by.
+    #[cfg(target_os = "macos")]
+    views: Mutex<HashMap<String, usize>>,
+}
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -418,7 +423,21 @@ fn rect(x: f64, y: f64, width: f64, height: f64) -> tauri::Rect {
 
 impl Browsers {
     fn get(&self, id: &str) -> Result<Webview, String> {
-        self.0.lock().unwrap().get(id).cloned().ok_or_else(|| "browser closed".to_string())
+        self.pages.lock().unwrap().get(id).cloned().ok_or_else(|| "browser closed".to_string())
+    }
+
+    /// Takes out every page in this window.
+    fn take_window(&self, window: &str) -> Vec<Webview> {
+        let mut pages = self.pages.lock().unwrap();
+        let ids: Vec<String> = pages.iter().filter(|(_, w)| w.window().label() == window).map(|(id, _)| id.clone()).collect();
+        ids.iter().filter_map(|id| pages.remove(id)).collect()
+    }
+
+    /// A window closed, and its pages with it.
+    pub fn window_closed(&self, window: &str) {
+        self.take_window(window);
+        #[cfg(target_os = "macos")]
+        self.views.lock().unwrap().remove(window);
     }
 }
 
@@ -437,7 +456,7 @@ pub async fn browser_open(
     mobile: Option<bool>,
     spotify: Option<bool>,
 ) -> Result<(), String> {
-    if browsers.0.lock().unwrap().contains_key(&id) {
+    if browsers.pages.lock().unwrap().contains_key(&id) {
         return Ok(());
     }
     let url = Url::parse(&url).map_err(|e| format!("invalid URL: {e}"))?;
@@ -539,7 +558,7 @@ pub async fn browser_open(
         .add_child(builder, LogicalPosition::new(x, y), LogicalSize::new(width.max(1.0), height.max(1.0)))
         .map_err(|e| e.to_string())?;
     webview.hide().map_err(|e| e.to_string())?;
-    browsers.0.lock().unwrap().insert(id, webview);
+    browsers.pages.lock().unwrap().insert(id, webview);
     Ok(())
 }
 
@@ -558,7 +577,7 @@ pub async fn browser_set_bounds(
     let webview = browsers.get(&id)?;
     #[cfg(target_os = "macos")]
     {
-        place(&app, &webview, x, y, width, height, viewport_height)
+        place(&app, &browsers, &webview, x, y, width, height, viewport_height)
     }
     #[cfg(not(target_os = "macos"))]
     {
@@ -568,10 +587,6 @@ pub async fn browser_set_bounds(
     }
 }
 
-/// The app's own page view (its WKWebView), found once.
-#[cfg(target_os = "macos")]
-static MAIN_VIEW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-
 /// Puts the page exactly over its placeholder: the placeholder's rect, in the app page's
 /// own coordinates, converted by macOS into the coordinates of the view the page sits in.
 /// wry's own set_bounds flips y against that view's height, which outside full screen
@@ -579,23 +594,27 @@ static MAIN_VIEW: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsiz
 #[cfg(target_os = "macos")]
 /// Returns whether the page wasn't where it should be (it's sent again now and then while
 /// shown: something on the native side moving it is then put right, and reported).
-fn place(app: &AppHandle, webview: &Webview, x: f64, y: f64, width: f64, height: f64, viewport_height: Option<f64>) -> Result<bool, String> {
+fn place(app: &AppHandle, browsers: &Browsers, webview: &Webview, x: f64, y: f64, width: f64, height: f64, viewport_height: Option<f64>) -> Result<bool, String> {
     use objc2_app_kit::NSView;
     use objc2_core_foundation::{CGPoint, CGRect, CGSize};
-    use std::sync::atomic::Ordering;
     use tauri::Manager;
 
-    let mut main_view = MAIN_VIEW.load(Ordering::Relaxed);
-    if main_view == 0 {
-        let main = app.get_webview("main").ok_or("main webview not found")?;
+    // The app's page in the window this one is in (its label is the window's).
+    let window = webview.window().label().to_string();
+    let known = browsers.views.lock().unwrap().get(&window).copied();
+    let main_view = if let Some(view) = known {
+        view
+    } else {
+        let main = app.get_webview(&window).ok_or("the window's page not found")?;
         let (tx, rx) = std::sync::mpsc::channel();
         main.with_webview(move |w| {
             let _ = tx.send(w.inner() as usize);
         })
         .map_err(|e| e.to_string())?;
-        main_view = rx.recv_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
-        MAIN_VIEW.store(main_view, Ordering::Relaxed);
-    }
+        let view = rx.recv_timeout(std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
+        browsers.views.lock().unwrap().insert(window, view);
+        view
+    };
     let (width, height) = (width.max(1.0), height.max(1.0));
     let (tx, rx) = std::sync::mpsc::channel();
     webview
@@ -890,13 +909,11 @@ pub fn mouse_button_down() -> bool {
     false
 }
 
-/// Gives keyboard focus back to the app's own page. A hidden browser keeps macOS's
+/// Gives keyboard focus back to the app's own page (the calling window's). A hidden browser keeps macOS's
 /// keyboard focus, so after switching away from one, keys would go nowhere.
 #[tauri::command]
-pub async fn browser_unfocus(app: AppHandle) -> Result<(), String> {
-    use tauri::Manager;
-    let main = app.get_webview("main").ok_or("main webview not found")?;
-    main.set_focus().map_err(|e| e.to_string())
+pub async fn browser_unfocus(webview: Webview) -> Result<(), String> {
+    webview.set_focus().map_err(|e| e.to_string())
 }
 
 /// Hides first: a native view must never stay on screen, even if closing it fails.
@@ -909,19 +926,18 @@ fn shut(webview: Webview) {
 
 #[tauri::command]
 pub async fn browser_close(browsers: tauri::State<'_, Browsers>, id: String) -> Result<(), String> {
-    let webview = browsers.0.lock().unwrap().remove(&id);
+    let webview = browsers.pages.lock().unwrap().remove(&id);
     if let Some(w) = webview {
         shut(w);
     }
     Ok(())
 }
 
-/// Closes every browser view. The app calls this when its page (re)loads: views
-/// from before a reload have no tab left to control them.
+/// Closes every browser view in the calling window. The app calls this when its page
+/// (re)loads: views from before a reload have no tab left to control them.
 #[tauri::command]
-pub async fn browser_close_all(browsers: tauri::State<'_, Browsers>) -> Result<(), String> {
-    let all: Vec<Webview> = browsers.0.lock().unwrap().drain().map(|(_, w)| w).collect();
-    for w in all {
+pub async fn browser_close_all(window: Window, browsers: tauri::State<'_, Browsers>) -> Result<(), String> {
+    for w in browsers.take_window(window.label()) {
         shut(w);
     }
     Ok(())
@@ -944,13 +960,13 @@ pub async fn browser_clear_cookies(app: AppHandle) -> Result<usize, String> {
     Ok(count)
 }
 
-/// Shows only these browser views and hides the rest: the app reports which
+/// Shows only these browser views and hides the rest of the calling window's: the app reports which
 /// ones belong to tabs that are actually on screen.
 #[tauri::command]
-pub async fn browser_keep_only(browsers: tauri::State<'_, Browsers>, ids: Vec<String>) -> Result<(), String> {
-    let map = browsers.0.lock().unwrap();
+pub async fn browser_keep_only(window: Window, browsers: tauri::State<'_, Browsers>, ids: Vec<String>) -> Result<(), String> {
+    let map = browsers.pages.lock().unwrap();
     for (id, w) in map.iter() {
-        if !ids.contains(id) {
+        if !ids.contains(id) && w.window().label() == window.label() {
             let _ = w.hide();
         }
     }

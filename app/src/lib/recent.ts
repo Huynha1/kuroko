@@ -3,10 +3,15 @@
 // doesn't move it, so rows don't jump under the pointer.)
 
 import { useSyncExternalStore } from "react";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 const KEY = "kuroko.lastSent";
 let sent: Record<string, number> = load();
 const listeners = new Set<() => void>();
+onSavedElsewhere([KEY], () => {
+  sent = load();
+  listeners.forEach((l) => l());
+});
 
 function load(): Record<string, number> {
   try {

@@ -3,6 +3,7 @@
 
 import { createContext, useContext, useSyncExternalStore } from "react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 /** Where a click on a link opens. */
 export type LinkTarget = "beside" | "external";
@@ -16,6 +17,10 @@ export const LINK_TARGETS: [LinkTarget, string][] = [
 const KEY = "links.open";
 const listeners = new Set<() => void>();
 let current: LinkTarget = load();
+onSavedElsewhere([KEY], () => {
+  current = load();
+  listeners.forEach((l) => l());
+});
 
 function load(): LinkTarget {
   try {

@@ -13,8 +13,15 @@ import { listen } from "@tauri-apps/api/event";
 import { TaskWorkspace } from "@/components/TaskWorkspace";
 import { CoveredChat, SplitPanes } from "@/components/SplitPanes";
 import { setPanelOpen, usePanelOpen } from "@/lib/sidePanel";
-import { closePane, coveredPane, focusPane, loadSplit, openBeside, otherPane, prune, saveSplit, show, type Pane, type View } from "@/lib/splitView";
-import { useUnreadWatcher } from "@/lib/unread";
+import { closePane, coveredPane, focusPane, loadSplit, openBeside, otherPane, paneOf, prune, saveSplit, show, type Pane, type View } from "@/lib/splitView";
+import { setViewingElsewhere, unreadNow, useUnreadWatcher } from "@/lib/unread";
+import { closeWindow, inOwnWindow, noteWindow, openWindow, saveBounds, useChatWindows } from "@/lib/chatWindows";
+import { giveTask, receiveTask } from "@/lib/handover";
+import { setDraftElsewhere } from "@/lib/composerDrafts";
+import { openGateway } from "@/lib/keyBadge";
+import { bringToFront } from "@/lib/bringToFront";
+import { typingSomewhere } from "@/lib/typing";
+import { onWindowMessage, tellWindows, type OpenAsk, type TabAsk, type WindowMessage } from "@/lib/windowBus";
 import { ReplyToasts } from "@/components/ReplyToasts";
 import { RepoView } from "@/components/RepoView";
 import { ProjectView } from "@/components/ProjectView";
@@ -48,16 +55,6 @@ function savedSidebarWidth(): number {
 
 const SELECTION_KEY = "kuroko.selection";
 
-/** Whether keys are going to text: a text box, an editable area, or a terminal. */
-function typingSomewhere(): boolean {
-  const el = document.activeElement as HTMLElement | null;
-  if (!el) return false;
-  if (el.closest(".xterm")) return true;
-  if (el.isContentEditable) return true;
-  if (el instanceof HTMLTextAreaElement) return true;
-  return el instanceof HTMLInputElement && !["checkbox", "radio", "button", "submit", "range", "color"].includes(el.type);
-}
-
 /** The task, repo or project open last time (checked against what still exists once loaded). */
 const ISSUES_KEY = "kuroko.issuesOpen";
 
@@ -81,7 +78,13 @@ export default function App() {
   useEffect(() => {
     if (connection !== "connected") return;
     const now = new Set(tasks.map((t) => t.id));
-    for (const id of knownTasks.current ?? []) if (!now.has(id)) closeTaskBrowsers(id);
+    for (const id of knownTasks.current ?? []) {
+      if (now.has(id)) continue;
+      closeTaskBrowsers(id);
+      // Its own window has nothing left to show.
+      if (inOwnWindow(id)) void closeWindow(id).catch(() => {});
+      saveBounds(id, null);
+    }
     knownTasks.current = now;
   }, [tasks, connection]);
   // What's open survives reloading the interface (⌘⇧R) and restarting the app.
@@ -113,6 +116,8 @@ export default function App() {
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
   /** Opens something. In a split view a task takes the active half's place, or is gone to if it's in it. */
   const setSelection = (s: Selection) => {
+    // In its own window: that comes forward, and what's open here stays.
+    if (s?.kind === "task" && inOwnWindow(s.id)) return showWindow(s.id);
     const before = viewRef.current;
     const next = show(before, s);
     const sp = next.split;
@@ -134,6 +139,122 @@ export default function App() {
     changeView(next);
     focusChat("side");
   };
+
+  // ── Tasks in their own windows (right-click → Open in new window) ──
+  const windows = useChatWindows();
+  /** A window asked to close from here: its task opens here once it has. */
+  const returning = useRef<string | null>(null);
+  /** The task whose window just closed: its row lights up for a moment (`n`: each time anew). */
+  const [landed, setLanded] = useState<{ id: string; n: number } | null>(null);
+  useEffect(() => {
+    if (!landed) return;
+    const t = setTimeout(() => setLanded(null), 1000);
+    return () => clearTimeout(t);
+  }, [landed]);
+  const showWindow = (id: string) => {
+    const title = tasks.find((t) => t.id === id)?.title ?? "Kuroko";
+    openWindow(id, title).then(
+      // Already in view (a second screen, say), coming forward shows nothing: its edge lights up.
+      // One only now opening isn't listening yet, so it doesn't.
+      () => tellWindows({ kind: "flash", task: id }),
+      (err) => {
+        noteWindow(id, false);
+        setError(errorText(err));
+      },
+    );
+  };
+  /** Stops showing a task here: the other half of a split view, else another task, takes its place. */
+  const leaveTask = (id: string) => {
+    let next = viewRef.current;
+    const pane = paneOf(next.split, id);
+    if (pane) next = closePane(next, pane);
+    if (next.selection?.kind === "task" && next.selection.id === id) {
+      const rest = tasks.filter((t) => t.id !== id && !inOwnWindow(t.id));
+      const other = rest.find((t) => !t.completedAt) ?? rest[0];
+      next = { ...next, selection: other ? { kind: "task", id: other.id } : null };
+    }
+    changeView(next);
+  };
+  const popOut = (id: string) => {
+    noteWindow(id, true);
+    leaveTask(id);
+    showWindow(id);
+  };
+  /** `open`: its task opens here after (Move back to this window); else what's open here stays (the row's ✕). */
+  const shutWindow = (id: string, open: boolean) => {
+    if (open) returning.current = id;
+    closeWindow(id).then(
+      (had) => !had && closedRef.current(id),
+      (err) => setError(errorText(err)),
+    );
+  };
+  /** Something clicked in the sidebar for a task in its own window: shown in that window. */
+  const showTabThere = (id: string, tab: TabAsk) => void tellWindows({ kind: "tab", task: id, tab });
+  const openAsked = (ask: OpenAsk) => {
+    bringToFront();
+    if (ask.what === "settings") return showSettings(ask.section);
+    if (ask.what === "gateway") return openGateway(ask.target);
+    closeSettings();
+    if (ask.what === "newProject") setNewProjectOpen(true);
+    else if (ask.what === "project") select({ kind: "project", id: ask.id });
+    else if (ask.quick) void quickTask(ask.projectId);
+    else openNewTask(undefined, ask.projectId ?? undefined);
+  };
+  const windowClosed = (id: string) => {
+    setViewingElsewhere(id, null);
+    setDraftElsewhere(id, false);
+    noteWindow(id, false);
+    // Opened here next: that shows where it went. Otherwise its row does.
+    if (returning.current !== id) return setLanded((l) => ({ id, n: (l?.n ?? 0) + 1 }));
+    returning.current = null;
+    bringToFront();
+    select({ kind: "task", id });
+  };
+  const heardRef = useRef<(m: WindowMessage) => void>(() => {});
+  heardRef.current = (m) => {
+    if (m.kind === "hello") {
+      // Its window is up (or reloaded): the task isn't shown here any more, so take what it had.
+      const give = () => {
+        closeTaskBrowsers(m.task);
+        void tellWindows({ kind: "start", task: m.task, state: giveTask(m.task), unread: unreadNow() });
+      };
+      if (inOwnWindow(m.task)) return give();
+      noteWindow(m.task, true);
+      leaveTask(m.task);
+      setTimeout(give, 50); // once it has gone from here
+    } else if (m.kind === "viewing") setViewingElsewhere(m.task, m);
+    else if (m.kind === "draft") setDraftElsewhere(m.task, m.has);
+    else if (m.kind === "back") receiveTask(m.task, m.state);
+    else if (m.kind === "open") openAsked(m.ask);
+    else if (m.kind === "closed") windowClosed(m.task);
+  };
+  const closedRef = useRef(windowClosed);
+  closedRef.current = windowClosed;
+  const [listening, setListening] = useState(false);
+  useEffect(() => {
+    const off = onWindowMessage((m) => heardRef.current(m));
+    const gone = listen<string>("chat-window-closed", ({ payload }) => closedRef.current(payload));
+    void Promise.all([off, gone]).then(() => {
+      setListening(true);
+      void tellWindows({ kind: "mainReady" });
+    });
+    return () => {
+      void off.then((stop) => stop());
+      void gone.then((stop) => stop());
+    };
+  }, []);
+  // The windows open last time come back, behind this one (after a reload they're still there).
+  const restored = useRef(false);
+  useEffect(() => {
+    if (!listening || connection !== "connected" || restored.current) return;
+    restored.current = true;
+    for (const id of windows) {
+      const t = tasks.find((x) => x.id === id);
+      if (t) void openWindow(id, t.title, false).catch(() => noteWindow(id, false));
+      else noteWindow(id, false);
+    }
+  }, [listening, connection]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const closeHalf = (pane: Pane) => changeView(closePane(viewRef.current, pane));
   useEffect(() => {
     try {
@@ -164,6 +285,7 @@ export default function App() {
   const issuesOpen = page === "issues";
   const setIssuesOpen = (open: boolean) => setPage(open ? "issues" : null);
   const select = (s: Selection) => {
+    if (s?.kind === "task" && inOwnWindow(s.id)) return showWindow(s.id);
     setIssuesOpen(false);
     setSelection(s);
   };
@@ -186,7 +308,7 @@ export default function App() {
   })();
   const [error, setError] = useState<string | null>(null);
 
-  const task = selection?.kind === "task" ? (tasks.find((t) => t.id === selection.id) ?? null) : null;
+  const task = selection?.kind === "task" && !windows.has(selection.id) ? (tasks.find((t) => t.id === selection.id) ?? null) : null;
   const repo = selection?.kind === "repo" ? (repos.find((r) => r.id === selection.id) ?? null) : null;
   const project = selection?.kind === "project" ? (projects.find((p) => p.id === selection.id) ?? null) : null;
 
@@ -225,6 +347,7 @@ export default function App() {
   // Something just created and opened: the list it belongs to may not have it yet.
   const awaiting = useRef<string | null>(null);
   const openNew = (s: NonNullable<Selection>) => {
+    if (s.kind === "task" && inOwnWindow(s.id)) return showWindow(s.id);
     awaiting.current = s.id;
     setIssuesOpen(false);
     setSelection(s);
@@ -233,8 +356,8 @@ export default function App() {
   // One of the split view's tasks deleted: the other has the window to itself.
   useEffect(() => {
     if (connection !== "connected") return;
-    changeView(prune(viewRef.current, (id) => id === awaiting.current || tasks.some((t) => t.id === id)));
-  }, [tasks, connection, split]);
+    changeView(prune(viewRef.current, (id) => id === awaiting.current || (tasks.some((t) => t.id === id) && !windows.has(id))));
+  }, [tasks, connection, split, windows]);
 
   // Keep a valid selection as tasks and repos come and go.
   useEffect(() => {
@@ -247,10 +370,13 @@ export default function App() {
     if (connection !== "connected" || (selection && selection.id === awaiting.current)) return;
     // Already moved on to the split view's other task (above).
     if (viewRef.current.selection !== selection) return;
-    if (tasks.length) setSelection({ kind: "task", id: tasks[0].id });
+    const first = tasks.find((t) => !windows.has(t.id));
+    if (first) setSelection({ kind: "task", id: first.id });
+    // Every task in its own window: nothing to show here.
+    else if (tasks.length) setSelection(null);
     else if (repos.length) setSelection({ kind: "repo", id: repos[0].id });
     else setSelection(null);
-  }, [task, repo, project, tasks, repos, connection, selection]);
+  }, [task, repo, project, tasks, repos, connection, selection, windows]);
 
   // Settings cover the whole window; what you had open stays loaded underneath
   // (terminals attached, tabs as they were), so Back (or Esc) is instant.
@@ -264,7 +390,11 @@ export default function App() {
     setTimeout(() => setSettings((s) => (s?.closing ? null : s)), 150);
   };
   useEffect(() => {
-    const unlisten = listen<string>("open-settings", ({ payload }) => showSettings(payload || undefined));
+    const unlisten = listen<string>("open-settings", ({ payload }) => {
+      showSettings(payload || undefined);
+      // Chosen from the menu bar in a task's own window.
+      if (!document.hasFocus()) bringToFront();
+    });
     return () => void unlisten.then((fn) => fn());
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -510,6 +640,12 @@ export default function App() {
               split={split}
               onOpenBeside={openToSide}
               onCloseSplit={() => closeHalf("side")}
+              windows={windows}
+              landed={landed}
+              onOpenWindow={popOut}
+              onBringBack={(id) => shutWindow(id, true)}
+              onCloseWindow={(id) => shutWindow(id, false)}
+              onShowTabThere={showTabThere}
               issuesOpen={issuesOpen}
               onOpenIssues={() => setIssuesOpen(true)}
               prsOpen={page === "prs"}
@@ -646,6 +782,7 @@ export default function App() {
         tasks={tasks}
         chats={chats}
         onOpen={(taskId) => {
+          if (inOwnWindow(taskId)) return showWindow(taskId);
           if (sidebarRef.current?.isCollapsed()) toggleSidebar();
           closeSettings();
           reveal(tasks.find((t) => t.id === taskId)?.projectId ?? null);

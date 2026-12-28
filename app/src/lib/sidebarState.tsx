@@ -3,9 +3,11 @@
 // panel), which took far longer than the slide itself. Only what depends on it reads it.
 
 import { useSyncExternalStore, type ReactNode } from "react";
+import { windowTask } from "@/lib/windowKind";
 
 const KEY = "sidebar:collapsed";
-let collapsed = (() => {
+// A task's own window has no sidebar at all.
+let collapsed = !!windowTask || (() => {
   try {
     return localStorage.getItem(KEY) === "1";
   } catch {

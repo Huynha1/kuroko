@@ -3,6 +3,7 @@
 
 import { useSyncExternalStore } from "react";
 import { ALL_DAYS } from "@/lib/pace";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 const KEY = "kuroko.pace.portkeyDays";
 const listeners = new Set<() => void>();
@@ -18,6 +19,10 @@ function read(): number[] {
 }
 
 let current = read();
+onSavedElsewhere([KEY], () => {
+  current = read();
+  listeners.forEach((l) => l());
+});
 
 /** The days counted (0 Sunday … 6 Saturday); at least one. */
 export function usePortkeyPaceDays(): number[] {

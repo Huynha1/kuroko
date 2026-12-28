@@ -4,6 +4,8 @@
 // sidebar and on their tabs, and a soft chime plays (Settings → Appearance).
 
 import { useEffect, useRef, useSyncExternalStore } from "react";
+import { tellWindows } from "@/lib/windowBus";
+import { windowTask } from "@/lib/windowKind";
 import type { Chat } from "@/types";
 
 const KEY = "kuroko.unread";
@@ -32,6 +34,7 @@ function save() {
   }
   notify();
   updateBadge();
+  void tellWindows({ kind: "unread", ids: [...unread] });
 }
 
 /** The dock icon shows how many chats have unread replies (like Mail's). */
@@ -40,7 +43,7 @@ function updateBadge() {
     .then(({ getCurrentWindow }) => getCurrentWindow().setBadgeCount(unread.size || undefined))
     .catch(() => {});
 }
-updateBadge();
+if (!windowTask) updateBadge();
 
 export function useUnread(): Set<string> {
   return useSyncExternalStore(
@@ -58,7 +61,37 @@ export function useUnread(): Set<string> {
 const reported = new Map<string, Set<string>>();
 let viewing = new Set<string>();
 
-const looking = (id: string) => viewing.has(id) && document.hasFocus() && document.visibilityState === "visible";
+const inFront = () => document.hasFocus() && document.visibilityState === "visible";
+
+/**
+ * What tasks in their own windows are showing, by task. The main window decides what's unread
+ * (and chimes, and counts on the dock icon) for every window; the others tell it what you can
+ * see there, and mark what it says.
+ */
+const elsewhere = new Map<string, { ids: Set<string>; focused: boolean }>();
+const seenElsewhere = (id: string) => [...elsewhere.values()].some((w) => w.focused && w.ids.has(id));
+
+const looking = (id: string) => (viewing.has(id) && inFront()) || seenElsewhere(id);
+
+/** The main window: what a task's window shows now, and whether you're in it (null: it closed). */
+export function setViewingElsewhere(taskId: string, w: { ids: string[]; focused: boolean } | null) {
+  if (!w) return void elsewhere.delete(taskId);
+  elsewhere.set(taskId, { ids: new Set(w.ids), focused: w.focused });
+  if (w.focused) markRead(w.ids);
+}
+
+/** A task's window: what the main one says is unread. */
+export function adoptUnread(ids: string[]) {
+  unread = new Set(ids);
+  notify();
+}
+
+export const unreadNow = () => [...unread];
+
+/** A task's window: tells the main one what's showing here. */
+export function reportViewing() {
+  if (windowTask) void tellWindows({ kind: "viewing", task: windowTask, ids: [...viewing], focused: inFront() });
+}
 
 /**
  * Chats marked unread by hand while showing: they stay unread until you look away and
@@ -76,6 +109,7 @@ export function setViewing(from: string, ids: Set<string>) {
 }
 
 function clearSeen() {
+  if (windowTask) return reportViewing();
   if (!document.hasFocus()) return;
   const seen = [...unread].filter((id) => viewing.has(id) && !held.has(id));
   if (!seen.length) return;
@@ -99,6 +133,7 @@ export function markRead(chatIds: string[]) {
 }
 
 window.addEventListener("focus", clearSeen);
+if (windowTask) window.addEventListener("blur", reportViewing);
 document.addEventListener("visibilitychange", clearSeen);
 
 // ── Noticing replies ─────────────────────────────────────────────────────────

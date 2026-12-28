@@ -2,10 +2,12 @@
 // - daemon.rs: bridge to the agent daemon (tasks, repos, projects)
 // - pty.rs:    pseudo-terminals for terminal tabs (tmux attach)
 // - browser.rs: native webviews for browser tabs
+// - windows.rs: tasks in their own windows
 
 mod browser;
 mod daemon;
 mod pty;
+mod windows;
 
 use daemon::Daemon;
 use pty::{PtyEvent, Ptys};
@@ -41,13 +43,14 @@ async fn daemon_request(
 
 #[tauri::command]
 fn pty_open(
+    window: tauri::Window,
     ptys: State<'_, Ptys>,
     argv: Vec<String>,
     cols: u16,
     rows: u16,
     on_event: Channel<PtyEvent>,
 ) -> Result<u32, String> {
-    ptys.open(argv, cols, rows, on_event)
+    ptys.open(window.label().to_string(), argv, cols, rows, on_event)
 }
 
 #[tauri::command]
@@ -126,6 +129,11 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(Ptys::default())
         .manage(browser::Browsers::default())
+        .on_window_event(|window, event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
+                windows::closed(window);
+            }
+        })
         .on_menu_event(|app, event| {
             // Payload: which settings section to open.
             match event.id().as_ref() {
@@ -162,6 +170,8 @@ pub fn run() {
             browser::browser_close_all,
             browser::browser_clear_cookies,
             browser::browser_keep_only,
+            windows::chat_window_open,
+            windows::chat_window_close,
             pty_open,
             pty_write,
             pty_resize,

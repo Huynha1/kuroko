@@ -9,7 +9,9 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
-## v0.1.69 (2026-12-28)
+## v0.1.70 (2026-12-29)
+
+- **Open a task in its own window.** Right-click a task in the sidebar and choose Open in new window: its chat, terminals and side panel, without the sidebar, say for a second screen. Several tasks can have one. The sidebar marks them, and clicking one brings its window forward and lights up its edge. Close the window (there, with the ✕ on its row in the sidebar, or with Move back to this window) and the task is back in the main one, with your unsent text and side chats; its agent carries on throughout. Windows come back where they were after a restart.
 
 - **Work on two chats at once.** With a task open, right-click another in the sidebar and choose Open to the side. Both chats show next to each other, each with its own terminals; drag the divider to resize, or double-click it for half and half. Both tasks have an icon in the sidebar showing which side they're on. Shortcuts go to the chat you're in, and picking another task in the sidebar replaces that one. Opening a side panel covers the other chat, which shrinks to a strip showing its name and whether it's working, has replied or needs you; click it to bring the chat back. The split is remembered after a restart.
 

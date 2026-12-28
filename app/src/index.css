@@ -269,6 +269,25 @@
 .pane-focus-flash.is-focused.no-focus-flash::after {
   animation: none;
 }
+/* A task whose own window just closed: its sidebar row slides back into place and glows, then
+   settles (two names, alternated, so each time restarts it). */
+.row-landed-glow {
+  background: color-mix(in oklab, var(--color-sky-500) 22%, transparent);
+  box-shadow: inset 0 0 0 1px var(--color-sky-500);
+  animation: pane-focus-flash 900ms ease-out forwards;
+}
+.row-landed-a > button:first-of-type { animation: row-landed-a 320ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.row-landed-b > button:first-of-type { animation: row-landed-b 320ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes row-landed-a {
+  from { opacity: 0.4; transform: translateX(14px); }
+}
+@keyframes row-landed-b {
+  from { opacity: 0.4; transform: translateX(14px); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .row-landed-a > button:first-of-type,
+  .row-landed-b > button:first-of-type { animation: none; }
+}
 /* "Copied" by the pointer (CopyFeedback.tsx). */
 .copied-note {
   animation: copied-note 1300ms ease-out forwards;

@@ -2,6 +2,7 @@
 // Each chat remembers which prompt its button sends. Kept in this Mac's app storage.
 
 import { useSyncExternalStore } from "react";
+import { onSavedElsewhere } from "@/lib/savedElsewhere";
 
 export interface QuickPrompt {
   id: string;
@@ -21,11 +22,16 @@ function read<T>(key: string, fallback: T): T {
   }
 }
 
-let state = {
+const load = () => ({
   prompts: read<QuickPrompt[]>(KEY, []),
   picks: read<Record<string, string>>(PICKS_KEY, {}),
-};
+});
+let state = load();
 const listeners = new Set<() => void>();
+onSavedElsewhere([KEY, PICKS_KEY], () => {
+  state = load();
+  listeners.forEach((l) => l());
+});
 
 function commit(next: typeof state) {
   state = next;

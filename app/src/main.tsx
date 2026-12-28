@@ -1,10 +1,12 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
 import App from "./App";
+import { ChatWindow, startChatWindow } from "./components/ChatWindow";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import "./index.css";
 import { installDragGuard } from "./lib/dragGuard";
 import { watchStalls } from "./lib/perfLog";
+import { windowTask } from "./lib/windowKind";
 
 // Panel dividers keep hold of the mouse until it's let go (see lib/dragGuard.ts).
 installDragGuard();
@@ -22,7 +24,7 @@ const render = () =>
   ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
     <React.StrictMode>
       <ErrorBoundary>
-        <App />
+        {windowTask ? <ChatWindow taskId={windowTask} /> : <App />}
       </ErrorBoundary>
     </React.StrictMode>,
   );
@@ -32,4 +34,6 @@ const render = () =>
 void preview
   .then(() => import("./components/BrowserView"))
   .then((m) => m.closeOrphanBrowsers())
+  // A task's own window: what the main one had in memory for it (unsent text, side chats).
+  .then(() => (windowTask ? startChatWindow(windowTask) : undefined))
   .finally(render);

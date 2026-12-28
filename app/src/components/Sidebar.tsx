@@ -7,7 +7,7 @@ import { sidebarCollapsed } from "@/lib/sidebarState";
 import { openSideTab } from "@/lib/sidePanel";
 import { useNowPlaying, useSpotifySettings } from "@/lib/spotify";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
-import { ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, GitPullRequest, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
+import { AppWindow, ArrowRight, BarChart3, ChevronRight, Clock, SquareTerminal, FolderGit2, FolderPlus, GitPullRequest, Loader2, PanelLeftClose, Pencil, PanelLeftOpen, Plus, RotateCcw, Search, Settings, Settings2, X } from "lucide-react";
 import { ItemIcon } from "@/lib/appearance";
 import { LabelPill, UrgentMark } from "@/lib/labels";
 import { LabelQuickPicker } from "@/components/LabelQuickPicker";
@@ -23,6 +23,7 @@ import { useLastSent } from "@/lib/recent";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
 import { SplitIcon } from "@/components/SplitPanes";
 import { canOpenBeside, paneOf, type Split } from "@/lib/splitView";
+import type { TabAsk } from "@/lib/windowBus";
 import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
 import { useDraftTasks } from "@/lib/composerDrafts";
@@ -56,6 +57,16 @@ interface Props {
   split: Split | null;
   onOpenBeside: (taskId: string) => void;
   onCloseSplit: () => void;
+  /** The tasks in their own windows, not shown here. */
+  windows: ReadonlySet<string>;
+  /** The task whose window just closed (`n`: a new number each time). */
+  landed: { id: string; n: number } | null;
+  onOpenWindow: (id: string) => void;
+  onBringBack: (id: string) => void;
+  /** Closes its window without opening the task here. */
+  onCloseWindow: (id: string) => void;
+  /** Opens something in the side panel of a task in its own window. */
+  onShowTabThere: (id: string, tab: TabAsk) => void;
   onNewTask: () => void;
   onNewProject: () => void;
   onNewTaskWithRepo: (repoId: string) => void;
@@ -92,6 +103,12 @@ export function Sidebar({
   split,
   onOpenBeside,
   onCloseSplit,
+  windows,
+  landed,
+  onOpenWindow,
+  onBringBack,
+  onCloseWindow,
+  onShowTabThere,
   onNewTask,
   onNewProject,
   onNewTaskWithRepo,
@@ -401,6 +418,7 @@ export function Sidebar({
     const wait = waitOf(task);
     const done = !!task.completedAt;
     const splitPane = paneOf(split, task.id);
+    const ownWindow = windows.has(task.id);
     // A chat of this task replied while you were elsewhere (lib/unread.ts).
     const unreadChats = chats.filter((c) => c.taskId === task.id && unread.has(c.id));
     const isUnread = unreadChats.length > 0;
@@ -426,19 +444,25 @@ export function Sidebar({
       onPointerDown={(e) => startDrag(e, task)}
       className={cn(
         "group/task relative",
+        landed?.id === task.id && (landed.n % 2 ? "row-landed-a" : "row-landed-b"),
         leaving.has(task.id) && "pointer-events-none",
         done && "opacity-60 transition-opacity hover:opacity-100",
         dragged?.id === task.id && "opacity-40",
       )}
     >
+      {/* Its window just closed: the row lights up as it settles back in the list. */}
+      {landed?.id === task.id && <span key={landed.n} aria-hidden className="row-landed-glow pointer-events-none absolute inset-0 z-10 rounded-md" />}
       <TaskMenu
         task={task}
         projects={projects}
         chats={chats.filter((c) => c.taskId === task.id)}
         onOpen={() => onSelect({ kind: "task", id: task.id })}
-        onOpenBeside={canOpenBeside({ selection, split }, task.id) ? () => onOpenBeside(task.id) : undefined}
+        onOpenBeside={!ownWindow && canOpenBeside({ selection, split }, task.id) ? () => onOpenBeside(task.id) : undefined}
         onCloseSplit={onCloseSplit}
         splitPane={splitPane}
+        ownWindow={ownWindow}
+        onOpenWindow={() => onOpenWindow(task.id)}
+        onBringBack={() => onBringBack(task.id)}
         onRename={() => onRenameTask(task.id)}
         onRemove={() => onRemoveTask(task.id)}
         onError={onError}
@@ -446,7 +470,7 @@ export function Sidebar({
         <button
           onClick={() => onSelect({ kind: "task", id: task.id })}
           // Hover: its full name first (the row cuts long ones short), then where it stands.
-          title={[task.title, wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null, task.repos.length && task.branch ? `Branch: ${task.branch}` : null].filter(Boolean).join("\n")}
+          title={[task.title, ownWindow ? "In its own window (click to go to it)" : null, wait ? WAIT[wait].label : statusLabel(task.status), task.repos.length ? `Repos: ${task.repos.map((r) => repoName(r.repoId)).join(", ")}` : null, task.repos.length && task.branch ? `Branch: ${task.branch}` : null].filter(Boolean).join("\n")}
           className={cn(
             // On hover the title makes room for the label button instead of running under it.
             done ? "group-hover/task:pr-10 group-focus-within/task:pr-10" : "group-hover/task:pr-8",
@@ -484,6 +508,23 @@ export function Sidebar({
                   <SplitIcon pane={splitPane} />
                 </span>
               )}
+              {ownWindow && (
+                // The row pointed at: a ✕ in the icon's place (always showing, it would read as deleting the task).
+                <span
+                  role="button"
+                  tabIndex={-1}
+                  aria-label={`Close the window of ${task.title}`}
+                  title="Close its window (the task stays here, and its agent keeps running)"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onCloseWindow(task.id);
+                  }}
+                  className="-my-0.5 ml-auto flex size-5 shrink-0 items-center justify-center rounded text-sky-400 transition-colors group-hover/task:text-muted-foreground hover:bg-muted hover:text-foreground!"
+                >
+                  <AppWindow className="size-3.5 group-hover/task:hidden" />
+                  <X className="hidden size-3.5 group-hover/task:block" />
+                </span>
+              )}
             </span>
             {/* Its ticket, under the title so the title keeps the row's width (tasks started from
                 Issues keep it apart from the title; older titles that lead with it show it there). */}
@@ -503,7 +544,8 @@ export function Sidebar({
                   // Opens the task with its Agents tab, where the output and Stop are.
                   e.stopPropagation();
                   onSelect({ kind: "task", id: task.id });
-                  openSideTab(task.id, "agents");
+                  if (ownWindow) onShowTabThere(task.id, { what: "agents" });
+                  else openSideTab(task.id, "agents");
                 }}
                 className="mt-0.5 flex min-w-0 items-center gap-1 text-[11px] text-sky-400/90 hover:text-sky-300"
               >
@@ -521,7 +563,8 @@ export function Sidebar({
                   // Opens the task with the page in its side panel.
                   e.stopPropagation();
                   onSelect({ kind: "task", id: task.id });
-                  openDevServer(task.id, servers[0].ports[0]);
+                  if (ownWindow) onShowTabThere(task.id, { what: "devServer", port: servers[0].ports[0] });
+                  else openDevServer(task.id, servers[0].ports[0]);
                 }}
                 className="mt-0.5 flex min-w-0 items-center gap-1.5 text-[11px] text-emerald-400/90 hover:text-emerald-300"
               >
