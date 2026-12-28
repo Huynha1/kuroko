@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { closeTaskBrowsers } from "@/lib/browserPark";
 import { SidebarOr, setSidebarCollapsed, sidebarCollapsed } from "@/lib/sidebarState";
 import { flushSync } from "react-dom";
@@ -11,6 +11,9 @@ import { Sidebar, SidebarRail } from "@/components/Sidebar";
 import { SettingsView } from "@/components/SettingsView";
 import { listen } from "@tauri-apps/api/event";
 import { TaskWorkspace } from "@/components/TaskWorkspace";
+import { CoveredChat, SplitPanes } from "@/components/SplitPanes";
+import { setPanelOpen, usePanelOpen } from "@/lib/sidePanel";
+import { closePane, coveredPane, focusPane, loadSplit, openBeside, otherPane, prune, saveSplit, show, type Pane, type View } from "@/lib/splitView";
 import { useUnreadWatcher } from "@/lib/unread";
 import { ReplyToasts } from "@/components/ReplyToasts";
 import { RepoView } from "@/components/RepoView";
@@ -27,7 +30,7 @@ import { RenameTaskDialog } from "@/components/RenameTaskDialog";
 import { AppearanceDialog } from "@/components/AppearanceDialog";
 import { UsageDialog } from "@/components/UsageDialog";
 import { useDaemonState } from "@/hooks/useDaemonState";
-import type { JiraIssueDetail, ProjectFilter, Selection } from "@/types";
+import type { JiraIssueDetail, ProjectFilter, Selection, Task } from "@/types";
 import { daemon, errorText } from "@/lib/daemon";
 import { NO_PROJECT, isShown, loadFilter, saveFilter } from "@/lib/projectFilter";
 
@@ -82,7 +85,56 @@ export default function App() {
     knownTasks.current = now;
   }, [tasks, connection]);
   // What's open survives reloading the interface (⌘⇧R) and restarting the app.
-  const [selection, setSelection] = useState<Selection>(loadSelection);
+  const [view, setView] = useState<View>(() => {
+    const selection = loadSelection();
+    return { selection, split: loadSplit(selection) };
+  });
+  const viewRef = useRef(view);
+  const { selection, split } = view;
+  const changeView = (next: View) => {
+    if (next === viewRef.current) return;
+    viewRef.current = next;
+    setView(next);
+  };
+  useEffect(() => saveSplit(split), [split]);
+  /** Puts the keyboard in a half's message box (once it has drawn, and any menu has closed). */
+  const focusChat = (pane: Pane) => {
+    const go = () => {
+      if (viewRef.current.split?.focus !== pane || document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      const half = document.querySelector(`[data-split-pane="${pane}"]`);
+      if (half && !half.contains(document.activeElement)) half.querySelector<HTMLElement>(".is-chat .cm-content")?.focus();
+    };
+    requestAnimationFrame(() => requestAnimationFrame(go));
+    setTimeout(go, 220);
+  };
+  // The split view back after a restart: the keyboard goes to the half you were in.
+  useEffect(() => {
+    if (viewRef.current.selection?.kind === "task" && viewRef.current.split) setTimeout(() => viewRef.current.split && focusChat(viewRef.current.split.focus), 300);
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  /** Opens something. In a split view a task takes the active half's place, or is gone to if it's in it. */
+  const setSelection = (s: Selection) => {
+    const before = viewRef.current;
+    const next = show(before, s);
+    const sp = next.split;
+    if (sp && next.selection?.kind === "task") {
+      // Both chats on show: the other's side panel makes way, and so does a new arrival's own.
+      setPanelOpen(sp[otherPane(sp.focus)], false);
+      if (before.split?.[sp.focus] !== sp[sp.focus]) setPanelOpen(sp[sp.focus], false);
+    }
+    changeView(next);
+    if (sp && next.selection?.kind === "task") focusChat(sp.focus);
+  };
+  /** Right-click → Open to the side. */
+  const openToSide = (id: string) => {
+    const next = openBeside(viewRef.current, id);
+    if (next === viewRef.current || !next.split) return;
+    setPage(null);
+    setPanelOpen(next.split.main, false);
+    setPanelOpen(id, false);
+    changeView(next);
+    focusChat("side");
+  };
+  const closeHalf = (pane: Pane) => changeView(closePane(viewRef.current, pane));
   useEffect(() => {
     try {
       localStorage.setItem(SELECTION_KEY, JSON.stringify(selection));
@@ -138,6 +190,20 @@ export default function App() {
   const repo = selection?.kind === "repo" ? (repos.find((r) => r.id === selection.id) ?? null) : null;
   const project = selection?.kind === "project" ? (projects.find((p) => p.id === selection.id) ?? null) : null;
 
+  // A split view shows with either of its tasks open (not under a project's or repo's page).
+  const shownSplit = selection?.kind === "task" ? split : null;
+  const mainOpen = usePanelOpen(shownSplit?.main ?? null);
+  const sideOpen = usePanelOpen(shownSplit?.side ?? null);
+  const coveredBefore = useRef<Pane | null>(null);
+  const covered = shownSplit ? coveredPane(mainOpen, sideOpen, coveredBefore.current, shownSplit.focus) : null;
+  useLayoutEffect(() => {
+    coveredBefore.current = covered;
+    if (!covered || !shownSplit) return;
+    // One panel at a time, and you're in the half that has it.
+    if (mainOpen && sideOpen) setPanelOpen(shownSplit[covered], false);
+    changeView(focusPane(viewRef.current, otherPane(covered)));
+  }, [covered, mainOpen, sideOpen, shownSplit]); // eslint-disable-line react-hooks/exhaustive-deps
+
   // Remember the filter, and drop projects from it once they're removed.
   useEffect(() => saveFilter(projectFilter), [projectFilter]);
   useEffect(() => {
@@ -164,6 +230,12 @@ export default function App() {
     setSelection(s);
   };
 
+  // One of the split view's tasks deleted: the other has the window to itself.
+  useEffect(() => {
+    if (connection !== "connected") return;
+    changeView(prune(viewRef.current, (id) => id === awaiting.current || tasks.some((t) => t.id === id)));
+  }, [tasks, connection, split]);
+
   // Keep a valid selection as tasks and repos come and go.
   useEffect(() => {
     if (task || repo || project) {
@@ -173,6 +245,8 @@ export default function App() {
     // Wait for it rather than jumping to the first task (a new project's page, then ⌘N,
     // used to land in whatever task that was).
     if (connection !== "connected" || (selection && selection.id === awaiting.current)) return;
+    // Already moved on to the split view's other task (above).
+    if (viewRef.current.selection !== selection) return;
     if (tasks.length) setSelection({ kind: "task", id: tasks[0].id });
     else if (repos.length) setSelection({ kind: "repo", id: repos[0].id });
     else setSelection(null);
@@ -331,6 +405,39 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   });
 
+  const workspace = (t: Task, pane: Pane) => (
+    <TaskWorkspace
+      task={t}
+      projects={projects}
+      repos={repos}
+      chats={chats}
+      approvals={approvals}
+      naming={naming}
+      onOpenProject={(id) => setSelection({ kind: "project", id })}
+      onEditAppearance={editAppearance}
+      active={!settings && (!shownSplit || shownSplit.focus === pane)}
+      onScreen={!settings && covered !== pane}
+      split={
+        shownSplit && {
+          onClose: () => closeHalf(pane),
+          onNeighbour: (dir) => {
+            if (!covered && (dir === "left") === (pane === "side")) setSelection({ kind: "task", id: shownSplit[otherPane(pane)] });
+          },
+        }
+      }
+      sideModel={agentSettings.sideModel}
+      onRemove={() => setRemovingTaskId(t.id)}
+      onNewTask={() => void quickTask(t.projectId ?? null)}
+      onError={setError}
+    />
+  );
+  // A half whose task was just made may be a moment ahead of the list: blank until then.
+  const inPane = (id: string, pane: Pane) => {
+    const t = tasks.find((x) => x.id === id);
+    return t ? workspace(t, pane) : <div className="h-full" />;
+  };
+  const coveredTask = covered && shownSplit ? tasks.find((t) => t.id === shownSplit[covered]) : undefined;
+
   return (
     <TooltipProvider>
       <div className="relative h-screen w-screen overflow-clip bg-background text-foreground">
@@ -400,6 +507,9 @@ export default function App() {
               connectionError={connectionError}
               selection={page ? null : selection}
               onSelect={select}
+              split={split}
+              onOpenBeside={openToSide}
+              onCloseSplit={() => closeHalf("side")}
               issuesOpen={issuesOpen}
               onOpenIssues={() => setIssuesOpen(true)}
               prsOpen={page === "prs"}
@@ -428,21 +538,17 @@ export default function App() {
                   />
                 ) : page === "prs" ? (
                   <PullRequestsView tasks={tasks} onOpenTask={(id) => select({ kind: "task", id })} />
-                ) : task ? (
-                  <TaskWorkspace
-                    task={task}
-                    projects={projects}
-                    repos={repos}
-                    chats={chats}
-                    approvals={approvals}
-                    naming={naming}
-                    onOpenProject={(id) => setSelection({ kind: "project", id })}
-                    onEditAppearance={editAppearance}
-                    active={!settings}
-                    sideModel={agentSettings.sideModel}
-                    onRemove={() => setRemovingTaskId(task.id)}
-                    onNewTask={() => void quickTask(task.projectId ?? null)}
-                    onError={setError}
+                ) : task || (shownSplit && tasks.length > 0) ? (
+                  <SplitPanes
+                    main={shownSplit ? inPane(shownSplit.main, "main") : task && workspace(task, "main")}
+                    side={shownSplit ? inPane(shownSplit.side, "side") : null}
+                    covered={covered}
+                    strip={
+                      coveredTask && covered && (
+                        <CoveredChat task={coveredTask} chats={chats} approvals={approvals} pane={covered} onShow={() => setSelection({ kind: "task", id: coveredTask.id })} />
+                      )
+                    }
+                    onFocusPane={(pane) => changeView(focusPane(viewRef.current, pane))}
                   />
                 ) : project ? (
                   <ProjectView

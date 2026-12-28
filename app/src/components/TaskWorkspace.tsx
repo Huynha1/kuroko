@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useId } from "react";
 import {
   Separator,
   TabCloseButton,
@@ -289,8 +289,12 @@ interface Props {
   naming: string[];
   onOpenProject: (id: string) => void;
   onEditAppearance: (kind: "task" | "project", id: string) => void;
-  /** False while something covers the workspace (settings): its shortcuts pause. */
+  /** False while something covers the workspace (settings), or you're in the other half of a split view: its shortcuts pause. */
   active?: boolean;
+  /** Its chat can be seen (in a split view, whether or not you're in it). */
+  onScreen?: boolean;
+  /** In a split view: close this half, or go to the one beside it (⌘⌥← ⌘⌥→ past the last pane). */
+  split?: { onClose: () => void; onNeighbour: (dir: "left" | "right") => void } | null;
   onRemove: () => void;
   /** ⌘T on the chat: a new task in the same project (a task has one chat). */
   onNewTask: () => void;
@@ -307,7 +311,8 @@ interface Props {
  * task, the quick local read shows these until GitHub answers again. */
 const lastFullShip = new Map<string, ShipStatus>();
 
-export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onRemove, onNewTask, onError, sideModel = null }: Props) {
+export function TaskWorkspace({ task, projects, repos, chats, approvals, naming, onOpenProject, onEditAppearance, active = true, onScreen = active, split = null, onRemove, onNewTask, onError, sideModel = null }: Props) {
+  const workspaceId = useId();
   const workspaceRef = useWorkspaceRef<TabData>();
   const initialModel = useMemo(() => loadModel(task), [task.id]); // eslint-disable-line react-hooks/exhaustive-deps
   const taskChats = useMemo(() => chats.filter((c) => c.taskId === task.id), [chats, task.id]);
@@ -448,7 +453,10 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
   useEffect(() => {
     const ws = workspaceRef.current;
     // The side panel full screen covers the workspace: no chat is on screen.
-    if (!ws || !active || (panel.open && panel.full)) return setViewing(new Set());
+    if (!ws || !onScreen || (panel.open && panel.full)) {
+      setVisibleTerminals(workspaceId, new Set());
+      return setViewing(workspaceId, new Set());
+    }
     const model = ws.getModel();
     const sets = allTabsets(model.root).filter((t) => !isHidden(t) && (!model.maximizedTabsetId || t.id === model.maximizedTabsetId));
     const ids = new Set<string>();
@@ -459,16 +467,16 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       if (chat) ids.add(chat.id);
       if (tab?.data.kind === "terminal") terms.add(tab.data.session);
     }
-    setViewing(ids);
+    setViewing(workspaceId, ids);
     // Terminals on screen: a command Claude runs there needs no dot.
-    setVisibleTerminals("workspace", terms);
-  }, [active, layoutTick, taskChats, panel.open, panel.full]); // eslint-disable-line react-hooks/exhaustive-deps
+    setVisibleTerminals(workspaceId, terms);
+  }, [onScreen, layoutTick, taskChats, panel.open, panel.full]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(
     () => () => {
-      setViewing(new Set());
-      setVisibleTerminals("workspace", new Set());
+      setViewing(workspaceId, new Set());
+      setVisibleTerminals(workspaceId, new Set());
     },
-    [],
+    [workspaceId],
   );
   const terminalRan = useTerminalRan();
   /** The chats with a tab open: what a side chat is told about. */
@@ -1072,7 +1080,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       return key?.startsWith("term:") ? key.slice(5) : null;
     };
     const overSide = (e: PointerEvent) => {
-      const side = document.querySelector("[data-side-panel]")?.getBoundingClientRect();
+      const side = sideContent.current?.querySelector("[data-side-panel]")?.getBoundingClientRect();
       if (side && side.width) return e.clientX >= side.left && e.clientX <= side.right && e.clientY >= side.top && e.clientY <= side.bottom;
       const ws = containerRef.current?.getBoundingClientRect();
       return !!ws && e.clientX >= ws.right - 48 && e.clientX <= ws.right && e.clientY >= ws.top && e.clientY <= ws.bottom;
@@ -1081,7 +1089,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     const zone = (e: PointerEvent): SplitZone => {
       const p = panelOf(task.id);
       if (!p.open || !p.tabs.length) return "main";
-      return splitZone(e.clientX, e.clientY, document.querySelector("[data-side-content]")?.getBoundingClientRect(), p.split) ?? "main";
+      return splitZone(e.clientX, e.clientY, sideContent.current?.querySelector("[data-side-content]")?.getBoundingClientRect(), p.split) ?? "main";
     };
     const move = (e: PointerEvent) => {
       if (!e.buttons) return;
@@ -1164,6 +1172,9 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
       if (ws?.getModel().maximizedTabsetId) ws.restoreTabset();
       side.resize(savedPanelWidth());
       if (sameTask) play("side-enter", 260);
+      // In a split view this half has just widened, which the layout library hears of after this
+      // frame: until then it holds panels to their smallest widths for the old one.
+      if (splitRef.current) requestAnimationFrame(() => requestAnimationFrame(() => panelOf(shownTask.current).open && side.resize(savedPanelWidth())));
     } else side.collapse(); // Closing snaps shut: no animation.
   }, [panel.open, task.id, sidePanelRef]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -1198,6 +1209,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
     [task.id, activeTabsetId, focusTabset],
   );
 
+  const splitRef = useRef(split);
+  splitRef.current = split;
   const activeRef = useRef(active);
   activeRef.current = active;
   useEffect(() => {
@@ -1244,7 +1257,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         handled();
         const p = panelOf(task.id);
         const kind = p.tabs.find((t) => t.id === p.active)?.kind;
-        window.dispatchEvent(new CustomEvent("ao:side-add", { detail: kind && MULTI_KINDS.includes(kind) ? { kind } : null }));
+        window.dispatchEvent(new CustomEvent("ao:side-add", { detail: { taskId: task.id, kind: kind && MULTI_KINDS.includes(kind) ? kind : undefined } }));
       } else if (code === "Enter" && shift && !alt && panelOf(task.id).open && sideFocusedRef.current) {
         // In the side panel: full screen over the workspace, or back.
         handled();
@@ -1329,8 +1342,11 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         focusTabset(tabset.id);
       } else if (code.startsWith("Arrow") && alt && !shift && tabsetId) {
         handled();
-        const next = neighbourTabset(containerRef.current, tabsetId, code.slice(5).toLowerCase() as Direction);
+        const dir = code.slice(5).toLowerCase() as Direction;
+        const next = neighbourTabset(containerRef.current, tabsetId, dir);
         if (next) focusTabset(next);
+        // Nothing further that way here: the other chat of a split view.
+        else if (dir === "left" || dir === "right") splitRef.current?.onNeighbour(dir);
       } else if (code === "KeyD" && !alt && tabsetId) {
         handled();
         const region = shift ? "bottom" : "right";
@@ -1399,6 +1415,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
         onError={onError}
         wait={waitKind(approvals.filter((a) => taskChats.some((c) => c.id === a.chatId)))}
         repos={repos}
+        onCloseSplit={split?.onClose}
       />
       {/* The workspace, and beside it the side panel (⌘;), the full height, terminals included. */}
       <div className="min-h-0 flex-1">
@@ -1450,7 +1467,8 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
             tabset: (t: TabsetNode<TabData>) =>
               cn(
                 CLASS_NAMES.tabset,
-                t.id === focusedId && !(panel.open && sideFocused) && "is-focused",
+                // In a split view only the half you're in shows focus (its chat, until you click elsewhere in it).
+                (focusedId || !split ? t.id === focusedId : t.tabs.some((x) => x.data.kind === "chat")) && (active || !split) && !(panel.open && sideFocused) && "is-focused",
                 // A web page is a native view over the pane: it would hide all but the top of
                 // the focus outline (a stray blue line over the tab bar), so no flash there. The
                 // selected tab's blue line stays.
@@ -1793,7 +1811,7 @@ export function TaskWorkspace({ task, projects, repos, chats, approvals, naming,
                   task={task}
                   chats={openChats}
                   sideModel={sideModel}
-                  focused={sideFocused}
+                  focused={sideFocused && panel.open}
                   approvals={approvals.filter((a) => taskChats.some((c) => c.id === a.chatId))}
                   newTerminal={freeSession}
                   onMoveToRow={moveTerminalToRow}

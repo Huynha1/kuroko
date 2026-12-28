@@ -21,6 +21,8 @@ import { ProjectPicker } from "@/components/ProjectPicker";
 import { ProjectMenu, RepoMenu, TaskMenu } from "@/components/SidebarMenus";
 import { useLastSent } from "@/lib/recent";
 import { STATUS_ORDER, StatusDot, statusLabel } from "@/components/StatusBadge";
+import { SplitIcon } from "@/components/SplitPanes";
+import { canOpenBeside, paneOf, type Split } from "@/lib/splitView";
 import { UnreadDot } from "@/components/UnreadDot";
 import { useUnread } from "@/lib/unread";
 import { useDraftTasks } from "@/lib/composerDrafts";
@@ -50,6 +52,10 @@ interface Props {
   connectionError: string | null;
   selection: Selection;
   onSelect: (s: Selection) => void;
+  /** The two tasks side by side, if there's a split view. */
+  split: Split | null;
+  onOpenBeside: (taskId: string) => void;
+  onCloseSplit: () => void;
   onNewTask: () => void;
   onNewProject: () => void;
   onNewTaskWithRepo: (repoId: string) => void;
@@ -83,6 +89,9 @@ export function Sidebar({
   connectionError,
   selection,
   onSelect,
+  split,
+  onOpenBeside,
+  onCloseSplit,
   onNewTask,
   onNewProject,
   onNewTaskWithRepo,
@@ -391,6 +400,7 @@ export function Sidebar({
   const taskItem = (task: Task) => {
     const wait = waitOf(task);
     const done = !!task.completedAt;
+    const splitPane = paneOf(split, task.id);
     // A chat of this task replied while you were elsewhere (lib/unread.ts).
     const unreadChats = chats.filter((c) => c.taskId === task.id && unread.has(c.id));
     const isUnread = unreadChats.length > 0;
@@ -426,6 +436,9 @@ export function Sidebar({
         projects={projects}
         chats={chats.filter((c) => c.taskId === task.id)}
         onOpen={() => onSelect({ kind: "task", id: task.id })}
+        onOpenBeside={canOpenBeside({ selection, split }, task.id) ? () => onOpenBeside(task.id) : undefined}
+        onCloseSplit={onCloseSplit}
+        splitPane={splitPane}
         onRename={() => onRenameTask(task.id)}
         onRemove={() => onRemoveTask(task.id)}
         onError={onError}
@@ -439,6 +452,8 @@ export function Sidebar({
             done ? "group-hover/task:pr-10 group-focus-within/task:pr-10" : "group-hover/task:pr-8",
             "flex w-full items-start gap-2 rounded-md px-2 py-1.5 text-left text-sm transition-colors duration-200 hover:bg-sidebar-accent data-[state=open]:bg-sidebar-accent/60 data-[state=open]:ring-1 data-[state=open]:ring-sky-500/70",
             selection?.kind === "task" && selection.id === task.id && "bg-sidebar-accent text-sidebar-accent-foreground",
+            // On screen too, in the other half of the split view.
+            splitPane && selection?.kind === "task" && selection.id !== task.id && "bg-sidebar-accent/45",
             // Waiting on you: hard to miss.
             wait && cn("ring-1 ring-inset", WAIT[wait].ring),
             // A reply you haven't seen: tinted, with an edge, so it stands out in a long list.
@@ -459,9 +474,14 @@ export function Sidebar({
                 {task.title}
               </span>
               {/* Something typed in its message box and not sent (not on the open task: you can see it). */}
-              {drafts.has(task.id) && !(selection?.kind === "task" && selection.id === task.id) && (
+              {drafts.has(task.id) && !(selection?.kind === "task" && (selection.id === task.id || splitPane)) && (
                 <span title="Unsent message" className="flex shrink-0 items-center text-orange-400">
                   <Pencil className="size-3" />
+                </span>
+              )}
+              {splitPane && (
+                <span title={`In the split view, on the ${splitPane === "main" ? "left" : "right"}`} className="ml-auto flex shrink-0 items-center text-sky-400">
+                  <SplitIcon pane={splitPane} />
                 </span>
               )}
             </span>

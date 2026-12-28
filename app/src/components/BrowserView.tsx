@@ -391,7 +391,11 @@ export function BrowserView({
 
   // A new, empty tab: ready to type an address or a search.
   useEffect(() => {
-    if (!url) requestAnimationFrame(() => addressRef.current?.focus());
+    // Not in a closed side panel (squeezed to nothing, but loaded): your typing would go nowhere.
+    if (!url)
+      requestAnimationFrame(() => {
+        if (addressRef.current?.closest('[data-slot="resizable-panel"]')?.clientWidth !== 0) addressRef.current?.focus();
+      });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const hasPage = target !== "";

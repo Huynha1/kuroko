@@ -54,7 +54,8 @@ export function useUnread(): Set<string> {
 
 // ── What's on screen ──────────────────────────────────────────────────────────
 
-/** The chats whose tab is showing in the open task (reported by the workspace). */
+/** The chats whose tab is showing, as each open workspace reports them (two in a split view). */
+const reported = new Map<string, Set<string>>();
 let viewing = new Set<string>();
 
 const looking = (id: string) => viewing.has(id) && document.hasFocus() && document.visibilityState === "visible";
@@ -66,9 +67,11 @@ const looking = (id: string) => viewing.has(id) && document.hasFocus() && docume
 let held = new Set<string>();
 
 /** Called by the workspace whenever what's showing changes: those chats are read. */
-export function setViewing(ids: Set<string>) {
-  viewing = ids;
-  held = new Set([...held].filter((id) => ids.has(id)));
+export function setViewing(from: string, ids: Set<string>) {
+  if (ids.size) reported.set(from, ids);
+  else reported.delete(from);
+  viewing = new Set([...reported.values()].flatMap((s) => [...s]));
+  held = new Set([...held].filter((id) => viewing.has(id)));
   clearSeen();
 }
 

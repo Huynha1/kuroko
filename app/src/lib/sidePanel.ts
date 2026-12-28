@@ -113,6 +113,17 @@ export function usePanel(taskId: string): PanelState {
   );
 }
 
+/** Only whether a task's panel is open (no task: closed), so nothing else about it redraws the caller. */
+export function usePanelOpen(taskId: string | null): boolean {
+  return useSyncExternalStore(
+    (l) => {
+      listeners.add(l);
+      return () => listeners.delete(l);
+    },
+    () => !!taskId && panelOf(taskId).open,
+  );
+}
+
 /** This tab in the main pane. The split pane's own: the two swap (the split stays). */
 function showing(p: PanelState, id: string): PanelState {
   return p.split && p.split.tab === id && p.active ? { ...p, active: id, split: { ...p.split, tab: p.active } } : { ...p, active: id };

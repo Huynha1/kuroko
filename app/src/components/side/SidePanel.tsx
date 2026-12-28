@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useId } from "react";
 import { ArrowDownToLine, Bot, ChevronDown, Columns2, Copy, FileCode, FolderOpen, FileText, History, FileDiff, FolderTree, GalleryHorizontalEnd, GitPullRequest, Globe, Maximize2, MessagesSquare, Minimize2, NotebookPen, PanelRightClose, Plus, Rows2, SquareTerminal, X } from "lucide-react";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -161,18 +161,22 @@ export function SidePanel({
   onPullRequestChanged?: () => void;
 }) {
   const panel = usePanel(task.id);
+  const panelId = useId();
   const split = panel.split;
   /** On screen: the main pane's tab, and the split pane's. */
   const shown = (id: string) => id === panel.active || (!!split && split.tab === id);
   // The side panel's terminals on screen: a command Claude runs there needs no dot.
   const shownSessions = panel.open ? panel.tabs.flatMap((t) => (shown(t.id) && t.kind === "terminal" && t.session ? [t.session] : [])).join("\n") : "";
   useEffect(() => {
-    setVisibleTerminals("side", new Set(shownSessions ? shownSessions.split("\n") : []));
-    return () => setVisibleTerminals("side", new Set());
-  }, [shownSessions]);
-  hasPrevious = previousCount > 0;
-  hasTicket = !!task.ticketKey;
-  hasPr = hasPullRequest;
+    setVisibleTerminals(panelId, new Set(shownSessions ? shownSessions.split("\n") : []));
+    return () => setVisibleTerminals(panelId, new Set());
+  }, [shownSessions, panelId]);
+  // The open panel's (in a split view the other task's is mounted too, closed).
+  if (panel.open) {
+    hasPrevious = previousCount > 0;
+    hasTicket = !!task.ticketKey;
+    hasPr = hasPullRequest;
+  }
   // ⌘F in a side chat, Changes, Files, Notes, Agents or a previous chat: find in the tab
   // showing (terminals and browsers here have their own find).
   const [findOpen, closeFind, findNonce] = useFindRequest(`side:${task.id}`);
@@ -436,7 +440,7 @@ export function SidePanel({
           ))}
         </div>
         <div ref={tools} className="flex flex-[1_0_auto] items-center gap-0.5 px-1">
-          <AddMenu onAdd={add} />
+          <AddMenu taskId={task.id} onAdd={add} />
           <div data-spacer className="flex-1" />
           {/* Squeezed to icons: every tab by name, from a list (as in the workspace's panes). */}
           {iconsOnly && panel.tabs.length > 1 && <AllTabs task={task} tabs={panel.tabs} active={panel.active} chats={allChats} />}
@@ -831,7 +835,7 @@ function Tab({
 /** The + menu is open (then the panel's own list leaves the keys to it). */
 let menuOpen = false;
 
-function AddMenu({ onAdd }: { onAdd: (kind: SideKind) => void }) {
+function AddMenu({ taskId, onAdd }: { taskId: string; onAdd: (kind: SideKind) => void }) {
   const [open, setOpenState] = useState(false);
   const keys = useListKeys(
     (kind) => {
@@ -850,7 +854,8 @@ function AddMenu({ onAdd }: { onAdd: (kind: SideKind) => void }) {
   // browser), otherwise this menu. Keys work from that moment, before it has drawn.
   useEffect(() => {
     const show = (e: Event) => {
-      const kind = (e as CustomEvent<{ kind?: SideKind } | null>).detail?.kind;
+      const { taskId: forTask, kind } = (e as CustomEvent<{ taskId: string; kind?: SideKind }>).detail;
+      if (forTask !== taskId) return;
       if (kind) onAdd(kind);
       else setOpen(true);
     };

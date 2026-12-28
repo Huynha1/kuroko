@@ -11,9 +11,9 @@ let ran = new Map<string, TerminalRan>();
 const listeners = new Set<() => void>();
 const notify = () => listeners.forEach((l) => l());
 
-/** The terminals on screen, as the workspace and the side panel each report them. */
-const visible = { workspace: new Set<string>(), side: new Set<string>() };
-const onScreen = (session: string) => (visible.workspace.has(session) || visible.side.has(session)) && document.hasFocus();
+/** The terminals on screen, as each workspace and side panel reports them (two of each in a split view). */
+const visible = new Map<string, Set<string>>();
+const onScreen = (session: string) => [...visible.values()].some((s) => s.has(session)) && document.hasFocus();
 
 function clearSeen() {
   const seen = [...ran.keys()].filter(onScreen);
@@ -23,8 +23,9 @@ function clearSeen() {
 }
 
 /** Which terminals are showing (selected in a pane that isn't collapsed): those are seen. */
-export function setVisibleTerminals(from: keyof typeof visible, sessions: Set<string>) {
-  visible[from] = sessions;
+export function setVisibleTerminals(from: string, sessions: Set<string>) {
+  if (sessions.size) visible.set(from, sessions);
+  else visible.delete(from);
   clearSeen();
 }
 

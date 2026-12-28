@@ -12,6 +12,7 @@ import {
   Check,
   GitBranch,
   ArrowUpRight,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger } from "@/components/ui/select";
@@ -44,7 +45,10 @@ export function TaskHeader({
   sidePanelOpen,
   onToggleSidePanel,
   repos,
+  onCloseSplit,
 }: {
+  /** In a split view: closes this half. The header is tighter there. */
+  onCloseSplit?: () => void;
   /** Every repo the app knows (to name the task's repos). */
   repos?: Repo[];
   /** What the task's agents are waiting on you for, if anything. */
@@ -59,7 +63,8 @@ export function TaskHeader({
   onError: (message: string) => void;
 }) {
   // The label picker: left out while the sidebar, which shows the label, is open.
-  const showLabel = useSidebarCollapsed();
+  const inSplit = !!onCloseSplit;
+  const showLabel = useSidebarCollapsed() && !inSplit;
   const [title, setTitle] = useState(task.title);
   useEffect(() => setTitle(task.title), [task.id, task.title]);
 
@@ -112,15 +117,16 @@ export function TaskHeader({
         <button
           onClick={() => onOpenProject(project.id)}
           title="Open project page"
-          className="flex h-7 max-w-48 min-w-0 shrink items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+          className={cn("flex h-7 min-w-0 shrink", inSplit ? "max-w-24" : "max-w-48", "items-center rounded-md px-1.5 text-xs text-muted-foreground transition-colors hover:bg-muted hover:text-foreground")}
         >
           <span className="truncate">{project.title}</span>
         </button>
-      ) : (
+      ) : inSplit ? null : (
         <span className="flex h-7 shrink-0 items-center gap-1.5 px-1.5 text-xs text-muted-foreground">
           <Layers className="size-3.5 shrink-0" /> No project
         </span>
       )}
+      {!inSplit && (
       <Select value={task.projectId ?? NO_PROJECT} onValueChange={moveToProject}>
         <SelectTrigger
           size="sm"
@@ -142,7 +148,8 @@ export function TaskHeader({
           </SelectGroup>
         </SelectContent>
       </Select>
-      <span className="shrink-0 text-muted-foreground/50">/</span>
+      )}
+      {(project || !inSplit) && <span className="shrink-0 text-muted-foreground/50">/</span>}
 
       {/* Only when it needs you: waiting on you, or an error. Working shows on the chat
           tab and in the sidebar already. */}
@@ -158,7 +165,7 @@ export function TaskHeader({
       {task.urgent && urgentButton}
       {task.ticketKey && !task.title.toUpperCase().startsWith(task.ticketKey) && <TicketChip ticketKey={task.ticketKey} taskId={task.id} />}
       {/* Grows with its text: an invisible copy of the title sets the width. */}
-      <span className="inline-grid max-w-[45%] min-w-0">
+      <span className={cn("inline-grid min-w-0", !inSplit && "max-w-[45%]")}>
         <span className="invisible col-start-1 row-start-1 overflow-hidden px-1.5 text-sm font-medium whitespace-pre">
           {title || " "}
         </span>
@@ -207,7 +214,7 @@ export function TaskHeader({
       </Select>
       )}
       {repos && <ReposButton task={task} repos={repos} />}
-      <BranchChip task={task} />
+      {!inSplit && <BranchChip task={task} />}
       {/* Disk work after completing or reopening (it runs on after the task is marked). */}
       {task.copyWork && (
         <span className="flex shrink-0 items-center gap-1.5 text-[11px] text-muted-foreground duration-200 animate-in fade-in-0">
@@ -253,7 +260,7 @@ export function TaskHeader({
           className="flex h-6 shrink-0 items-center gap-1.5 rounded-md px-2 text-[11px] text-muted-foreground transition-colors hover:bg-emerald-500/10 hover:text-emerald-300"
         >
           <CircleCheck className="size-3.5" />
-          Move to completed
+          {!inSplit && "Move to completed"}
         </button>
       )}
       <Button
@@ -274,6 +281,18 @@ export function TaskHeader({
           title={sidePanelOpen ? "Close the side panel (⌘;)" : "Side panel: side chat, changes, files, notes (⌘;)"}
         >
           <PanelRight className="size-3.5" />
+        </Button>
+      )}
+      {onCloseSplit && (
+        <Button
+          variant="ghost"
+          size="icon"
+          className="size-7 shrink-0 text-muted-foreground"
+          onClick={onCloseSplit}
+          title="Close this side of the split view (the task and its agent carry on)"
+          aria-label="Close this side of the split view"
+        >
+          <X className="size-3.5" />
         </Button>
       )}
     </header>

@@ -9,6 +9,12 @@ full entries are the GitHub release notes.
 
 ## Unreleased
 
+## v0.1.69 (2026-12-28)
+
+- **Work on two chats at once.** With a task open, right-click another in the sidebar and choose Open to the side. Both chats show next to each other, each with its own terminals; drag the divider to resize, or double-click it for half and half. Both tasks have an icon in the sidebar showing which side they're on. Shortcuts go to the chat you're in, and picking another task in the sidebar replaces that one. Opening a side panel covers the other chat, which shrinks to a strip showing its name and whether it's working, has replied or needs you; click it to bring the chat back. The split is remembered after a restart.
+
+- **Typing goes to the chat when you switch tasks.** A task with a blank browser tab in its closed side panel took the keyboard for that hidden tab's address bar, so what you typed didn't appear in the chat.
+
 ## v0.1.68 (2026-12-28)
 
 - **Agents no longer stop when Claude Code can't be started for a moment.** While Claude Code was being updated, a routine check of your plan limits could end Kuroko's background process and every running agent with it, again and again until the update was done.

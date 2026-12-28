@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { ItemIcon } from "@/lib/appearance";
-import { AppWindow, CircleAlert, CircleDot, MailOpen, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2 } from "lucide-react";
+import { AppWindow, CircleAlert, CircleDot, MailOpen, CircleCheck, RotateCcw, Copy, ExternalLink, Filter, FolderOpen, Layers, Pencil, Palette, Plus, Settings2, Sparkles, Tag, Trash2, X } from "lucide-react";
 import { LABELS, LABEL_ORDER } from "@/lib/labels";
 import { cn } from "@/lib/utils";
 import {
@@ -20,6 +20,8 @@ import { completeTask } from "@/components/CompleteTaskDialog";
 import { RemoveProjectDialog } from "@/components/RemoveProjectDialog";
 import { daemon, errorText } from "@/lib/daemon";
 import { markRead, markUnread, useUnread } from "@/lib/unread";
+import { SplitIcon } from "@/components/SplitPanes";
+import type { Pane } from "@/lib/splitView";
 import type { Chat, Project, Repo, Task, TaskLabel } from "@/types";
 
 const NO_PROJECT = "none";
@@ -31,11 +33,19 @@ export function TaskMenu({
   projects,
   chats,
   onOpen,
+  onOpenBeside,
+  onCloseSplit,
+  splitPane,
   onRename,
   onRemove,
   onError,
   children,
 }: {
+  /** Opens it beside the open task (left out where that makes no sense: it's the open one). */
+  onOpenBeside?: () => void;
+  onCloseSplit: () => void;
+  /** Which half of the split view it's in. */
+  splitPane: Pane | null;
   task: Task;
   projects: Project[];
   /** The task's chats: Mark as unread marks the latest. */
@@ -47,6 +57,8 @@ export function TaskMenu({
   children: ReactNode;
 }) {
   const fail = (err: unknown) => onError(errorText(err));
+  // Opened to the side: the keyboard goes to that chat, not back to this row as the menu closes.
+  const toSide = useRef(false);
   const unread = useUnread();
   const isUnread = chats.some((c) => unread.has(c.id));
   // The chat you'd land on: the one most recently active.
@@ -54,10 +66,31 @@ export function TaskMenu({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
-      <ContextMenuContent className="w-56">
+      <ContextMenuContent
+        className="w-56"
+        onCloseAutoFocus={(e) => {
+          if (toSide.current) e.preventDefault();
+          toSide.current = false;
+        }}
+      >
         <ContextMenuItem onSelect={onOpen}>
           <ExternalLink /> Open
         </ContextMenuItem>
+        {onOpenBeside && (
+          <ContextMenuItem
+            onSelect={() => {
+              toSide.current = true;
+              onOpenBeside();
+            }}
+          >
+            <SplitIcon pane="side" /> Open to the side
+          </ContextMenuItem>
+        )}
+        {splitPane && (
+          <ContextMenuItem onSelect={onCloseSplit}>
+            <X /> {splitPane === "side" ? "Close side chat" : "Close split view"}
+          </ContextMenuItem>
+        )}
         <ContextMenuItem onSelect={onRename}>
           <Pencil /> Rename
         </ContextMenuItem>
